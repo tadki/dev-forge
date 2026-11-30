@@ -34,14 +34,14 @@ jobs:
           # 会在每次 Bash 工具调用前于会话目录隐式执行 git push。
           shellcheck -S style --include=SC2006 claude-hooks/scripts/push-guard.sh
       # gqt measure complexity gate（SEE-1463 §SPEC-009；SEE-1583 四入口
-      # 更名）：CI 守护复杂度治理回归。安装行 pin git tag v0.4.3（SEE-1583
+      # 更名）：CI 守护复杂度治理回归。安装行 pin git tag v0.4.4（SEE-1583
       # Stage B bump，原 v0.1.0）。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: gqt measure complexity gate
         run: |
-          pip install -q "git+https://github.com/tadki/godot-qa-toolkit.git@v0.4.3"
+          pip install -q "git+https://github.com/tadki/godot-qa-toolkit.git@v0.4.4"
           gqt measure complexity . --warn 10 --max 15
   engine-tests:
     runs-on: ubuntu-latest
