@@ -1027,14 +1027,30 @@ class TestEnsureOnRegisteredBranch:
         assert had_stash is False
         assert get_current_branch(repo) == "main"
 
-    def test_config_branch_not_master_returns_persistent(self, temp_git_repo):
+    def test_config_branch_non_default_passes_validation(self, temp_git_repo):
+        # SEE-1677 §SPEC-009: non-default registered branches are valid — the
+        # canonical godot-mcp checkout tracks the release gate branch, and the
+        # guard's protection (ensure checkout is on ITS registered branch) is
+        # branch-agnostic. A registered branch the fixture lacks fails
+        # downstream at switch time, not at config validation.
         repo = temp_git_repo["local"]
         logger = MagicMock()
         ok, msg, had_stash = ensure_on_registered_branch(
             repo, "develop", stash_on_dirty=True, dry_run=False, logger=logger,
         )
         assert ok is False
-        assert "config branch is 'develop'" in msg
+        assert "config branch is" not in msg
+        assert had_stash is False
+
+    def test_config_branch_empty_rejected_persistent(self, temp_git_repo):
+        # SEE-1677 §SPEC-009: the validation floor moves to the empty branch.
+        repo = temp_git_repo["local"]
+        logger = MagicMock()
+        ok, msg, had_stash = ensure_on_registered_branch(
+            repo, "", stash_on_dirty=True, dry_run=False, logger=logger,
+        )
+        assert ok is False
+        assert "config branch is empty" in msg
         assert had_stash is False
         assert classify_error(msg) == "persistent"
 
@@ -1186,15 +1202,17 @@ class TestRunSyncBranchGuard:
             "stash_on_dirty": True,
         }
 
-    def test_run_sync_blocks_when_branch_not_master(self, temp_git_repo, tmp_path):
+    def test_run_sync_blocks_when_registered_branch_empty(self, temp_git_repo, tmp_path):
+        # SEE-1677 §SPEC-009: validation floor = empty registered branch;
+        # non-default branches pass the guard and proceed to the sync body.
         repo = temp_git_repo["local"]
-        config = self._config(repo, tmp_path, branch="develop")
+        config = self._config(repo, tmp_path, branch="")
         logger = MagicMock()
 
         result = run_sync(config, logger, direction=Direction.PULL_ONLY)
         assert result["success"] is False
         assert result["action"] == "branch_guard"
-        assert "config branch is 'develop'" in result["message"]
+        assert "config branch is empty" in result["message"]
         assert result["error_category"] == "persistent"
 
     def test_run_sync_switches_back_then_syncs(self, temp_git_repo, tmp_path):

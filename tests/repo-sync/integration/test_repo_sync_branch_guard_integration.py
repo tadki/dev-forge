@@ -314,19 +314,20 @@ class TestWorktreeOccupationTransient:
 
 
 class TestConfigBranchNotMaster:
-    def test_config_branch_not_master_fails_persistent(
+    def test_config_branch_empty_fails_persistent(
         self, temp_sync_repo, tmp_path: Path
     ) -> None:
+        # SEE-1677 §SPEC-009: non-default registered branches are valid; the
+        # persistent-rejection floor is an EMPTY registered branch.
         repo = temp_sync_repo["local"]
-        _run_git(repo, ["checkout", "-b", "develop"])
 
-        config = _config(repo, tmp_path, branch="develop")
+        config = _config(repo, tmp_path, branch="")
         logger = _QuietLogger()
         result = run_sync(config, logger)
 
         assert result["success"] is False
         assert result["action"] == "branch_guard"
-        assert "config branch is 'develop'" in result["message"]
+        assert "config branch is empty" in result["message"]
         assert result["error_category"] == "persistent"
 
 
