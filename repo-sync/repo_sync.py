@@ -626,10 +626,15 @@ def ensure_on_registered_branch(
     """
     # 1. Config validation (#10)
     # SEE-1430b: dev-forge itself registered on 'main' — accept both defaults.
-    if branch not in ("master", "main"):
+    # SEE-1677 §SPEC-009: the guard's protection (rules 2-7: the checkout must
+    # sit on ITS registered branch before any sync) is branch-agnostic — the
+    # canonical godot-mcp checkout tracks the release gate branch by design
+    # (SEE-1675 裁决 2 选 A, 方案 §4.0 S2), so a non-default registered branch
+    # is a valid registration form; only an empty branch is a defect.
+    if not branch:
         return (
             False,
-            f"config branch is '{branch}'; only 'master' or 'main' is supported for main-repo protection",
+            "config branch is empty; a registered tracking branch is required",
             False,
         )
 

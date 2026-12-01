@@ -16,6 +16,11 @@
       "id": "gqt",
       "git": "https://github.com/tadki/godot-qa-toolkit.git",
       "notes": "godot-qa-toolkit canonical checkout（~/tools/godot-qa-toolkit）"
+    },
+    {
+      "id": "godot-mcp",
+      "git": "https://github.com/tadki/godot-mcp.git",
+      "notes": "godot-mcp 规范检出（~/tools/godot-mcp，跟踪 release 放行分支）。登记后 push-guard 的 force 拦截（push-guard-force-push-gate）随之覆盖该仓全部分支——shared 分支同样不可 force；master 门作用域仍限 kol/gqt（godot-mcp main 直推不在本地 master 门内，远端 main 由 GitHub ruleset 保护）。"
     }
   ]
 }
