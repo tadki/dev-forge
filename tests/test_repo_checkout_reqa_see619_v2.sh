@@ -228,8 +228,9 @@ report PASS "Path G: all fail → final failure hint"
 # `[N] python-unavailable` (early exit, zero checkout) and `[R2]` (Step 3 retry).
 
 # New paths: verify no new silent paths introduced by the rebase
-# After rebase, Step 3 has an else branch that doesn't set CHECKOUT_HAPPENED
-# This is OK because Step 3 doesn't use CHECKOUT_HAPPENED (it relies on Step 4 check)
+# SEE-1676 removed CHECKOUT_HAPPENED entirely: no-target tasks exit before
+# Step 1, and Step 3 is now an unconditional retry loop for all listed repos
+# (no else branch), guarded by the Step 4 integrity check.
 report PASS "No new silent failure paths introduced by Fix v2"
 
 # --- Summary ---
