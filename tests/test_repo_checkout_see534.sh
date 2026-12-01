@@ -78,6 +78,47 @@ SCRIPT
     chmod +x "$bindir/multica"
 }
 
+# --- Shared assertions for the SEE-1676 no-target cases ---
+
+# Byte-identical tree snapshot: every path name + file md5, hashed to one digest.
+snapshot_tree() {  # $1 dir
+    find "$1" -mindepth 1 | sort | while IFS= read -r p; do
+        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
+    done | md5sum | cut -d' ' -f1
+}
+
+# Assert the logging mock was never invoked; returns 1 on violation.
+assert_zero_multica_calls() {  # $1 mockbin
+    if [ -s "$1/calls.log" ]; then
+        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$1/calls.log")"
+        FAIL=$((FAIL+1))
+        return 1
+    fi
+}
+
+# Assert a pre-existing repo dir is byte-identical across the hook run.
+assert_dir_untouched() {  # $1 snapshot before $2 snapshot after
+    if [ "$1" != "$2" ]; then
+        echo "  FAIL: pre-existing repo directory was modified without any project resources"
+        FAIL=$((FAIL+1))
+        return 1
+    fi
+}
+
+# Assert the no-target hint is honest: mentions 未检出, no cd guidance, no
+# checkout-success claim.
+assert_honest_no_checkout_hint() {  # $1 hint
+    if echo "$1" | grep -q "未检出" && \
+       ! echo "$1" | grep -q "cd 到" && \
+       ! echo "$1" | grep -q "自动检出"; then
+        echo "  PASS"
+        PASS=$((PASS+1))
+    else
+        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $1"
+        FAIL=$((FAIL+1))
+    fi
+}
+
 # Helper: run hook script in a controlled env with optional mock PATH
 run_hook() {
     local workdir="$1"
@@ -133,25 +174,13 @@ test_A2_no_repo_no_resources_no_checkout() {
 
     local hint
     hint=$(get_hint "$out")
-    if [ -s "$mockbin/calls.log" ]; then
-        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$mockbin/calls.log")"
-        FAIL=$((FAIL+1))
-        return
-    fi
+    assert_zero_multica_calls "$mockbin" || return
     if [ -d "$wd/KingOfLikes-Godot" ]; then
         echo "  FAIL: fallback checkout created a repo dir without any project resources"
         FAIL=$((FAIL+1))
         return
     fi
-    if echo "$hint" | grep -q "未检出" && \
-       ! echo "$hint" | grep -q "cd 到" && \
-       ! echo "$hint" | grep -q "自动检出"; then
-        echo "  PASS"
-        PASS=$((PASS+1))
-    else
-        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $hint"
-        FAIL=$((FAIL+1))
-    fi
+    assert_honest_no_checkout_hint "$hint"
 }
 
 test_A3_corrupt_repo_dir_proceeds_to_checkout() {
@@ -474,9 +503,7 @@ test_F2_empty_resources_no_checkout_untouched() {
     echo '{"resources":[]}' > "$wd/.multica/project/resources.json"
     make_valid_repo "$wd/KingOfLikes-Godot"
     local before
-    before=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
-        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
-    done | md5sum | cut -d' ' -f1)
+    before=$(snapshot_tree "$wd/KingOfLikes-Godot")
 
     local mockbin="$TMPDIR/F2_mock_bin"
     make_mock_multica_logging "$mockbin"
@@ -486,28 +513,10 @@ test_F2_empty_resources_no_checkout_untouched() {
 
     local hint after
     hint=$(get_hint "$out")
-    after=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
-        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
-    done | md5sum | cut -d' ' -f1)
-    if [ -s "$mockbin/calls.log" ]; then
-        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$mockbin/calls.log")"
-        FAIL=$((FAIL+1))
-        return
-    fi
-    if [ "$before" != "$after" ]; then
-        echo "  FAIL: pre-existing repo directory was modified without any project resources"
-        FAIL=$((FAIL+1))
-        return
-    fi
-    if echo "$hint" | grep -q "未检出" && \
-       ! echo "$hint" | grep -q "cd 到" && \
-       ! echo "$hint" | grep -q "自动检出"; then
-        echo "  PASS"
-        PASS=$((PASS+1))
-    else
-        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $hint"
-        FAIL=$((FAIL+1))
-    fi
+    after=$(snapshot_tree "$wd/KingOfLikes-Godot")
+    assert_zero_multica_calls "$mockbin" || return
+    assert_dir_untouched "$before" "$after" || return
+    assert_honest_no_checkout_hint "$hint"
 }
 
 test_F3_no_resources_file_no_checkout_untouched() {
@@ -516,9 +525,7 @@ test_F3_no_resources_file_no_checkout_untouched() {
     mkdir -p "$wd"
     make_valid_repo "$wd/KingOfLikes-Godot"
     local before
-    before=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
-        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
-    done | md5sum | cut -d' ' -f1)
+    before=$(snapshot_tree "$wd/KingOfLikes-Godot")
 
     local mockbin="$TMPDIR/F3_mock_bin"
     make_mock_multica_logging "$mockbin"
@@ -528,28 +535,10 @@ test_F3_no_resources_file_no_checkout_untouched() {
 
     local hint after
     hint=$(get_hint "$out")
-    after=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
-        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
-    done | md5sum | cut -d' ' -f1)
-    if [ -s "$mockbin/calls.log" ]; then
-        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$mockbin/calls.log")"
-        FAIL=$((FAIL+1))
-        return
-    fi
-    if [ "$before" != "$after" ]; then
-        echo "  FAIL: pre-existing repo directory was modified without any project resources"
-        FAIL=$((FAIL+1))
-        return
-    fi
-    if echo "$hint" | grep -q "未检出" && \
-       ! echo "$hint" | grep -q "cd 到" && \
-       ! echo "$hint" | grep -q "自动检出"; then
-        echo "  PASS"
-        PASS=$((PASS+1))
-    else
-        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $hint"
-        FAIL=$((FAIL+1))
-    fi
+    after=$(snapshot_tree "$wd/KingOfLikes-Godot")
+    assert_zero_multica_calls "$mockbin" || return
+    assert_dir_untouched "$before" "$after" || return
+    assert_honest_no_checkout_hint "$hint"
 }
 
 # ============================================================

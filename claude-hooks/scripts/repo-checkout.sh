@@ -116,6 +116,17 @@ print(target)
 " 2>/dev/null
 }
 
+# --- Helper: derive a repo's local dir name from its URL (SEE-1676) ---
+# The bash twin of the name derivation inside resolve_target_repo_dir: last
+# URL path component with a trailing ".git" stripped. Keep the two in sync —
+# they diverge only on pathological URLs (one ending in "/.git": the python
+# side skips it, this side does not). Unifying them across languages is not
+# provably behavior-preserving, so the shared rule is documented here instead
+# of merged.
+repo_dir_from_url() {
+    basename "$1" .git
+}
+
 # --- Helper: resolve issue_id via MULTICA_TASK_ID -> MULTICA_AGENT_ID fallback chain ---
 resolve_issue_id() {
     # Path 0 (most reliable): direct lookup by task id via agent tasks. From the
@@ -953,7 +964,7 @@ CHECKOUT_DIAG=""
 
 while read -r repo_url; do
     if [ -n "$repo_url" ]; then
-        checkout_repo "$repo_url" "$(basename "$repo_url" .git)"
+        checkout_repo "$repo_url" "$(repo_dir_from_url "$repo_url")"
     fi
 done < <(get_repo_urls "$RESOURCES_FILE")
 
@@ -973,7 +984,7 @@ rm -rf "$REPO_DIR"
 
 while read -r repo_url; do
     if [ -n "$repo_url" ]; then
-        checkout_repo "$repo_url" "$(basename "$repo_url" .git)"
+        checkout_repo "$repo_url" "$(repo_dir_from_url "$repo_url")"
     fi
 done < <(get_repo_urls "$RESOURCES_FILE")
 
