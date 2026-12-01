@@ -339,7 +339,7 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 | `taskstop-sidecar-finished-sync`（rules.d/taskstop-sidecar-sync.json，SEE-1624 §SPEC-018） | PostToolUse | tool TaskStop；仅明确成功且响应与请求 id 一致才写，失败/not found/非法或穿越 id 不写 | `taskstop-sidecar-sync.sh` | 否（仅将既有 sidecar meta `agent-<key>.meta.json` 的 `finished` 原子置为 `true`，保留其余字段且幂等；全程 fail-open、异常 exit 0；live 且缺 `finished` 仍由 stop-guard exit 2） | Bachi（§SPEC-018 停止事件与 meta 生命周期同步根修） |
 | `stop-guard-live-subagents`（rules.d/stop-guard-subagents.json，SEE-1559 §SPEC-005） | Stop | 脚本扫描 session `subagents/*.meta.json`，存在 `finished != true` 的 sub-agent 即阻断；`stop_hook_active=true` 自守放行；载荷/目录缺失 fail-open | `stop-guard-subagents.sh` | **是**（`deny_exit_codes[2]` → 引擎 exit2 通道直通，exit 2 + stderr 阻止 Stop；脚本失败 fail-open） | Archi（SEE-1559 根因防线） |
 | `stop-guard-background-tasks`（rules.d/stop-guard-background-tasks.json，SEE-1636） | Stop | 仅托管运行（`MULTICA_TASK_ID` 非空）；脚本按 Stop 载荷 `background_tasks` 判定，`type` 不含 agent 且 `status` 不在终态词表（completed/failed/killed/stopped/cancelled/exited/done/timed_out，缺失/未知按活任务计）即阻断；`stop_hook_active=true` 自守放行；载荷级 fail-open；与 sub-agent 守卫同命中时代送其指引（引擎 exitChannel 首条胜出） | `stop-guard-background-tasks.sh` | **是**（`deny_exit_codes[2]` → 引擎 exit2 通道直通，exit 2 + stderr 阻止 Stop） | Bachi（SEE-1636 本地止血防线） |
-| `repo-checkout-mount` | SessionStart | payload hook_event_name equals SessionStart | `repo-checkout.sh` | 否（session 启动自动 checkout 工作分支，additionalContext hint） | Bachi（SEE-1117 活跃维护） |
+| `repo-checkout-mount` | SessionStart | payload hook_event_name equals SessionStart | `repo-checkout.sh` | 否（有 project 时自动 checkout 项目仓库并把工作分支落到目标仓；无 project 不检出，只输出手动 checkout 提示） | Bachi（SEE-1117 活跃维护） |
 | `plan-mode-permission-allow`（rules.d/plan-mode-auto-allow.json） | PermissionRequest | payload permission_mode equals "plan"（字符串精确等值） | `plan-mode-allow.sh` | 否（allow 放行；非 plan 输出为空 → 透传原审批流；脚本失败 fail-open 降级手动审批） | Owner（jerry，Mac 原始裁定 2026-10-29，2026-11-03 迁入） |
 
 说明：
@@ -353,6 +353,15 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 
 - **行为契约**：非 push Bash 载荷必须 exit 0、原样透传，且不改变任何远端 ref。`tests/test_push_guard_no_implicit_push_see1642.sh` 在本地分支领先同名 upstream 的夹具中，以本地 bare 远端全部 ref 的前后快照钉住该性质；测试不访问真实远端。
 - **CI 静态门**：lint job 执行 `shellcheck -S style --include=SC2006 claude-hooks/scripts/push-guard.sh`，防止 `node -e "..."` 双引号串内的旧式反引号命令替换复发。静态门与行为回归互补，不替代行为验证。
+
+#### repo-checkout 项目驱动检出与目标仓判定（SEE-1676）
+
+- **触发与数据源**：`repo-checkout-mount` 在 SessionStart 调用 `repo-checkout.sh`；脚本读取任务目录的 `.multica/project/resources.json`（运行时按 issue 的单选 `project_id` 写入项目资源）。任务没有 project——文件缺失、`resources` 为空、没有 `github_repo` 资源、JSON 无法解析，或 python 不可用——时脚本早退：**不检出、不建分支、不写 metadata、不改动已有目录**，只输出一条中性提示；需要仓库时由 agent 手动执行 `multica repo checkout <仓库 URL>`。
+- **有 project 的检出**：保留逐仓检出行为。首个 run 检出项目的全部 `github_repo` 资源；stale worktree 注册导致检出失败时，对该仓重试一次；目标仓首轮仍不完整时进入 Step 3，对全部资源再检出一次。
+- **目标仓判定**：单一函数 `resolve_target_repo_dir` 依据 `project_title` 与 `github_repo` 资源名判定，顺序为「仓库名与 `project_title` 相等 → 仓库名以 `project_title` 为前缀 → 列表首位 `github_repo`」；多重命中取列表顺序首个，只有一个 `github_repo` 时即该仓。工作分支创建、对齐与 cd 提示三处共用这一判定；Step 1/3 的检出循环不再重写目标仓变量。现网四个 project 的列表首位均为项目自己的仓：dev-forge → `dev-forge`、godot-qa-toolkit → `godot-qa-toolkit`、godot-mcp → `godot-mcp`、KingOfLikes → `KingOfLikes-Godot`。
+- **连带影响**：无 project 的任务（含 KOL 聊天会话）不再自动检出；这类任务手动 checkout 后，钩子不会代跑 submodule 物化与 KOL `project.godot` 生成，需要时自行执行 `git submodule update --init --recursive` 及其他项目内准备步骤。
+- **部署与现场验证**：PR 合入不等于部署；变更生产钩子层（`~/tools/dev-forge`）须 Owner 明确授权。部署后在第一个多仓 issue run 验证：三远端 `git ls-remote --heads origin 'shared/SEE-*'` 无新增误建分支，cd 提示指向项目自己的仓；另以无 project 的任务确认不检出。
+- **历史口径**：历史评审台账与 `docs/archive/` 中「写死 KOL 回退」「resources 末位仓选仓」「将使用默认仓库配置」等描述均为修复前事实，已被本节取代；dated 记录按原样保留，不作为当前行为依据。
 
 #### Stop 后台任务守卫使用说明
 
@@ -513,7 +522,8 @@ INPUT="${INPUT%$'\n'}"
 
 ---
 
-*文档版本：2026-11-28（SEE-1650 §SPEC-015 本地钩子豁免与远端 main PR 口径对齐）*
+*文档版本：2026-12-01（SEE-1676 §SPEC-011 项目驱动检出与目标仓判定）*
+*更新记录：SEE-1676 §SPEC-011 文档更新（2026-12-01，Archi 实施，随 PR #112 同分支交付）—— §5.1 补写 repo-checkout 的项目驱动检出、无 project 早退、目标仓判定（相等 → 前缀 → 首位）、工作分支三处共用、Step 1/3 不复写目标仓、连带影响与 Owner 授权部署后的现场验证；同步更新 `repo-checkout-mount` 登记行，并注明历史台账/归档中的旧回退、末位仓与旧提示均已被取代。零行为：仅文档说明，未改脚本、规则、注册或测试。*
 *更新记录：SEE-1650 §SPEC-015 说明文字对齐（2026-11-28，Archi 实施）—— push-guard 脚本注释、gates 说明与 deny 文案、repos notes、CI 报告与豁免测试注释统一为“本地钩子豁免；远端 main 须经 PR、保持线性且只开 rebase merge”。零行为：仅说明文字，未改判定条件、作用域、正则、退出码或测试断言。*
 *更新记录：SEE-1642 §SPEC-006 文档闭环（2026-11-27，Archi 实施）—— §5.1 增补非 push 载荷 exit 0、原样透传且不改变远端 ref 的行为契约，以及 lint job 的 SC2006 静态门；行为回归与静态门职责互补。零行为：仅文档说明补齐，未改 workflow、脚本、规则或测试。*
 *更新记录：SEE-1636 §SPEC-012 文档更新（2026-11-25，Archi 实施）—— §5.1 增补 `stop-guard-background-tasks` 的用途、生效范围、单次拦截、常驻服务例外、双守卫并存与回滚说明；核对 §2.3、§5.1 登记行与脚本、规则及 runtime_artifacts 一致，登记行无需改动。零行为：仅文档说明补齐，未改规则/注册/代码/测试。*
