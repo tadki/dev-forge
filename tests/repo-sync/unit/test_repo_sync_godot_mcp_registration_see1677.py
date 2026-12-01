@@ -67,6 +67,11 @@ def test_registration_loads_via_single_file_loader():
     assert cfg["ff_only"] is True
     assert cfg["dry_run"] is False
     assert cfg["stash_on_dirty"] is True
+    # §SPEC-027: tracking a non-default branch requires the explicit
+    # declaration in the registration — godot-mcp declares it.
+    assert cfg["track_non_default_branch"] is True
+    # 告警落点与其余 repo-sync 登记同源（SEE-476 机制 issue，devforge/kol 同用）。
+    assert cfg["alert_issue_id"] == "a3181de2-539c-4624-9db8-30b1003ec6f9"
     # 日志/状态落点必须在规范检出之外：godot-mcp 的 .gitignore 不忽略 .dev，
     # 仓内日志会把检出弄脏，判据 4 的「同步后 porcelain 为空」就不成立。
     repo_root = Path(cfg["repo_path"])
@@ -81,13 +86,12 @@ def test_registration_appears_exactly_once_in_registry_dir_mode():
     assert names.count("godot-mcp") == 1
 
 
-def test_branch_guard_accepts_non_default_registered_branch(tmp_path):
-    # SEE-1677 §SPEC-009：规范检出跟踪放行分支 release（SEE-1675 裁决 2 选 A），
-    # guard 的保护语义（规则 2-7：检出必须在「注册分支」上）与分支名无关——
-    # 非默认注册分支是合法登记形态；校验底线只拒绝空注册分支。
+def test_branch_guard_rejects_release_without_declaration(tmp_path):
+    # §SPEC-027 路径一：没有显式声明的登记仍然只接受 master/main——未声明而
+    # 写 release 的登记被 persistent 拒绝（既有保护零削弱）。
     from repo_sync import ensure_on_registered_branch
 
-    repo = tmp_path / "repo"
+    repo = tmp_path / "repo-nodecl"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "release")
     _git(repo, "config", "user.email", "test@test.com")
@@ -96,13 +100,55 @@ def test_branch_guard_accepts_non_default_registered_branch(tmp_path):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
 
-    ok, msg, _ = ensure_on_registered_branch(str(repo), "release", False, False, _quiet_logger())
-    assert ok, f"non-default registered branch rejected: {msg}"
-    assert "already on release" in msg
+    ok, msg, had_stash = ensure_on_registered_branch(
+        str(repo), "release", True, False, _quiet_logger(), track_non_default_branch=False
+    )
+    assert ok is False, f"undeclared release branch accepted: {msg}"
+    assert "only 'master' or 'main'" in msg
+    assert had_stash is False
 
-    ok2, msg2, _ = ensure_on_registered_branch(str(repo), "", False, False, _quiet_logger())
-    assert not ok2, "empty registered branch must stay rejected"
-    assert "empty" in msg2
+
+def test_branch_guard_accepts_release_with_declaration(tmp_path):
+    # §SPEC-027 路径二：登记显式声明跟踪非默认分支才放开；放开后 guard 对该
+    # 分支施用与默认分支完全相同的保护（此处：检出已在注册分支上 → no-op）。
+    from repo_sync import ensure_on_registered_branch
+
+    repo = tmp_path / "repo-declared"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "release")
+    _git(repo, "config", "user.email", "test@test.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "a.txt").write_text("a")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+
+    ok, msg, had_stash = ensure_on_registered_branch(
+        str(repo), "release", True, False, _quiet_logger(), track_non_default_branch=True
+    )
+    assert ok, f"declared release branch rejected: {msg}"
+    assert "already on release" in msg
+    assert had_stash is False
+
+
+def test_run_sync_rejects_undeclared_release_registration(tmp_path):
+    # §SPEC-027 路径一的 run_sync 级钉：未声明而写 release 的登记在 branch
+    # guard 处 persistent 失败，同步体不执行。
+    config = {
+        "repo_path": str(tmp_path / "repo"),
+        "remote": "origin",
+        "branch": "release",
+        "log_dir": str(tmp_path / "logs"),
+        "state_file": str(tmp_path / "state.json"),
+        "lock_file": str(tmp_path / "sync.lock"),
+        "stash_on_dirty": True,
+    }
+    (tmp_path / "repo").mkdir()
+
+    result = run_sync(config, _quiet_logger(), direction=Direction.PULL_ONLY)
+    assert result["success"] is False
+    assert result["action"] == "branch_guard"
+    assert "only 'master' or 'main'" in result["message"]
+    assert result["error_category"] == "persistent"
 
 
 # ---------------------------------------------------------------------------
