@@ -604,6 +604,7 @@ def ensure_on_registered_branch(
     dry_run: bool,
     logger: logging.Logger,
     timeout: int | None = None,
+    track_non_default_branch: bool = False,
 ) -> tuple[bool, str, bool]:
     """Ensure repo is on the registered branch before sync.
 
@@ -626,15 +627,19 @@ def ensure_on_registered_branch(
     """
     # 1. Config validation (#10)
     # SEE-1430b: dev-forge itself registered on 'main' — accept both defaults.
-    # SEE-1677 §SPEC-009: the guard's protection (rules 2-7: the checkout must
-    # sit on ITS registered branch before any sync) is branch-agnostic — the
-    # canonical godot-mcp checkout tracks the release gate branch by design
-    # (SEE-1675 裁决 2 选 A, 方案 §4.0 S2), so a non-default registered branch
-    # is a valid registration form; only an empty branch is a defect.
-    if not branch:
+    # SEE-1677 §SPEC-027 (方案漏项补法): default protection unchanged — a
+    # registration WITHOUT an explicit declaration still only accepts
+    # master/main (any other branch is a persistent rejection, keeping the
+    # daemon from switching production checkouts onto arbitrary branches).
+    # Tracking a non-default branch requires the registration to declare
+    # `track_non_default_branch: true` (the canonical godot-mcp checkout
+    # tracks the release gate branch by design, SEE-1675 裁决 2 选 A); the
+    # declaration only opens the validation gate — rules 2-7 below apply
+    # identically to the declared branch.
+    if branch not in ("master", "main") and not track_non_default_branch:
         return (
             False,
-            "config branch is empty; a registered tracking branch is required",
+            f"config branch is '{branch}'; only 'master' or 'main' is supported for main-repo protection",
             False,
         )
 
@@ -1980,6 +1985,9 @@ def run_sync(
     # Branch guard (SEE-869): ensure the main repo sits on its registered branch before sync.
     # If a stash was taken here, it is restored once after the sync body
     # completes (single stash + single pop per cycle — never nested).
+    # SEE-1677 §SPEC-027: a registration may declare it tracks a non-default
+    # branch (track_non_default_branch: true); without the declaration the
+    # guard only accepts master/main, unchanged from the pre-1677 behavior.
     guard_ok, guard_msg, had_stash = ensure_on_registered_branch(
         repo_path,
         branch,
@@ -1987,6 +1995,7 @@ def run_sync(
         dry_run,
         logger,
         timeout=subprocess_timeout,
+        track_non_default_branch=bool(config.get("track_non_default_branch", False)),
     )
     if not guard_ok:
         result["success"] = False
