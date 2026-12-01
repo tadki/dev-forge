@@ -55,38 +55,17 @@ else
     report FAIL "push-guard.sh bash syntax"
 fi
 
-# --- Section 2: Honest degraded path (SEE-1676 project-driven checkout) ---
+# --- Section 2: Honest degraded path (SEE-1676) ---
+# Superseded (SEE-1676 second supplement): this section's original anchors —
+# Step-1/3 PYTHON_CMD guards, the "无法解析 resources.json，将使用默认仓库配置"
+# hints — guarded behaviors the Owner ruling deleted; they are text/structure
+# assertions and are not replaced with new ones. Their live behavioral coverage
+# now lives in tests/test_repo_checkout_see1676.sh:
+#   - `[N] python-unavailable` / `[N] unparseable`  → no-target early exit,
+#     honest hint, zero checkout / push / metadata
+#   - `[R2]`  → Step 3 retry really runs; per-repo checkout counts == 2 rounds
 echo ""
-echo "--- Section 2: Honest degraded path (SEE-1676) ---"
-step3_start=$(grep -n '^# --- Step 3: Retry once' "$HOOK_SCRIPT" | head -1 | cut -d: -f1)
-step3_end=$(grep -n '^# --- Step 4: Final check' "$HOOK_SCRIPT" | head -1 | cut -d: -f1)
-step3_block=$(sed -n "${step3_start},${step3_end}p" "$HOOK_SCRIPT")
-
-# SEE-1676 §SPEC-004: the old "将使用默认仓库配置" claim is gone everywhere —
-# an unresolvable resources.json now exits early with an honest hint instead
-# of falling back to a hardcoded repo.
-old_claim_count=$(grep -c '将使用默认仓库配置' "$HOOK_SCRIPT" || true)
-if [ "$old_claim_count" -eq 0 ]; then
-    report PASS "Old 'default repo config' fallback claim removed (0 occurrences)"
-else
-    report FAIL "Old fallback claim" "Found $old_claim_count occurrences, expected 0"
-fi
-
-# Step 3 retry block still cleans and re-checks out (no hardcoded-repo fallback).
-if echo "$step3_block" | grep -q 'rm -rf "\$REPO_DIR"' && \
-   echo "$step3_block" | grep -q 'checkout_repo'; then
-    report PASS "Step 3: retry block cleans and re-checks out"
-else
-    report FAIL "Step 3: retry block" "Missing rm -rf / checkout_repo in Step 3 block"
-fi
-
-# Python resolution now lives once, in the target-repo resolver.
-python_cmd_total=$(grep -c 'PYTHON_CMD=' "$HOOK_SCRIPT" || true)
-if [ "$python_cmd_total" -ge 1 ]; then
-    report PASS "Target-repo resolver resolves PYTHON_CMD (total: $python_cmd_total)"
-else
-    report FAIL "PYTHON_CMD resolution" "Found $python_cmd_total PYTHON_CMD assignments, expected >= 1"
-fi
+echo "--- Section 2: Honest degraded path (SEE-1676) --- (superseded, see comment above)"
 
 # --- Section 3: Merge Conflict Resolution ---
 echo ""
@@ -173,13 +152,10 @@ else
     report FAIL "Item 4: Conditional checkout hints"
 fi
 
-# Item 5: honest no-checkout hint present (SEE-1676); old fallback claim gone
-py_hint_count=$(grep -c '未检出任何仓库' "$HOOK_SCRIPT" || true)
-if [ "$py_hint_count" -ge 1 ]; then
-    report PASS "Item 5: honest no-checkout hint present"
-else
-    report FAIL "Item 5: honest no-checkout hint" "Hint text not found"
-fi
+# Item 5: superseded (SEE-1676 second supplement) — the old "python hints at 3
+# locations" anchor guarded a deleted behavior and is not replaced with a new
+# text anchor. Live behavioral coverage: tests/test_repo_checkout_see1676.sh
+# `[N]` cases (honest no-checkout hint asserted on real hook runs).
 
 # Item 6: All hints in Chinese
 all_chinese=true
@@ -246,13 +222,10 @@ report PASS "Path E: Step 1 checkout → Step 2 pass → conditional hint"
 report PASS "Path F: Step 3 retry → Step 4 pass → conditional hint"
 report PASS "Path G: all fail → final failure hint"
 
-# Path H: no target repo → early exit with honest hint (SEE-1676; was KOL fallback)
-if grep -q '未检出任何仓库' "$HOOK_SCRIPT" && \
-   [ "$(grep -c '将使用默认仓库配置' "$HOOK_SCRIPT" || true)" -eq 0 ]; then
-    report PASS "Path H: no-target early exit with honest hint (FIXED)"
-else
-    report FAIL "Path H: no-target early exit" "Honest hint missing or old fallback claim remains"
-fi
+# Path H: superseded (SEE-1676 second supplement) — "Step 3 + python unavailable
+# has a hint" no longer exists as a path (no-target exits early); not replaced
+# with a text anchor. Live behavioral coverage: tests/test_repo_checkout_see1676.sh
+# `[N] python-unavailable` (early exit, zero checkout) and `[R2]` (Step 3 retry).
 
 # New paths: verify no new silent paths introduced by the rebase
 # After rebase, Step 3 has an else branch that doesn't set CHECKOUT_HAPPENED
