@@ -64,6 +64,20 @@ SCRIPT
     chmod +x "$bindir/multica"
 }
 
+# Create a mock multica that only records its invocations (next to itself) and
+# never mutates anything — used to prove the hook issues zero multica calls.
+make_mock_multica_logging() {
+    local bindir="$1"
+    mkdir -p "$bindir"
+    cat > "$bindir/multica" <<'SCRIPT'
+#!/bin/bash
+# Mock multica: records every invocation next to itself; mutates nothing.
+{ printf '%s\n' "$*"; } >> "$(dirname "$0")/calls.log" 2>/dev/null || true
+exit 0
+SCRIPT
+    chmod +x "$bindir/multica"
+}
+
 # Helper: run hook script in a controlled env with optional mock PATH
 run_hook() {
     local workdir="$1"
@@ -107,23 +121,35 @@ test_A1_valid_repo_exists_skip_checkout() {
     fi
 }
 
-test_A2_no_repo_no_resources_fallback() {
-    echo "[TEST A2] No repo, no resources.json → fallback checkout with mock..."
+test_A2_no_repo_no_resources_no_checkout() {
+    echo "[TEST A2] No repo, no resources.json → zero checkout, honest no-checkout hint..."
     local wd="$TMPDIR/A2"
     mkdir -p "$wd"
     local mockbin="$TMPDIR/A2_mock_bin"
-    make_mock_multica_success "$mockbin" "KingOfLikes-Godot"
+    make_mock_multica_logging "$mockbin"
 
     local out
     out=$(run_hook "$wd" "$mockbin")
 
     local hint
     hint=$(get_hint "$out")
-    if echo "$hint" | grep -q "自动检出"; then
+    if [ -s "$mockbin/calls.log" ]; then
+        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$mockbin/calls.log")"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    if [ -d "$wd/KingOfLikes-Godot" ]; then
+        echo "  FAIL: fallback checkout created a repo dir without any project resources"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    if echo "$hint" | grep -q "未检出" && \
+       ! echo "$hint" | grep -q "cd 到" && \
+       ! echo "$hint" | grep -q "自动检出"; then
         echo "  PASS"
         PASS=$((PASS+1))
     else
-        echo "  FAIL: Expected success hint after fallback checkout, got: $hint"
+        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $hint"
         FAIL=$((FAIL+1))
     fi
 }
@@ -441,43 +467,87 @@ test_F1_valid_resources_uses_detected_name() {
     fi
 }
 
-test_F2_empty_resources_falls_back() {
-    echo "[TEST F2] Empty resources.json → falls back to REPO_NAME..."
+test_F2_empty_resources_no_checkout_untouched() {
+    echo "[TEST F2] Empty resources.json → zero checkout, pre-existing repo untouched..."
     local wd="$TMPDIR/F2"
     mkdir -p "$wd/.multica/project"
     echo '{"resources":[]}' > "$wd/.multica/project/resources.json"
     make_valid_repo "$wd/KingOfLikes-Godot"
+    local before
+    before=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
+        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
+    done | md5sum | cut -d' ' -f1)
+
+    local mockbin="$TMPDIR/F2_mock_bin"
+    make_mock_multica_logging "$mockbin"
 
     local out
-    out=$(run_hook "$wd")
+    out=$(run_hook "$wd" "$mockbin")
 
-    local hint
+    local hint after
     hint=$(get_hint "$out")
-    if echo "$hint" | grep -q "KingOfLikes-Godot"; then
+    after=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
+        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
+    done | md5sum | cut -d' ' -f1)
+    if [ -s "$mockbin/calls.log" ]; then
+        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$mockbin/calls.log")"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    if [ "$before" != "$after" ]; then
+        echo "  FAIL: pre-existing repo directory was modified without any project resources"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    if echo "$hint" | grep -q "未检出" && \
+       ! echo "$hint" | grep -q "cd 到" && \
+       ! echo "$hint" | grep -q "自动检出"; then
         echo "  PASS"
         PASS=$((PASS+1))
     else
-        echo "  FAIL: Should fall back to 'KingOfLikes-Godot', got: $hint"
+        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $hint"
         FAIL=$((FAIL+1))
     fi
 }
 
-test_F3_no_resources_file_falls_back() {
-    echo "[TEST F3] No resources.json → falls back to REPO_NAME..."
+test_F3_no_resources_file_no_checkout_untouched() {
+    echo "[TEST F3] No resources.json → zero checkout, pre-existing repo untouched..."
     local wd="$TMPDIR/F3"
     mkdir -p "$wd"
     make_valid_repo "$wd/KingOfLikes-Godot"
+    local before
+    before=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
+        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
+    done | md5sum | cut -d' ' -f1)
+
+    local mockbin="$TMPDIR/F3_mock_bin"
+    make_mock_multica_logging "$mockbin"
 
     local out
-    out=$(run_hook "$wd")
+    out=$(run_hook "$wd" "$mockbin")
 
-    local hint
+    local hint after
     hint=$(get_hint "$out")
-    if echo "$hint" | grep -q "KingOfLikes-Godot"; then
+    after=$(find "$wd/KingOfLikes-Godot" -mindepth 1 | sort | while IFS= read -r p; do
+        if [ -f "$p" ]; then printf 'F %s %s\n' "$p" "$(md5sum "$p" | cut -d' ' -f1)"; else printf 'D %s\n' "$p"; fi
+    done | md5sum | cut -d' ' -f1)
+    if [ -s "$mockbin/calls.log" ]; then
+        echo "  FAIL: hook invoked multica (expected zero calls): $(tr '\n' ';' < "$mockbin/calls.log")"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    if [ "$before" != "$after" ]; then
+        echo "  FAIL: pre-existing repo directory was modified without any project resources"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    if echo "$hint" | grep -q "未检出" && \
+       ! echo "$hint" | grep -q "cd 到" && \
+       ! echo "$hint" | grep -q "自动检出"; then
         echo "  PASS"
         PASS=$((PASS+1))
     else
-        echo "  FAIL: Should fall back to 'KingOfLikes-Godot', got: $hint"
+        echo "  FAIL: Expected honest no-checkout hint without cd guidance, got: $hint"
         FAIL=$((FAIL+1))
     fi
 }
@@ -618,7 +688,7 @@ echo ""
 
 echo "--- Suite A: Entry Point — check_integrity() First ---"
 test_A1_valid_repo_exists_skip_checkout
-test_A2_no_repo_no_resources_fallback
+test_A2_no_repo_no_resources_no_checkout
 test_A3_corrupt_repo_dir_proceeds_to_checkout
 
 echo ""
@@ -646,8 +716,8 @@ test_E3_hint_uses_detected_repo_dir
 echo ""
 echo "--- Suite F: resources.json Parsing ---"
 test_F1_valid_resources_uses_detected_name
-test_F2_empty_resources_falls_back
-test_F3_no_resources_file_falls_back
+test_F2_empty_resources_no_checkout_untouched
+test_F3_no_resources_file_no_checkout_untouched
 
 echo ""
 echo "--- Suite G: Unchanged Functions ---"

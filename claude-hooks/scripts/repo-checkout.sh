@@ -1,9 +1,9 @@
 #!/bin/bash
 # SessionStart hook — auto-checkout repos on agent startup
 # SEE-505: Added integrity check, retry, and non-blocking hints via hookSpecificOutput
-
-FALLBACK_URL="https://github.com/tadki/KingOfLikes-Godot.git"
-REPO_NAME="KingOfLikes-Godot"
+# SEE-1676: checkout is driven by the issue's project field (resources.json).
+# No project → no checkout (one honest hint); the working branch lands in the
+# project's own repo (resolve_target_repo_dir).
 
 # SEE-1005: SessionStart fires in every CC session, including independent
 # subprocesses spawned for controlled experiments. Two protections bound it:
@@ -60,6 +60,59 @@ try:
                 print(url)
 except Exception:
     pass
+" 2>/dev/null
+}
+
+# --- Helper: resolve the target repo dir from the issue's project (SEE-1676) ---
+# Single decision point shared by branch creation, alignment, and the cd hint.
+# Decision order (Owner ruling 2026-12-01): repo name == project_title → repo
+# name prefixed by project_title → first github_repo (multi-hit takes list
+# order; a single github_repo is necessarily the first). Empty output means no
+# target (file missing, python unavailable, unparseable JSON, or no
+# github_repo resource); callers must then check out nothing, create no
+# branch, write no metadata, and leave existing directories untouched.
+resolve_target_repo_dir() {
+    local res_file="$1"
+    local PYTHON_CMD
+    [ -f "$res_file" ] || return 0
+    PYTHON_CMD="$(command -v python3 2>/dev/null || command -v python 2>/dev/null)"
+    [ -n "$PYTHON_CMD" ] || return 0
+    "$PYTHON_CMD" -c "
+import json, sys
+try:
+    with open('$res_file', 'r', encoding='utf-8') as f:
+        data = json.load(f)
+except Exception:
+    sys.exit(0)
+names = []
+for r in data.get('resources', []):
+    if r.get('resource_type') != 'github_repo':
+        continue
+    url = r.get('resource_ref', {}).get('url', '')
+    if not url:
+        continue
+    name = url.rstrip('/').rsplit('/', 1)[-1]
+    if name.endswith('.git'):
+        name = name[:-4]
+    if name:
+        names.append(name)
+if not names:
+    sys.exit(0)
+title = str(data.get('project_title') or '')
+target = ''
+if title:
+    for n in names:
+        if n == title:
+            target = n
+            break
+    if not target:
+        for n in names:
+            if n.startswith(title):
+                target = n
+                break
+if not target:
+    target = names[0]
+print(target)
 " 2>/dev/null
 }
 
@@ -730,23 +783,20 @@ maybe_early_exit_if_aligned() {
 }
 
 # --- Determine expected repo directory ---
+# SEE-1676: auto-checkout is driven by the issue's project field. The target
+# repo comes from resolve_target_repo_dir alone; when it is empty the hook
+# exits here — no checkout, no branch creation, no metadata write, no touching
+# any directory already present in the task dir — with one honest hint
+# (manual `multica repo checkout` remains the fallback for such tasks).
 RESOURCES_FILE="$PWD/.multica/project/resources.json"
-DETECTED_REPO_DIR=""
+TARGET_REPO_DIR="$(resolve_target_repo_dir "$RESOURCES_FILE")"
 
-if [ -f "$RESOURCES_FILE" ]; then
-    PYTHON_CMD="$(command -v python3 2>/dev/null || command -v python 2>/dev/null)"
-    if [ -n "$PYTHON_CMD" ]; then
-        while read -r repo_url; do
-            if [ -n "$repo_url" ]; then
-                DETECTED_REPO_DIR=$(basename "$repo_url" .git)
-            fi
-        done < <(get_repo_urls "$RESOURCES_FILE")
-    else
-        output_hint "无法解析 resources.json，将使用默认仓库配置。"
-    fi
+if [ -z "$TARGET_REPO_DIR" ]; then
+    output_hint "本任务无法判定目标仓库（未设置 project、resources.json 缺失、其中无 github_repo 资源或无法解析），本次启动未检出任何仓库、未创建分支、未写入 metadata，已有目录未改动。需要仓库时请自行执行 multica repo checkout <仓库URL>。"
+    exit 0
 fi
 
-REPO_DIR="${DETECTED_REPO_DIR:-$REPO_NAME}"
+REPO_DIR="$TARGET_REPO_DIR"
 
 # SEE-1005: re-entrancy fast path. If already aligned in the last few minutes,
 # exit immediately without any network I/O. Covers independent subprocesses
@@ -894,33 +944,18 @@ fi
 refuse_if_inside_git_repo
 
 # --- Step 1: Attempt checkout ---
-CHECKOUT_HAPPENED=false
+# SEE-1676: a target repo exists here by construction (empty target already
+# exited above), so resources.json is present and parseable. REPO_DIR stays
+# the target repo for the whole flow — the loop below must not reassign it,
+# or branch creation/alignment/hints would land on the last listed repo.
 CHECKOUT_FAILED=false
 CHECKOUT_DIAG=""
 
-if [ -f "$RESOURCES_FILE" ]; then
-    PYTHON_CMD="$(command -v python3 2>/dev/null || command -v python 2>/dev/null)"
-    if [ -n "$PYTHON_CMD" ]; then
-        while read -r repo_url; do
-            if [ -n "$repo_url" ]; then
-                REPO_DIR=$(basename "$repo_url" .git)
-                checkout_repo "$repo_url" "$REPO_DIR"
-                CHECKOUT_HAPPENED=true
-            fi
-        done < <(get_repo_urls "$RESOURCES_FILE")
-    else
-        output_hint "无法解析 resources.json，将使用默认仓库配置。"
+while read -r repo_url; do
+    if [ -n "$repo_url" ]; then
+        checkout_repo "$repo_url" "$(basename "$repo_url" .git)"
     fi
-fi
-
-# Fallback: hardcoded repo URL when resources.json is not available
-if [ "$CHECKOUT_HAPPENED" = false ]; then
-    REPO_DIR="$REPO_NAME"
-    if [ ! -d "$REPO_NAME" ]; then
-        checkout_repo "$FALLBACK_URL" "$REPO_NAME"
-    fi
-    CHECKOUT_HAPPENED=true
-fi
+done < <(get_repo_urls "$RESOURCES_FILE")
 
 # --- Step 2: Integrity check after checkout ---
 if check_integrity "$REPO_DIR"; then
@@ -933,24 +968,14 @@ if check_integrity "$REPO_DIR"; then
 fi
 
 # --- Step 3: Retry once — clean and re-checkout ---
+# REPO_DIR is still the target repo (never reassigned — SEE-1676).
 rm -rf "$REPO_DIR"
 
-if [ -f "$RESOURCES_FILE" ]; then
-    PYTHON_CMD="$(command -v python3 2>/dev/null || command -v python 2>/dev/null)"
-    if [ -n "$PYTHON_CMD" ]; then
-        while read -r repo_url; do
-            if [ -n "$repo_url" ]; then
-                REPO_DIR=$(basename "$repo_url" .git)
-                checkout_repo "$repo_url" "$REPO_DIR"
-            fi
-        done < <(get_repo_urls "$RESOURCES_FILE")
-    else
-        output_hint "无法解析 resources.json，将使用默认仓库配置。"
+while read -r repo_url; do
+    if [ -n "$repo_url" ]; then
+        checkout_repo "$repo_url" "$(basename "$repo_url" .git)"
     fi
-else
-    REPO_DIR="$REPO_NAME"
-    checkout_repo "$FALLBACK_URL" "$REPO_NAME"
-fi
+done < <(get_repo_urls "$RESOURCES_FILE")
 
 # --- Step 4: Final check after retry ---
 if check_integrity "$REPO_DIR"; then

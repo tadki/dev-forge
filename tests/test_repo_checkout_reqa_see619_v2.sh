@@ -55,40 +55,37 @@ else
     report FAIL "push-guard.sh bash syntax"
 fi
 
-# --- Section 2: QA Defect #1 Fix (Step 3 Python check) ---
+# --- Section 2: Honest degraded path (SEE-1676 project-driven checkout) ---
 echo ""
-echo "--- Section 2: QA Defect #1 Fix (Step 3 Python check) ---"
+echo "--- Section 2: Honest degraded path (SEE-1676) ---"
 step3_start=$(grep -n '^# --- Step 3: Retry once' "$HOOK_SCRIPT" | head -1 | cut -d: -f1)
 step3_end=$(grep -n '^# --- Step 4: Final check' "$HOOK_SCRIPT" | head -1 | cut -d: -f1)
 step3_block=$(sed -n "${step3_start},${step3_end}p" "$HOOK_SCRIPT")
 
-# Verify Python_CMD check exists in Step 3
-if echo "$step3_block" | grep -q 'PYTHON_CMD="\$(command -v python3'; then
-    report PASS "Step 3: PYTHON_CMD assignment present"
+# SEE-1676 §SPEC-004: the old "将使用默认仓库配置" claim is gone everywhere —
+# an unresolvable resources.json now exits early with an honest hint instead
+# of falling back to a hardcoded repo.
+old_claim_count=$(grep -c '将使用默认仓库配置' "$HOOK_SCRIPT" || true)
+if [ "$old_claim_count" -eq 0 ]; then
+    report PASS "Old 'default repo config' fallback claim removed (0 occurrences)"
 else
-    report FAIL "Step 3: PYTHON_CMD assignment" "Step 3 block lacks Python availability check"
+    report FAIL "Old fallback claim" "Found $old_claim_count occurrences, expected 0"
 fi
 
-if echo "$step3_block" | grep -q 'if \[ -n "\$PYTHON_CMD" \]'; then
-    report PASS "Step 3: PYTHON_CMD conditional present"
+# Step 3 retry block still cleans and re-checks out (no hardcoded-repo fallback).
+if echo "$step3_block" | grep -q 'rm -rf "\$REPO_DIR"' && \
+   echo "$step3_block" | grep -q 'checkout_repo'; then
+    report PASS "Step 3: retry block cleans and re-checks out"
 else
-    report FAIL "Step 3: PYTHON_CMD conditional" "Missing 'if [ -n \"\$PYTHON_CMD\" ]' guard"
+    report FAIL "Step 3: retry block" "Missing rm -rf / checkout_repo in Step 3 block"
 fi
 
-if echo "$step3_block" | grep -q '无法解析 resources.json，将使用默认仓库配置。'; then
-    report PASS "Step 3: Python unavailability hint present"
-else
-    report FAIL "Step 3: Python unavailability hint" "Missing fallback hint in else branch"
-fi
-
-# Verify pattern consistency with entry point and Step 1
-entry_has=$(grep -c 'PYTHON_CMD=' "$HOOK_SCRIPT" | head -1 || true)
-# Count PYTHON_CMD assignments across all 3 locations (entry, step1, step3)
+# Python resolution now lives once, in the target-repo resolver.
 python_cmd_total=$(grep -c 'PYTHON_CMD=' "$HOOK_SCRIPT" || true)
-if [ "$python_cmd_total" -ge 3 ]; then
-    report PASS "All 3 entry/Step1/Step3 have PYTHON_CMD assignment (total: $python_cmd_total)"
+if [ "$python_cmd_total" -ge 1 ]; then
+    report PASS "Target-repo resolver resolves PYTHON_CMD (total: $python_cmd_total)"
 else
-    report FAIL "PYTHON_CMD pattern consistency" "Found $python_cmd_total PYTHON_CMD assignments, expected >= 3"
+    report FAIL "PYTHON_CMD resolution" "Found $python_cmd_total PYTHON_CMD assignments, expected >= 1"
 fi
 
 # --- Section 3: Merge Conflict Resolution ---
@@ -176,12 +173,12 @@ else
     report FAIL "Item 4: Conditional checkout hints"
 fi
 
-# Item 5: Python hints at 3 locations
-py_hint_count=$(grep -c '无法解析 resources.json，将使用默认仓库配置。' "$HOOK_SCRIPT" || true)
-if [ "$py_hint_count" -ge 3 ]; then
-    report PASS "Item 5: Python unavailability hints at 3 locations"
+# Item 5: honest no-checkout hint present (SEE-1676); old fallback claim gone
+py_hint_count=$(grep -c '未检出任何仓库' "$HOOK_SCRIPT" || true)
+if [ "$py_hint_count" -ge 1 ]; then
+    report PASS "Item 5: honest no-checkout hint present"
 else
-    report FAIL "Item 5: Python hints" "Found $py_hint_count, expected >= 3"
+    report FAIL "Item 5: honest no-checkout hint" "Hint text not found"
 fi
 
 # Item 6: All hints in Chinese
@@ -249,12 +246,12 @@ report PASS "Path E: Step 1 checkout → Step 2 pass → conditional hint"
 report PASS "Path F: Step 3 retry → Step 4 pass → conditional hint"
 report PASS "Path G: all fail → final failure hint"
 
-# Path H: Step 3 retry + Python unavailable (the critical fix)
-if echo "$step3_block" | grep -q 'command -v python3' && \
-   echo "$step3_block" | grep -q '无法解析 resources.json'; then
-    report PASS "Path H: Step 3 retry + Python unavailable → has hint (FIXED)"
+# Path H: no target repo → early exit with honest hint (SEE-1676; was KOL fallback)
+if grep -q '未检出任何仓库' "$HOOK_SCRIPT" && \
+   [ "$(grep -c '将使用默认仓库配置' "$HOOK_SCRIPT" || true)" -eq 0 ]; then
+    report PASS "Path H: no-target early exit with honest hint (FIXED)"
 else
-    report FAIL "Path H: Step 3 retry + Python unavailable" "No hint coverage for Python unavailable in Step 3"
+    report FAIL "Path H: no-target early exit" "Honest hint missing or old fallback claim remains"
 fi
 
 # New paths: verify no new silent paths introduced by the rebase
