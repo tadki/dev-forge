@@ -1,13 +1,20 @@
 #!/bin/bash
 # SEE-1676 behavior tests: SessionStart repo-checkout.sh is project-driven.
 #
-# Covers the SEE-1676 decision matrix (§SPEC-001/003/004/008 affected surface):
-#   - target repo = project's own repo (equality → prefix → first github_repo)
-#     shared by branch creation, alignment, and the cd hint
+# Covers the SEE-1676 decision matrix (§SPEC-001/002/003/004/008 affected surface):
+#   - target repo = project's own repo (equality → prefix → first github_repo,
+#     multi-hit takes list-order first) shared by branch creation, alignment,
+#     and the cd hint — including prefix hits where the target is NOT first
+#   - every project repo is checked out exactly once per round: per-repo
+#     `multica repo checkout` counts equal the github_repo resource count
+#     (first-run matrix, align-only later run: zero, degraded rounds: by round)
 #   - no target (missing/empty/no-github_repo/unparseable resources.json, python
 #     unavailable) → zero checkout, zero branch creation, zero metadata writes,
 #     existing directories byte-identical, one honest no-checkout hint
-#   - degraded retry keeps pointing at the target repo, never the last repo
+#   - a corrupted target shell is re-materialized at Step 1 (Step 3 NOT reached;
+#     branch/align/hint still land on the target, never the last repo)
+#   - a FAILED first checkout of the target (§SPEC-004b) reaches Step 3 retry;
+#     branch creation, alignment, and the hint land on the target repo
 #
 # Fixture remotes are LOCAL bare repos only; every checkout/push in these tests
 # lands on them. Behavioral assertions only; each case is self-contained.
@@ -119,6 +126,15 @@ case "\$1 \$2" in
   "repo checkout")
     url="\$3"
     name="\$(basename "\$url" .git)"
+    ff="\$state/fail-first-\$name"
+    if [ -f "\$ff" ]; then
+      left="\$(cat "\$ff")"
+      case "\$left" in ''|*[!0-9]*) left=0 ;; esac
+      if [ "\$left" -gt 0 ]; then
+        printf '%s\n' "\$((left - 1))" > "\$ff"
+        exit 1
+      fi
+    fi
     [ -d "\$PWD/\$name/.git" ] && exit 0
     rm -rf "\$PWD/\$name"
     git clone -q "\$remotes/\$name.git" "\$PWD/\$name"
@@ -177,6 +193,15 @@ assert_zero_metadata_writes() {  # $1 label
     if [ ! -s "$CASE_STATE/metadata-sets.log" ]; then ok
     else bad "$1 (metadata writes: $(tr '\n' ';' < "$CASE_STATE/metadata-sets.log"))"; fi
 }
+set_up_fail_first() {  # $1 repo name $2 rounds — mock fails this repo's first N checkouts
+    printf '%s\n' "$2" > "$CASE_STATE/fail-first-$1"
+}
+assert_repo_checkout_count() {  # $1 repo name $2 expected count $3 label
+    local got
+    got=$(grep -cE "^repo checkout .*/$1\.git$" "$CASE_STATE/calls.log" 2>/dev/null || true)
+    if [ "$got" = "$2" ]; then ok
+    else bad "$3 (repo $1 checkout count $got, expected $2)"; fi
+}
 snapshot_tree() {  # $1 dir → stdin hash of names+content
     find "$1" -mindepth 1 | sort | while IFS= read -r p; do
         if [ -f "$p" ]; then printf 'F %s %s\n' "${p#"$1"}" "$(md5sum "$p" | cut -d' ' -f1)"
@@ -220,6 +245,9 @@ case_matrix_first_run() {
     done
     assert_contains "$(cat "$CASE_STATE/metadata-sets.log" 2>/dev/null)" \
         "working_branch=shared/$FAKE_ISSUE_ID" "metadata records working branch"
+    for name in "$@"; do
+        assert_repo_checkout_count "$name" 1 "every project repo checked out once ($name)"
+    done
     echo ""
 }
 
@@ -231,6 +259,10 @@ case_matrix_first_run "gqt order: godot-qa-toolkit,godot-mcp,dev-forge (equality
     "godot-qa-toolkit" "godot-qa-toolkit" godot-qa-toolkit godot-mcp dev-forge
 case_matrix_first_run "KOL four-repo: KingOfLikes-Godot,godot-mcp,godot-qa-toolkit,dev-forge (prefix hit)" \
     "KingOfLikes" "KingOfLikes-Godot" KingOfLikes-Godot godot-mcp godot-qa-toolkit dev-forge
+case_matrix_first_run "prefix hit NOT first: godot-mcp,KingOfLikes-Godot,godot-qa-toolkit with title KingOfLikes" \
+    "KingOfLikes" "KingOfLikes-Godot" godot-mcp KingOfLikes-Godot godot-qa-toolkit
+case_matrix_first_run "multi-hit same tier takes list-order first: dev-alpha,dev-beta,gamma-multi with title dev" \
+    "dev" "dev-alpha" dev-alpha dev-beta gamma-multi
 case_matrix_first_run "single-repo project (only github_repo)" \
     "-" "solo-repo" solo-repo
 case_matrix_first_run "equality hit NOT first: godot-mcp,dev-forge,godot-qa-toolkit with title dev-forge" \
@@ -271,6 +303,9 @@ else bad "godot-mcp bare refs unchanged"; fi
 if [ "$(git --git-dir="$CASE_REMOTES/godot-qa-toolkit.git" for-each-ref --format='%(refname)' | sort | md5sum | cut -d' ' -f1)" = "$gqt_before" ]; then ok
 else bad "godot-qa-toolkit bare refs unchanged"; fi
 assert_zero_metadata_writes "align path writes no metadata"
+assert_repo_checkout_count "dev-forge" 0 "align-only run checks out target zero times (dev-forge)"
+assert_repo_checkout_count "godot-mcp" 0 "align-only run checks out godot-mcp zero times"
+assert_repo_checkout_count "godot-qa-toolkit" 0 "align-only run checks out godot-qa-toolkit zero times"
 echo ""
 
 # ------------------------------------------------------------
@@ -326,11 +361,17 @@ run_no_target_case "unparseable" setup_unparseable_resources "unparseable resour
 run_no_target_case "python-unavailable" setup_python_unavailable "python unusable"
 
 # ------------------------------------------------------------
-# Suite R: degraded retry stays on the target repo (never the last repo)
+# Suite R: degraded paths keep pointing at the target repo (never the last).
+# R1 — corrupted target SHELL: Step 1's checkout re-materializes it (mock clone
+#      semantics), so the run recovers WITHOUT reaching Step 3; branch creation,
+#      alignment, and the cd hint must still land on the target.
+# R2 — §SPEC-004b: the target's FIRST checkout genuinely fails (mock fail-first),
+#      integrity still fails at Step 2, and the run DOES reach the Step 3 retry;
+#      per-repo checkout counts are one per round (2 for every repo).
 # ------------------------------------------------------------
 
-echo "[R] corrupted target dir, multi-repo project → retry lands on target"
-new_case_env "r-degraded"
+echo "[R1] corrupted target shell recovered at Step 1 (Step 3 NOT reached)"
+new_case_env "r1-corrupt-shell"
 make_bare dev-forge > /dev/null; make_bare godot-mcp > /dev/null; make_bare godot-qa-toolkit > /dev/null
 write_resources "$CASE_WD" "dev-forge" dev-forge godot-mcp godot-qa-toolkit
 mkdir -p "$CASE_WD/dev-forge"   # corrupt shell: no .git
@@ -338,12 +379,38 @@ mkdir -p "$CASE_WD/dev-forge"   # corrupt shell: no .git
 out=$(run_hook "$CASE_WD")
 hint=$(get_hint "$out")
 
-assert_contains "$hint" "cd 到 'dev-forge'" "cd hint points at target repo after retry"
+assert_contains "$hint" "cd 到 'dev-forge'" "cd hint points at target repo"
+assert_contains "$hint" "已自动创建共享分支 shared/$FAKE_ISSUE_ID" "creation hint names the working branch"
 assert_bare_has_branch "dev-forge" "shared/$FAKE_ISSUE_ID" "working branch pushed to target bare"
 assert_bare_lacks_branch "godot-qa-toolkit" "shared/$FAKE_ISSUE_ID" "no working branch in last-repo bare (old bug)"
 assert_bare_lacks_branch "godot-mcp" "shared/$FAKE_ISSUE_ID" "no working branch in middle-repo bare"
 assert_contains "$(cat "$CASE_STATE/metadata-sets.log" 2>/dev/null)" \
     "working_branch=shared/$FAKE_ISSUE_ID" "metadata records working branch"
+assert_repo_checkout_count "dev-forge" 1 "corrupt target recovered within the single round (dev-forge)"
+assert_repo_checkout_count "godot-mcp" 1 "single-round checkout count (godot-mcp)"
+assert_repo_checkout_count "godot-qa-toolkit" 1 "single-round checkout count (godot-qa-toolkit)"
+echo ""
+
+echo "[R2] target's first checkout fails → Step 3 retry; branch/align/hint stay on target"
+new_case_env "r2-step3-retry"
+make_bare dev-forge > /dev/null; make_bare godot-mcp > /dev/null; make_bare godot-qa-toolkit > /dev/null
+write_resources "$CASE_WD" "dev-forge" dev-forge godot-mcp godot-qa-toolkit
+set_up_fail_first dev-forge 1   # round 1 fails for the target; round 2 succeeds
+
+out=$(run_hook "$CASE_WD")
+hint=$(get_hint "$out")
+
+assert_contains "$hint" "cd 到 'dev-forge'" "cd hint points at target repo after Step 3 retry"
+assert_contains "$hint" "已自动创建共享分支 shared/$FAKE_ISSUE_ID" "creation hint names the working branch"
+assert_bare_has_branch "dev-forge" "shared/$FAKE_ISSUE_ID" "working branch pushed to target bare after retry"
+assert_bare_lacks_branch "godot-qa-toolkit" "shared/$FAKE_ISSUE_ID" "no working branch in last-repo bare (old bug)"
+assert_bare_lacks_branch "godot-mcp" "shared/$FAKE_ISSUE_ID" "no working branch in middle-repo bare"
+assert_contains "$(cat "$CASE_STATE/metadata-sets.log" 2>/dev/null)" \
+    "working_branch=shared/$FAKE_ISSUE_ID" "metadata records working branch"
+assert_repo_checkout_count "dev-forge" 2 "Step 3 retry re-checks-out target (dev-forge: 2 rounds)"
+assert_repo_checkout_count "godot-mcp" 2 "Step 3 retry re-checks-out every repo (godot-mcp: 2 rounds)"
+assert_repo_checkout_count "godot-qa-toolkit" 2 "Step 3 retry re-checks-out every repo (godot-qa-toolkit: 2 rounds)"
+if [ -e "$CASE_WD/dev-forge/.git" ]; then ok; else bad "target repo materialized after retry"; fi
 echo ""
 
 echo "=============================================="
