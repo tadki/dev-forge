@@ -260,7 +260,6 @@ def test_failed_restore_is_logged_as_failed(switch_case, monkeypatch, caplog):
 def test_stash_failure_without_yield_does_not_restore(monkeypatch, caplog):
     """Symmetric guard (R06): a stash failure with NO yield (target still
     gitlink-form) must not claim or perform a restore — nothing was emptied."""
-    import repo_sync
 
     with tempfile.TemporaryDirectory() as d:
         trees = _build_switch_trees(d)

@@ -19,7 +19,6 @@ Exit codes: 0=success, 1=error, 2=partial failure (some checks failed).
 
 import argparse
 import glob
-import hashlib
 import json
 import os
 import re
