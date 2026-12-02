@@ -99,11 +99,13 @@ LEDGER_DIR_REL = os.path.join("autopilots", "review-prompts", "toolchain", "ledg
 LEDGER_PERIOD_RE = re.compile(r"第\s*(\d+)\s*期")
 
 # repo 相对路径 (相对脚本所在仓库)
-# SEE-1408: 旧 .dev/godot-mcp/launch 已随 SEE-1273 M3 退役, 控制面现挂载为
-# addons/godot_mcp (vendored submodule, 只读)。日检仅读路径探测, 不写 addon。
+# SEE-1408: 旧 .dev/godot-mcp/launch 已随 SEE-1273 M3 退役；SEE-1686 S4 起
+# launch 控制面（launcher/端口表）改锚规范检出（见下 CANONICAL_LAUNCH_DIR_REL），
+# 宿主树子模块挂载 addons/godot_mcp 只剩 H3 的残留探测；日检仅读路径探测，
+# 不写任何检出。
 # SEE-1430: 工具链已迁 dev-forge（~/tools/dev-forge），检查维度改指新真源。
-# A 维被测物（launcher/端口表/.mcp.json/project.godot）本体仍属 KOL 主检出
-# （godot-mcp 运行域，不随本迁移移动）→ 相对路径改锚到 TARGET_REPO_ROOT。
+# A 维被测物的 .mcp.json / project.godot / 侧车仍属 KOL 服务检出（godot-mcp
+# 运行域）→ 相对路径锚 TARGET_REPO_ROOT。
 DEV_FORGE_ROOT = os.path.expanduser("~/tools/dev-forge")
 # SEE-1677 §SPEC-012: 钩子实际使用的 launch 工具路径解析库 (SEE-1686 S4 起
 # 只认规范检出)。H2 source 同一个库调用同一个 mcp_launch_script 解析函数,
