@@ -46,6 +46,12 @@ export GIT_AUTHOR_NAME="SEE1676H" GIT_AUTHOR_EMAIL="see1676h@test.local"
 export GIT_COMMITTER_NAME="SEE1676H" GIT_COMMITTER_EMAIL="see1676h@test.local"
 export MULTICA_TASK_ID="task-see1676h" MULTICA_AGENT_ID="agent-see1676h"
 
+# --- SEE-1686 S4: launch 解析库只认规范检出——规范检出根钉到沙箱夹具，套件
+# 与机器解耦（CI/本机有无 ~/tools/godot-mcp 都不影响判定）。空 launch 目录下
+# 具名工具缺失沿用钩子的 best-effort 静默跳过，stdout JSON 不受污染。
+mkdir -p "$SBX/home/tools/godot-mcp/launch"
+export GODOT_MCP_CANONICAL_ROOT="$SBX/home/tools/godot-mcp"
+
 make_bare() {
     local name="$1"
     local bare="$CASE_REMOTES/$name.git"
@@ -210,6 +216,25 @@ case_precedence_first_run \
     "two prefix shadows before exact match at index 2" \
     "godot-mcp" "godot-mcp" "godot-mcp-extra" \
     godot-mcp-extra godot-mcp-tools godot-mcp dev-forge
+
+# --- SEE-1686 S4: 规范检出缺失时 stderr 有告警、stdout JSON 仍可解析。
+# （夹具根指向不存在路径 = 「规范检出被删除」形态；单流取证不经 run_hook 合流。）
+echo "[S4H] canonical missing → stderr warning, stdout JSON still parseable"
+new_case_env "h-s4-canonical-missing"
+CASE_TAG_SEQ=$((CASE_TAG_SEQ+1))
+make_bare dev-forge > /dev/null
+write_resources "$CASE_WD" "dev-forge" dev-forge
+
+ERRLOG="$CASE_STATE/hook-stderr.log"
+out=$( cd "$CASE_WD" && GODOT_MCP_CANONICAL_ROOT="$CASE_STATE/no-such-canonical" \
+    PATH="$CASE_BIN:$PATH" bash "$HOOK_SCRIPT" 2>"$ERRLOG" || true )
+hint=$(get_hint "$out")
+
+assert_contains "$(cat "$ERRLOG" 2>/dev/null)" "规范检出缺失" \
+    "stderr carries canonical-missing warning when canonical absent"
+assert_contains "$hint" "cd 到 'dev-forge'" \
+    "stdout JSON still parseable (hint intact) despite the stderr warning"
+echo ""
 
 echo "=============================================="
 echo "Results: $PASS passed, $FAIL failed"

@@ -56,6 +56,12 @@ export GIT_AUTHOR_NAME="SEE1676" GIT_AUTHOR_EMAIL="see1676@test.local"
 export GIT_COMMITTER_NAME="SEE1676" GIT_COMMITTER_EMAIL="see1676@test.local"
 export MULTICA_TASK_ID="task-see1676" MULTICA_AGENT_ID="agent-see1676"
 
+# --- SEE-1686 S4: launch 解析库只认规范检出——规范检出根钉到沙箱夹具，套件
+# 与机器解耦（CI/本机有无 ~/tools/godot-mcp 都不影响判定）。空 launch 目录下
+# 具名工具缺失沿用钩子的 best-effort 静默跳过，stdout JSON 不受污染。
+mkdir -p "$SBX/home/tools/godot-mcp/launch"
+export GODOT_MCP_CANONICAL_ROOT="$SBX/home/tools/godot-mcp"
+
 # --- Local bare remote, seeded with one commit on master (per-case remotes
 # root keeps cases isolated: no branch pushed in one case leaks into another) ---
 make_bare() {
@@ -411,6 +417,28 @@ assert_repo_checkout_count "dev-forge" 2 "Step 3 retry re-checks-out target (dev
 assert_repo_checkout_count "godot-mcp" 2 "Step 3 retry re-checks-out every repo (godot-mcp: 2 rounds)"
 assert_repo_checkout_count "godot-qa-toolkit" 2 "Step 3 retry re-checks-out every repo (godot-qa-toolkit: 2 rounds)"
 if [ -e "$CASE_WD/dev-forge/.git" ]; then ok; else bad "target repo materialized after retry"; fi
+echo ""
+
+# ------------------------------------------------------------
+# Suite S4 (SEE-1686): 解析库 stderr 告警与 stdout JSON 的流分离——规范检出
+# 缺失（夹具根指向不存在路径）时 stderr 有告警，stdout 的 SessionStart
+# JSON 仍可解析、hint 完好（run_hook 合流形态之外的单流取证）。
+# ------------------------------------------------------------
+
+echo "[S4] canonical missing → stderr warning, stdout JSON still parseable"
+new_case_env "s4-canonical-missing"
+make_bare dev-forge > /dev/null
+write_resources "$CASE_WD" "dev-forge" dev-forge
+
+ERRLOG="$CASE_STATE/hook-stderr.log"
+out=$( cd "$CASE_WD" && GODOT_MCP_CANONICAL_ROOT="$CASE_STATE/no-such-canonical" \
+    PATH="$CASE_BIN:$PATH" bash "$HOOK_SCRIPT" 2>"$ERRLOG" || true )
+hint=$(get_hint "$out")
+
+assert_contains "$(cat "$ERRLOG" 2>/dev/null)" "规范检出缺失" \
+    "stderr carries canonical-missing warning when canonical absent"
+assert_contains "$hint" "cd 到 'dev-forge'" \
+    "stdout JSON still parseable (hint intact) despite the stderr warning"
 echo ""
 
 echo "=============================================="
