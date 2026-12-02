@@ -93,7 +93,8 @@ def _sha(text: str) -> str:
 
 
 def _build_kol_tree(tmp_path: Path, *, with_script: bool = True,
-                    upstream_commit: bool = True) -> Path:
+                    upstream_commit: bool = True,
+                    stub_body: str | None = None) -> Path:
     """Pseudo-KOL tree: addon slice + manifest + fixture verify script +
     local bare upstream carrying the pinned commit (or not)."""
     root = tmp_path / "kol"
@@ -132,7 +133,7 @@ def _build_kol_tree(tmp_path: Path, *, with_script: bool = True,
     if with_script:
         script = root / ".dev" / "scripts" / "vendor_godot_mcp.py"
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text(STUB_SCRIPT)
+        script.write_text(stub_body if stub_body is not None else STUB_SCRIPT)
         script.chmod(0o755)
     return root
 
@@ -192,3 +193,67 @@ def test_upstream_unreachable_is_warn(tmp_path):
     assert len(findings) == 1
     assert findings[0]["severity"] == "warn"
     assert "verify" in findings[0]["message"]
+
+
+def test_verify_timeout_is_warn(tmp_path, monkeypatch):
+    """A hung verify must downgrade to a warn, never block the sweep."""
+    root = _build_kol_tree(
+        tmp_path,
+        stub_body='#!/usr/bin/env python3\nimport time\ntime.sleep(3)\n',
+    )
+    monkeypatch.setattr(sweep, "VENDOR_VERIFY_TIMEOUT_S", 0.2)
+
+    findings = sweep.check_redline(str(root), dry_run=True)
+
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "warn"
+    assert "超时" in findings[0]["message"]
+
+
+def test_verify_exec_failure_is_warn(tmp_path, monkeypatch):
+    """An unlaunchable verify (OSError) is missing evidence, not a pass."""
+    root = _build_kol_tree(tmp_path)
+    real_run = sweep.subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if any("vendor_godot_mcp.py" in str(part) for part in cmd):
+            raise OSError("simulated exec failure")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(sweep.subprocess, "run", fake_run)
+
+    findings = sweep.check_redline(str(root), dry_run=True)
+
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "warn"
+    assert "无法执行" in findings[0]["message"]
+
+
+def test_unnamed_inconsistency_is_critical_on_dir(tmp_path):
+    """Inconsistency proven without a named file still yields one critical on
+    the redline dir — never silently dropped."""
+    root = _build_kol_tree(
+        tmp_path,
+        stub_body='#!/usr/bin/env python3\nimport sys\nprint("modified")\nsys.exit(2)\n',
+    )
+
+    findings = sweep.check_redline(str(root), dry_run=True)
+
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "critical"
+    assert findings[0]["file"] == "addons/godot_mcp/"
+    assert "不一致" in findings[0]["message"]
+
+
+def test_unexpected_verify_exit_is_warn(tmp_path):
+    """Any non-0/2 verify exit is missing evidence — warn, never a pass."""
+    root = _build_kol_tree(
+        tmp_path,
+        stub_body='#!/usr/bin/env python3\nimport sys\nprint("boom")\nsys.exit(9)\n',
+    )
+
+    findings = sweep.check_redline(str(root), dry_run=True)
+
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "warn"
+    assert "exit 9" in findings[0]["message"]
