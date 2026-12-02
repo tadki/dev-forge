@@ -519,7 +519,7 @@ ${conflict_files}
         # launcher/proxy re-pins at spawn time. Only agent/toolchain sessions
         # that FAIL get a hint, so a broken checkout is never silent (缺陷3).
         if [ "$PREP_RC" -ne 0 ]; then
-            output_hint "[repo-checkout] prepare-worktree.sh 未生成 project.godot（rc=${PREP_RC}）——launcher/proxy 会在编辑启动时再尝试。若这是 Bachi/Atlas 等 godot-mcp agent 的检出，请检查 addons/godot_mcp/launch/prepare-worktree.sh。"
+            output_hint "[repo-checkout] prepare-worktree.sh 未生成 project.godot（rc=${PREP_RC}）——launcher/proxy 会在编辑启动时再尝试。若这是 Bachi/Atlas 等 godot-mcp agent 的检出，请检查 ~/tools/godot-mcp/launch/prepare-worktree.sh。"
         fi
     fi
 
@@ -914,7 +914,7 @@ checkout_repo() {
     return 1
 }
 
-# --- SEE-1273 T3: godot-mcp launch 双落点解析库（优先 submodule、兜底旧路径）---
+# --- SEE-1686 S4: godot-mcp launch 解析库（只认规范检出）---
 # shellcheck source=scripts/godot-mcp-launch-path.lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/godot-mcp-launch-path.lib.sh" 2>/dev/null || true
 
