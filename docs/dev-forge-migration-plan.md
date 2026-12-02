@@ -33,7 +33,7 @@ dev-forge/                          # 唯一检出：~/tools/dev-forge/（main �
 │       ├── push-guard.sh / mention-check.sh / auto-pr-on-stop.sh
 │       ├── atlas-taskflow-mark-a/b/exit-reminder.sh / gdformat-gdlint.sh / repo-checkout.sh
 │       ├── mcp-tool-presence.sh / godot-mcp-launch-path.lib.sh   # rules 挂载支撑库，目标经 config 注入，不属孤立
-│       └── lib/                    # gitlink-probe.sh / hook-fire-path.lib.sh
+│       └── lib/                    # gitlink-probe.sh / gitlink-sync-hint.sh / hook-fire-path.lib.sh
 ├── bootstrap/                      # 四件套（install-hooks.sh 角色重定义）
 │   ├── bootstrap.sh                # 一次性首装：备份 settings hooks 段 → 按 hooks-registration.json + 实际检出路径渲染 9 行注册 → 幂等（重跑 diff=0）
 │   ├── doctor.sh                   # 校验：注册行路径可达 / engine require 冒烟 / validate-rules.js 存在 / rules schema / $HOME/tools/dev-forge/claude-hooks 引用残留扫描（应 0）
