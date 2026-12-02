@@ -27,6 +27,10 @@ sys.path.insert(0, TOOLCHAIN_DIR)
 
 import toolchain_daily_check as tdc  # noqa: E402
 
+# 导入期捕获真实实现 — autouse 基线夹具会在测试期替掉模块属性;
+# 「/proc 不可用」用例经此还原真函数, 再以 PROC_DIR 改输入走真实分支。
+_REAL_ITER_CMDLINES = tdc._iter_live_cmdlines
+
 FIXTURE_CANONICAL = "/see1677-fixture/tools/godot-mcp"
 FIXTURE_KOL_ROOT = "/see1677-fixture/kol-service"
 FIXTURE_HOOK_LIB = "/see1677-fixture/hooks/godot-mcp-launch-path.lib.sh"
@@ -179,7 +183,6 @@ def test_h1_real_method_head_match_is_ok(bare_remote_repo, monkeypatch, tmp_path
 def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch, tmp_path):
     """远端前进而检出停在旧提交 → h1_head_diverged（关键场景）。"""
     work = bare_remote_repo["work"]
-    bare = bare_remote_repo["bare"]
     tdc.CANONICAL_GODOT_MCP_ROOT = work
     # 远端推进一个提交，本地不 pull → 本地落后
     subprocess.run(["git", "-C", work, "commit", "--allow-empty", "-q", "-m", "remote-advance"],
@@ -188,7 +191,7 @@ def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch, tmp
                    capture_output=True, check=True)
     subprocess.run(["git", "-C", work, "reset", "-q", "--hard", "HEAD~1"],
                    capture_output=True, check=True)
-    checker = _make_checker(bare)
+    checker = _make_checker(tmp_path)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_head_diverged") == tdc.WARN
@@ -572,3 +575,17 @@ def test_h3_log_over_2mb_still_scanned(monkeypatch, tmp_path):
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
     assert "h3_launcher_logs" in codes, ">2MB 日志尾部当日行必须仍被扫描"
+
+
+def test_h3_proc_unavailable_via_real_impl_is_unknown(monkeypatch, tmp_path):
+    """/proc 不可用 → 进程支报「未知」——由真实实现走通（只改 PROC_DIR，
+    不替换 _iter_live_cmdlines 函数本身）。生成器函数的 return None 到不了
+    调用方，旧实现会误报 h3_clean。"""
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines", _REAL_ITER_CMDLINES)
+    monkeypatch.setattr(tdc, "PROC_DIR", str(tmp_path / "no-such-proc"))
+    checker = _make_checker(tmp_path)
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h3_unknown") == tdc.WARN, \
+        "/proc 不可用时进程支必须报未知，不得当作 clean"
+    assert codes.get("h3_clean") != tdc.OK
