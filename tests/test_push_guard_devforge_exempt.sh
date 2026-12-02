@@ -24,6 +24,11 @@
 #      target:"push" 值域）。
 #
 # Test Type: Regression + Boundary
+#
+# 运行形态（GROUP A 特有）：A1–A5 以本检出的副本自身充当「canonical dev-forge
+# 检出」，靠脚本层的路径/URL 锚点判定豁免，因此要求被检副本含 .git（完整 clone
+# 或带 .git 的 worktree）。无 .git 的真副本（cp -a 后删 .git）会让锚点解析不出，
+# A 组在任何提交头上都同样 5 败——这是运行形态差异，不是回归（QA §B-IX / LOW-2）。
 set -uo pipefail
 
 # 身份隔离：豁免与身份无关，锁非白名单 agent 钉住这一点（see954 同型）。

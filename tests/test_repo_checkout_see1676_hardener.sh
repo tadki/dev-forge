@@ -219,21 +219,12 @@ case_precedence_first_run \
 
 # --- SEE-1686 S4: 规范检出缺失时 stderr 有告警、stdout JSON 仍可解析。
 # （夹具根指向不存在路径 = 「规范检出被删除」形态；单流取证不经 run_hook 合流。）
+# 共享实现见 tests/lib/see1686_s4_stream_separation.sh（与主套件同源）。
 echo "[S4H] canonical missing → stderr warning, stdout JSON still parseable"
-new_case_env "h-s4-canonical-missing"
 CASE_TAG_SEQ=$((CASE_TAG_SEQ+1))
-make_bare dev-forge > /dev/null
-write_resources "$CASE_WD" "dev-forge" dev-forge
-
-ERRLOG="$CASE_STATE/hook-stderr.log"
-out=$( cd "$CASE_WD" && GODOT_MCP_CANONICAL_ROOT="$CASE_STATE/no-such-canonical" \
-    PATH="$CASE_BIN:$PATH" bash "$HOOK_SCRIPT" 2>"$ERRLOG" || true )
-hint=$(get_hint "$out")
-
-assert_contains "$(cat "$ERRLOG" 2>/dev/null)" "规范检出缺失" \
-    "stderr carries canonical-missing warning when canonical absent"
-assert_contains "$hint" "cd 到 'dev-forge'" \
-    "stdout JSON still parseable (hint intact) despite the stderr warning"
+# shellcheck source=lib/see1686_s4_stream_separation.sh
+. "$SCRIPT_DIR/lib/see1686_s4_stream_separation.sh"
+assert_s4_canonical_missing_stream_separation "h-s4-canonical-missing"
 echo ""
 
 echo "=============================================="

@@ -423,22 +423,70 @@ echo ""
 # Suite S4 (SEE-1686): 解析库 stderr 告警与 stdout JSON 的流分离——规范检出
 # 缺失（夹具根指向不存在路径）时 stderr 有告警，stdout 的 SessionStart
 # JSON 仍可解析、hint 完好（run_hook 合流形态之外的单流取证）。
+# 共享实现见 tests/lib/see1686_s4_stream_separation.sh（两棵 see1676 套件同源）。
 # ------------------------------------------------------------
 
 echo "[S4] canonical missing → stderr warning, stdout JSON still parseable"
-new_case_env "s4-canonical-missing"
+# shellcheck source=lib/see1686_s4_stream_separation.sh
+. "$SCRIPT_DIR/lib/see1686_s4_stream_separation.sh"
+assert_s4_canonical_missing_stream_separation "s4-canonical-missing"
+echo ""
+
+# ------------------------------------------------------------
+# Suite S4L (SEE-1686): repo-checkout 的两个解析调用点经解析库只认规范检出。
+#   1) prepare-worktree.sh：规范检出里的工具被实际执行；失败提示指向规范检出。
+#   2) mcp-assert-registration.sh：早期完整性路径上规范检出里的工具被实际执行。
+# 取证方式：夹具在规范检出里放同名工具、断言其被调用（行为断言，不动产品码）。
+# ------------------------------------------------------------
+
+echo "[S4P] repo-checkout executes canonical prepare-worktree.sh; failure hint points at canonical"
+new_case_env "s4-prepare-callsite"
 make_bare dev-forge > /dev/null
 write_resources "$CASE_WD" "dev-forge" dev-forge
+cat > "$GODOT_MCP_CANONICAL_ROOT/launch/prepare-worktree.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$PWD" >> "$PREPARE_INVOKED_LOG"
+exit 1
+EOF
+chmod +x "$GODOT_MCP_CANONICAL_ROOT/launch/prepare-worktree.sh"
+export PREPARE_INVOKED_LOG="$CASE_STATE/prepare-invoked.log"
+export MULTICA_AGENT_NAME="FixtureAgent"
+out=$(run_hook "$CASE_WD")
+unset MULTICA_AGENT_NAME
+assert_contains "$(cat "$PREPARE_INVOKED_LOG" 2>/dev/null)" "$CASE_WD/dev-forge" \
+    "canonical prepare-worktree.sh executed on the checkout worktree"
+assert_contains "$out" "~/tools/godot-mcp/launch/prepare-worktree.sh" \
+    "prepare-worktree failure hint points at the canonical checkout"
+assert_lacks "$out" "addons/godot_mcp/launch/prepare-worktree.sh" \
+    "prepare-worktree failure hint does not point at the submodule copy"
+echo ""
 
-ERRLOG="$CASE_STATE/hook-stderr.log"
-out=$( cd "$CASE_WD" && GODOT_MCP_CANONICAL_ROOT="$CASE_STATE/no-such-canonical" \
-    PATH="$CASE_BIN:$PATH" bash "$HOOK_SCRIPT" 2>"$ERRLOG" || true )
-hint=$(get_hint "$out")
-
-assert_contains "$(cat "$ERRLOG" 2>/dev/null)" "规范检出缺失" \
-    "stderr carries canonical-missing warning when canonical absent"
-assert_contains "$hint" "cd 到 'dev-forge'" \
-    "stdout JSON still parseable (hint intact) despite the stderr warning"
+echo "[S4A] repo-checkout executes canonical mcp-assert-registration.sh on the early integrity path"
+new_case_env "s4-assert-callsite"
+# 该 case 要抵达「检出已就位」的早期完整性路径——mcp-assert-registration.sh 的
+# 调用点就在那里。该路径之前的共享分支对齐分支在成功时自行 exit 0，故此处把
+# issue 解析做成不可解析（mock agent tasks 返回空数组），让对齐分支直接返回，
+# 钩子才会走到该调用点。
+cat > "$CASE_BIN/multica" <<'EOF'
+#!/bin/bash
+case "$1 $2" in
+  "agent tasks") echo '[]'; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$CASE_BIN/multica"
+make_bare dev-forge > /dev/null
+write_resources "$CASE_WD" "dev-forge" dev-forge
+git clone -q "$CASE_REMOTES/dev-forge.git" "$CASE_WD/dev-forge"
+cat > "$GODOT_MCP_CANONICAL_ROOT/launch/mcp-assert-registration.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$0" >> "$CASE_STATE/assert-invoked.log"
+EOF
+chmod +x "$GODOT_MCP_CANONICAL_ROOT/launch/mcp-assert-registration.sh"
+out=$(run_hook "$CASE_WD")
+assert_contains "$(cat "$CASE_STATE/assert-invoked.log" 2>/dev/null)" \
+    "$GODOT_MCP_CANONICAL_ROOT/launch/mcp-assert-registration.sh" \
+    "canonical mcp-assert-registration.sh executed on the early integrity path"
 echo ""
 
 echo "=============================================="

@@ -14,6 +14,7 @@
 
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 
@@ -43,7 +44,8 @@ def resolve_with_lib(lib, name, host_root, canonical_root):
         env.pop("GODOT_MCP_CANONICAL_ROOT", None)
     else:
         env["GODOT_MCP_CANONICAL_ROOT"] = canonical_root
-    script = 'source %s && mcp_launch_script %s "%s"' % (lib, name, host_root)
+    script = "source %s && mcp_launch_script %s %s" % (
+        shlex.quote(lib), shlex.quote(name), shlex.quote(host_root))
     return subprocess.run(["bash", "-c", script], capture_output=True,
                           text=True, timeout=10, env=env)
 
@@ -130,7 +132,8 @@ def test_call_form_keeps_explicit_host_positional(canonical_checkout):
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == os.path.join(
         canonical_checkout, "launch", LAUNCH_TOOL)
-    script = "source %s && mcp_launch_script %s" % (REAL_HOOK_LIB, LAUNCH_TOOL)
+    script = "source %s && mcp_launch_script %s" % (
+        shlex.quote(REAL_HOOK_LIB), shlex.quote(LAUNCH_TOOL))
     env = dict(os.environ)
     env["GODOT_MCP_CANONICAL_ROOT"] = canonical_checkout
     bare = subprocess.run(["bash", "-c", script], capture_output=True,
@@ -138,6 +141,37 @@ def test_call_form_keeps_explicit_host_positional(canonical_checkout):
     assert bare.returncode == 0, bare.stderr
     assert bare.stdout.strip() == os.path.join(
         canonical_checkout, "launch", LAUNCH_TOOL)
+
+
+def test_mcp_launch_dir_missing_returns_1(tmp_path):
+    """解析库的分目录层契约：规范检出缺失 → rc 1、stdout 空、stderr 告警。
+
+    mcp_launch_script 的降级依赖这一层返回非零（`dir="$(mcp_launch_dir)" || return 1`），
+    故直接钉住它，不经 mcp_launch_script 转一手。
+    """
+    script = "source %s && mcp_launch_dir" % shlex.quote(REAL_HOOK_LIB)
+    env = dict(os.environ)
+    env["GODOT_MCP_CANONICAL_ROOT"] = str(tmp_path / "no-such-canonical")
+    proc = subprocess.run(["bash", "-c", script], capture_output=True,
+                          text=True, timeout=10, env=env)
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == "", \
+        "解析失败时 stdout 不得输出任何路径: %r" % proc.stdout
+    assert "规范检出缺失" in proc.stderr, proc.stderr
+
+
+def test_mcp_launch_script_non_executable_returns_1(tmp_path):
+    """同名文件存在但不可执行 → rc 1、stdout 空（解析只认可执行工具）。"""
+    launch = tmp_path / "tools" / "godot-mcp" / "launch"
+    launch.mkdir(parents=True)
+    tool = launch / LAUNCH_TOOL
+    tool.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    tool.chmod(0o644)
+    proc = resolve_with_lib(REAL_HOOK_LIB, LAUNCH_TOOL, "/nonexistent-host-root",
+                            str(tmp_path / "tools" / "godot-mcp"))
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == "", \
+        "不可执行工具不得被解析为可执行路径: %r" % proc.stdout
 
 
 # --- 目标 3：日检 H2 经真实解析库自动转 ok（D3 后无需再改） ------------------
