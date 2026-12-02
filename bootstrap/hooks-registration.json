@@ -27,7 +27,6 @@
     "scripts/gdformat-gdlint.sh",
     "scripts/godot-mcp-launch-path.lib.sh",
     "scripts/lib/gitlink-probe.sh",
-    "scripts/lib/gitlink-sync-hint.sh",
     "scripts/lib/hook-fire-path.lib.sh",
     "scripts/lib/read-stdin.lib.sh",
     "scripts/mcp-tool-presence.sh",
