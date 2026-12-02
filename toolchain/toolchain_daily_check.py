@@ -82,6 +82,15 @@ LAUNCHER_LOG_DIRS = (MULTICA_HOME, GODOT_MCP_NEUTRAL_HOME)
 LAUNCHER_LOG_PREFIX = "godot-mcp-launcher-"
 LAUNCHER_LOG_SUFFIX = ".log"
 
+# SEE-1677 §SPEC-012 (S3 机检): 规范检出的根。生产 = ~/tools/godot-mcp;
+# 测试/夹具经 GODOT_MCP_CANONICAL_ROOT 指向沙箱 (env 只读一次, monkeypatch
+# 模块常量亦可)。
+CANONICAL_GODOT_MCP_ROOT = os.environ.get(
+    "GODOT_MCP_CANONICAL_ROOT",
+    os.path.expanduser(os.path.join("~", "tools", "godot-mcp")))
+H2_SUBPROCESS_TIMEOUT_S = 10   # 解析是纯 bash 文件测试, 上界只防悬挂
+H3_CMDLINE_MAX_BYTES = 4096    # /proc/<pid>/cmdline 单进程读取上界 (开销上界)
+
 # SEE-1516 §SPEC-001/002 (fingerprint 8e0c896702d2): 台账期次不变量机检。
 # 台账 PR 滞留 open 时 main 的 review-state nth 与台账期号脱节 → 下期拼装
 # 重号（PR #40/#42 事故形态），仅靠 description 人肉条款无机器防线。
@@ -95,6 +104,11 @@ LEDGER_PERIOD_RE = re.compile(r"第\s*(\d+)\s*期")
 # A 维被测物（launcher/端口表/.mcp.json/project.godot）本体仍属 KOL 主检出
 # （godot-mcp 运行域，不随本迁移移动）→ 相对路径改锚到 TARGET_REPO_ROOT。
 DEV_FORGE_ROOT = os.path.expanduser("~/tools/dev-forge")
+# SEE-1677 §SPEC-012: 钩子实际使用的 launch 工具路径解析库 (SEE-1273 T5-F)。
+# H2 source 同一个库调用同一个 mcp_launch_script 解析函数, 不复刻路径逻辑
+# (S4 改解析函数后本项无需改动即指向规范检出)。
+HOOK_LAUNCH_PATH_LIB = os.path.join(
+    DEV_FORGE_ROOT, "claude-hooks", "scripts", "godot-mcp-launch-path.lib.sh")
 KOL_CHECKOUT_ROOT = os.environ.get("TARGET_REPO_ROOT")
 if not KOL_CHECKOUT_ROOT:
     _env_file = os.path.join(DEV_FORGE_ROOT, ".toolchain.env")  # fallback 探测（无则回退）
@@ -126,6 +140,10 @@ KNOWN_AGENTS = ["Atlas", "Archi", "Bachi", "Fronti", "Revy", "Refacty"]
 PROXY_FAILURE_PATTERNS = [
     ("another_client", re.compile(r"another client is already connected", re.I)),
     ("editor_busy", re.compile(r"editor_busy", re.I)),
+    # SEE-1677 §SPEC-029: S0 的握手门禁拒绝有自己的断开原因 (addon_incompatible)
+    # 与两条 warning 文案 — 单列, 不再落入通用 error 码。
+    ("addon_incompatible", re.compile(
+        r"addon[ _]version[ _]gate[ _]failed|addon[ _]incompatible", re.I)),
     ("error", re.compile(r"\berror\b", re.I)),
     ("timeout", re.compile(r"\btimeout\b(?![_=]?\d|_ms=)|\btimed\s+out\b", re.I)),
     ("denied", re.compile(r"denied", re.I)),
@@ -752,6 +770,28 @@ def parse_iso(value):
 
 
 # --- 各维度检查器 -------------------------------------------------------------
+
+
+def _iter_live_cmdlines():
+    """在役进程命令行只读枚举 → (pid, cmdline) 生成器。
+
+    cmdline 单进程截 H3_CMDLINE_MAX_BYTES (开销上界); /proc 不可用的环境
+    返回 None 哨兵 (调用方报「未知」); 自身进程跳过。模块级函数 — 测试经
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines", ...) 注入。
+    """
+    if not os.path.isdir("/proc"):
+        return None
+    my_pid = os.getpid()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit() or int(entry) == my_pid:
+            continue
+        try:
+            with open("/proc/%s/cmdline" % entry, "r",
+                      encoding="utf-8", errors="replace") as f:
+                cmdline = f.read(H3_CMDLINE_MAX_BYTES).replace("\x00", " ")
+        except OSError:
+            continue
+        yield (int(entry), cmdline)
 
 
 class DailyCheck:
@@ -1829,6 +1869,146 @@ class DailyCheck:
         else:
             self.ok(dim, "g6", "无整点钉扎 trigger")
 
+    # -- H godot-mcp 拆库 (SEE-1677 §SPEC-012 / §SPEC-029) ----------------------
+
+    def _check_h1_canonical_checkout(self, dim):
+        """规范检出存在且 HEAD == 放行分支 (release) 头; 缺失 = 红线。"""
+        root = CANONICAL_GODOT_MCP_ROOT
+        if not os.path.isdir(root):
+            self.fail(dim, "h1_canonical_missing",
+                      "规范检出缺失 %s — 拆库一期的生产落点不存在" % root)
+            return
+        try:
+            head = git_out(root, ["rev-parse", "HEAD"])
+            release_head = git_out(root, ["rev-parse", "origin/release"])
+        except Exception as exc:
+            self.warn(dim, "h1_unknown",
+                      "规范检出 HEAD 取证失败 (%s): %s — 不当作通过"
+                      % (root, exc))
+            return
+        if head == release_head:
+            self.ok(dim, "h1_canonical_ok",
+                    "规范检出 %s HEAD == release 头 (%s)" % (root, head[:12]))
+        else:
+            self.warn(dim, "h1_head_diverged",
+                      "规范检出 HEAD %s != release 头 %s — 放行滞后或漂移"
+                      % (head[:12], release_head[:12]))
+
+    def _check_h2_hooks_resolve_canonical(self, dim):
+        """钩子解析结果指向规范检出 (source 同一个 launch-path 解析库)。"""
+        if not os.path.isfile(HOOK_LAUNCH_PATH_LIB):
+            self.warn(dim, "h2_unknown",
+                      "钩子解析库缺失 %s — 解析结果未知, 不当作通过"
+                      % HOOK_LAUNCH_PATH_LIB)
+            return
+        host_root = KOL_CHECKOUT_ROOT or ""
+        script = (
+            'source %s && mcp_launch_script godot-mcp-launcher.sh "%s"'
+            % (HOOK_LAUNCH_PATH_LIB, host_root)
+        )
+        try:
+            proc = subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True,
+                timeout=H2_SUBPROCESS_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            self.warn(dim, "h2_unknown",
+                      "钩子解析超时 (> %ds) — 解析结果未知, 不当作通过"
+                      % H2_SUBPROCESS_TIMEOUT_S)
+            return
+        if proc.returncode != 0:
+            self.warn(dim, "h2_unknown",
+                      "钩子解析失败 (rc=%d): %s — 解析结果未知, 不当作通过"
+                      % (proc.returncode, proc.stderr.strip()[:200]))
+            return
+        resolved = proc.stdout.strip()
+        canonical_prefix = CANONICAL_GODOT_MCP_ROOT.rstrip("/") + "/"
+        if resolved.startswith(canonical_prefix):
+            self.ok(dim, "h2_canonical",
+                    "钩子解析指向规范检出: %s" % resolved)
+        else:
+            # D2 部署后、D3 (S4 钩子改解析函数) 之前的阶段性预期 = 告警;
+            # S4 合入解析库改动后本项自动转 ok, 日检无需再改。
+            self.warn(dim, "h2_legacy_path",
+                      "钩子解析仍指向子模块挂载 %s — 阶段性告警 (S4 后自动消除)"
+                      % resolved)
+
+    def _check_h3_live_submodule_paths(self, dim):
+        """在役 proxy / launcher 进程命令行与最近 launcher 日志出现
+        addons/godot_mcp/launch → 告警; 证据缺失的每一种情形报「未知」。"""
+        candidates = set()
+        cmdline_unknown = False
+        cmdline_iter = _iter_live_cmdlines()
+        if cmdline_iter is None:
+            cmdline_unknown = True   # 证据通道不可用哨兵
+        else:
+            for pid, cmdline in cmdline_iter:
+                if "addons/godot_mcp/launch" in cmdline:
+                    candidates.add(str(pid))
+
+        sources = launcher_log_sources()
+        log_unknown = False
+        log_hits = []
+        if not sources:
+            log_unknown = True   # 无日志源 = 日志证据缺失
+        else:
+            for label, _logs_dir, path in sources:
+                text = safe_read(path, max_bytes=2_000_000)
+                if text is None:
+                    log_unknown = True   # 单个源不可读 = 该源证据缺失
+                    continue
+                if "addons/godot_mcp/launch" in text:
+                    log_hits.append(label)
+
+        has_hits = bool(candidates or log_hits)
+
+        if has_hits:
+            if candidates:
+                self.warn(dim, "h3_live_processes",
+                          "在役进程命令行含子模块 launch 路径: pid %s"
+                          % ",".join(sorted(candidates)))
+            if log_hits:
+                self.warn(dim, "h3_launcher_logs",
+                          "launcher 日志含子模块 launch 路径: %s"
+                          % ",".join(sorted(set(log_hits))))
+            return
+
+        # 无命中 — 每个不可用的证据通道都要报「未知」, 不当作通过
+        if cmdline_unknown or log_unknown:
+            self.warn(dim, "h3_unknown",
+                      "子模块路径残留检查证据缺失 (cmdline=%s, 日志源=%d)"
+                      " — 不当作通过"
+                      % ("不可用" if cmdline_unknown else "可用",
+                         len(sources)))
+            return
+
+        self.ok(dim, "h3_clean",
+                "在役进程与 launcher 日志均无子模块 launch 路径残留")
+
+    def dim_h(self):
+        """H: godot-mcp 拆库机检 (SEE-1677 §SPEC-012)。
+
+        规范检出缺失 = 红线; 其余 (HEAD 不一致 / 钩子解析未指向 / 子模块
+        路径残留 / 证据缺失) = 告警或未知, 不当作通过。
+        """
+        dim = "H"
+        self._check_h1_canonical_checkout(dim)
+        self._check_h2_hooks_resolve_canonical(dim)
+        self._check_h3_live_submodule_paths(dim)
+
+        dim_redlines = [r for r in self.redlines if r.get("dim") == dim]
+        warn_findings = [f for f in self.findings
+                         if f.get("dim") == dim and f.get("level") == WARN]
+        if dim_redlines:
+            status = REDLINE
+        elif warn_findings:
+            status = "warn"
+        else:
+            status = "ok"
+        self.section(dim, status,
+                     ["规范检出: %s" % CANONICAL_GODOT_MCP_ROOT,
+                      "钩子解析: 经 godot-mcp-launch-path.lib.sh 同源解析",
+                      "子模块 launch 路径残留: 进程命令行 + launcher 日志"])
+
     def dim_g(self, failure_daily):
         dim = "G"
         issues = []
@@ -2014,6 +2194,7 @@ def main():
     check.dim_c()
     check.dim_e()
     check.dim_f()
+    check.dim_h()
     g_payload = check.dim_g(failure_daily)
 
     report = check.build_report(g_payload)
