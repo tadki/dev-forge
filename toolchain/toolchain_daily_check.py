@@ -140,7 +140,7 @@ SIDECAR_REL = ".godot/mcp-lease.json"
 # 已知 agent (agent-ports.json 的 SSOT; 检查时也动态读表, 此列表用于默认 env 契约)
 KNOWN_AGENTS = ["Atlas", "Archi", "Bachi", "Fronti", "Revy", "Refacty"]
 
-# proxy 失败码模式 → 分类 (来源 addons/godot_mcp/launch/godot-mcp-proxy.mjs)
+# proxy 失败码模式 → 分类 (来源 规范检出 ~/tools/godot-mcp/launch/godot-mcp-proxy.mjs)
 # timeout 用负向断言排除 FORK_WIRED 配置横幅里的 quick_timeout_ms=<n>:
 # 那是每次 launcher 启动成功的标志 (SEE-1234), 计入会把 2σ 检验喂成非平稳累计序列。
 # proxy 真实失败文案有两种拼写: "timeout" (banner 排除后) 与 "timed out" — 两个模式并计
