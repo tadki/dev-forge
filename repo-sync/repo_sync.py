@@ -991,7 +991,8 @@ def do_pull_ff_only(
     )
     if not yield_ok:
         return False, yield_msg
-    yield_prefix = f"{yield_msg}; " if yield_msg.startswith("yielded") else ""
+    yielded = yield_msg.startswith("yielded")
+    yield_prefix = f"{yield_msg}; " if yielded else ""
     stash_ok, stash_msg, had_stash = _stash_dirty_tree_for_pull(
         repo_path, stash_on_dirty, timeout
     )
@@ -1012,6 +1013,19 @@ def do_pull_ff_only(
     except Exception as e:
         pull_ok = False
         pull_msg = f"pull exception: {e}"
+
+    # SEE-1694 §SPEC-111: a failed pull after the yield leaves HEAD on the
+    # gitlink form with the addon dir emptied — restore the pinned content
+    # best-effort so the checkout is never left without the addon; the sync
+    # still fails so the next cycle retries.
+    if not pull_ok and yielded:
+        restore_ok, restore_msg = do_submodule_update(repo_path, timeout=timeout)
+        logging.getLogger("repo_sync").warning(
+            "pull failed after gitlink yield; best-effort submodule restore %s: %s",
+            "succeeded" if restore_ok else "failed",
+            restore_msg,
+        )
+        pull_msg = f"{pull_msg}; submodule restore after failed pull: {restore_msg}"
 
     # Submodule content must follow the new pointers (SEE-1268) — a pointer-only
     # pull leaves the child working trees stale, which downstream consumers read
