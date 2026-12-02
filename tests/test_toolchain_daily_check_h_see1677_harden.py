@@ -198,6 +198,34 @@ def test_gate_bounds_contract_values():
     assert tdc.H3_CMDLINE_MAX_BYTES == 4096
 
 
+def test_target_repo_root_env_feeds_kol_constant(tmp_path):
+    """TARGET_REPO_ROOT 环境变量按名喂给 KOL_CHECKOUT_ROOT（导入期读取）。
+    变量名改坏时回退到生产默认路径——本断言在子进程里按名核对。"""
+    pin = str(tmp_path / "see1677-kol-pin")
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {TOOLCHAIN_DIR!r})\n"
+        "import toolchain_daily_check as t\n"
+        "print(t.KOL_CHECKOUT_ROOT)\n"
+    )
+    env = dict(os.environ)
+    env["TARGET_REPO_ROOT"] = pin
+    proc = subprocess.run([sys.executable, "-I", "-c", code], env=env,
+                          capture_output=True, text=True, timeout=60, check=True)
+    assert proc.stdout.strip() == pin, (
+        f"TARGET_REPO_ROOT 未按名喂给 KOL_CHECKOUT_ROOT: got {proc.stdout.strip()!r}")
+
+
+def test_real_proc_enumeration_yields_entries():
+    """默认 PROC_DIR（不改）下真 /proc 枚举在任意 Linux 上至少能枚举到
+    本会话之外的进程；pid 皆为数字。/proc 常量被改坏时本用例变红。"""
+    entries = list(tdc._iter_live_cmdlines())
+    assert entries is not None, "真 /proc 上枚举不得返回 None 哨兵"
+    assert len(entries) >= 1, "任意 Linux 至少存在本进程之外的进程"
+    for pid, _cmdline in entries:
+        assert isinstance(pid, int) and pid > 0
+
+
 # --- main() 的 dim_h 接线（此前无用例经过 main；删行/挪位/重复调用不可见） -----
 
 
