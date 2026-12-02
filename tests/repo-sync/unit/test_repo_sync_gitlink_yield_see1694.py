@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""SEE-1694 §SPEC-111: repo-sync yields a materialized gitlink before the
+fast-forward when the incoming commit no longer records a gitlink there.
+
+A populated submodule worktree blocks git from replacing the gitlink with
+regular tree entries, so the switch commit must first `git submodule deinit
+-f` the directory. Still-gitlink and unmaterialized states are no-ops, and a
+failed yield fails the sync without pulling.
+"""
+
+import logging
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "repo-sync"))
+
+from repo_sync import (
+    do_pull_ff_only,
+    release_materialized_gitlink_for_fast_forward,
+    run_sync,
+)
+
+SUB_PATH = "addons/godot_mcp"
+CHILD_FILES = {
+    "plugin.cfg": '[plugin]\nname="godot_mcp"\n',
+    "plugin.gd": "@tool\nextends EditorPlugin\n",
+}
+
+
+def _git(cwd, args, check=True, allow_file=True):
+    cmd = ["git"]
+    if allow_file:
+        # git >= 2.38.1 blocks file:// submodule clones (CVE-2022-39253).
+        cmd += ["-c", "protocol.file.allow=always"]
+    return subprocess.run(
+        cmd + args, cwd=cwd, capture_output=True, text=True, check=check
+    )
+
+
+def _head(cwd) -> str:
+    return _git(cwd, ["rev-parse", "HEAD"]).stdout.strip()
+
+
+def _seed_child(tmp: str) -> str:
+    sub_remote = os.path.join(tmp, "child.git")
+    os.makedirs(sub_remote)
+    _git(sub_remote, ["init", "--bare", "-b", "master"])
+    seed = os.path.join(tmp, "child-seed")
+    os.makedirs(seed)
+    _git(seed, ["init", "-b", "master"])
+    _git(seed, ["config", "user.email", "test@test.com"])
+    _git(seed, ["config", "user.name", "Test"])
+    for name, text in CHILD_FILES.items():
+        Path(seed, name).write_text(text)
+    _git(seed, ["add", "."])
+    _git(seed, ["commit", "-m", "child v1"])
+    _git(seed, ["remote", "add", "origin", sub_remote])
+    _git(seed, ["push", "origin", "master"])
+    return sub_remote
+
+
+def _commit_slice_form(parent: str) -> None:
+    """Replace the gitlink with regular files (the KOL switch commit).
+
+    The file bytes are the child's own tree, mirroring the real switch where
+    the vendored slice is byte-identical to the pinned submodule content.
+    """
+    _git(parent, ["rm", "-r", "--cached", SUB_PATH])
+    _git(parent, ["rm", ".gitmodules"])
+    dir_path = Path(parent, SUB_PATH)
+    if dir_path.exists():
+        import shutil
+
+        shutil.rmtree(dir_path)
+    dir_path.mkdir(parents=True)
+    for name, text in CHILD_FILES.items():
+        Path(dir_path, name).write_text(text)
+    _git(parent, ["add", SUB_PATH])
+    _git(parent, ["commit", "-m", "switch: vendor slice replaces gitlink"])
+
+
+def _build_switch_trees(tmp: str) -> dict:
+    """remote: master @ gitlink form, then a switch commit on a second branch
+    pushed later so the work clone can sit on the pre-switch tip."""
+    remote = os.path.join(tmp, "remote.git")
+    sub_remote = _seed_child(tmp)
+    os.makedirs(remote)
+    _git(remote, ["init", "--bare", "-b", "master"])
+
+    seed = os.path.join(tmp, "parent-seed")
+    os.makedirs(seed)
+    _git(seed, ["init", "-b", "master"])
+    _git(seed, ["config", "user.email", "test@test.com"])
+    _git(seed, ["config", "user.name", "Test"])
+    Path(seed, "README.md").write_text("parent\n")
+    _git(seed, ["add", "README.md"])
+    _git(seed, ["commit", "-m", "base"])
+    _git(seed, ["submodule", "add", sub_remote, SUB_PATH])
+    _git(seed, ["commit", "-m", "add submodule"])
+    _git(seed, ["remote", "add", "origin", remote])
+    _git(seed, ["push", "-u", "origin", "master"])
+    return {"remote": remote, "seed": seed}
+
+
+def _clone_materialized(tmp: str, remote: str, name: str = "work") -> str:
+    work = os.path.join(tmp, name)
+    _git(tmp, ["clone", remote, work])
+    _git(work, ["config", "user.email", "test@test.com"])
+    _git(work, ["config", "user.name", "Test"])
+    _git(work, ["submodule", "update", "--init", "--recursive"])
+    return work
+
+
+def _sync_config(work: str, tmp: str) -> dict:
+    return {
+        "repo_path": work,
+        "remote": "origin",
+        "branch": "master",
+        "log_dir": os.path.join(tmp, "logs"),
+        "state_file": os.path.join(tmp, "state.json"),
+        "lock_file": os.path.join(tmp, "sync.lock"),
+        "stash_on_dirty": True,
+    }
+
+
+@pytest.fixture
+def switch_case():
+    with tempfile.TemporaryDirectory() as d:
+        trees = _build_switch_trees(d)
+        work = _clone_materialized(d, trees["remote"])
+        # Push the switch commit AFTER the work clone materialized the gitlink
+        # form, so the workspace is one commit behind the target.
+        _git(trees["seed"], ["config", "user.email", "test@test.com"])
+        _git(trees["seed"], ["config", "user.name", "Test"])
+        _commit_slice_form(trees["seed"])
+        _git(trees["seed"], ["push", "origin", "master"])
+        _git(work, ["fetch", "origin"])
+        yield {"tmp": d, "work": work, "seed": trees["seed"],
+               "target": _git(work, ["rev-parse", "origin/master"]).stdout.strip()}
+
+
+def test_materialized_gitlink_to_slice_fast_forwards_cleanly(switch_case):
+    work = switch_case["work"]
+    assert Path(work, SUB_PATH, ".git").exists()  # precondition: materialized
+
+    result = run_sync(_sync_config(work, switch_case["tmp"]), logging.getLogger("test"))
+
+    assert result["success"], result["message"]
+    assert _head(work) == switch_case["target"]
+    # The yielded directory carries only the tracked slice — no submodule
+    # plumbing left behind.
+    assert not list(Path(work, SUB_PATH).rglob(".git"))
+    status = _git(work, ["status", "--porcelain", "--", SUB_PATH]).stdout
+    assert status.strip() == ""
+
+
+def test_target_still_gitlink_is_noop_at_yield(switch_case):
+    """Sync to a tip that still records the gitlink: the yield must not
+    deinit anything (the normal pull + materialize path owns it)."""
+    work = switch_case["work"]
+    # HEAD itself is the gitlink form — a valid "target still records a
+    # gitlink" commit.
+    ok, msg = release_materialized_gitlink_for_fast_forward(
+        work, "HEAD", timeout=None
+    )
+    assert ok is True
+    assert Path(work, SUB_PATH, ".git").exists()  # untouched
+
+
+def test_unmaterialized_gitlink_is_noop_at_yield(switch_case):
+    work = switch_case["work"]
+    _git(work, ["submodule", "deinit", "-f", SUB_PATH])
+    ok, msg = release_materialized_gitlink_for_fast_forward(
+        work, "origin/master", timeout=None
+    )
+    assert ok is True
+    assert "not materialized" in msg.lower()
+
+
+def test_yield_failure_blocks_the_pull(switch_case, monkeypatch):
+    """A failing `git submodule deinit -f` must fail the sync with the reason
+    and leave HEAD where it was (pull never runs)."""
+    import repo_sync
+
+    real_git_run = repo_sync.git_run
+
+    def fake_git_run(repo_path, args, check=True, timeout=None):
+        if list(args[:2]) == ["submodule", "deinit"]:
+            return subprocess.CompletedProcess(
+                ["git"], 128, "", "simulated deinit failure"
+            )
+        return real_git_run(repo_path, args, check=check, timeout=timeout)
+
+    monkeypatch.setattr(repo_sync, "git_run", fake_git_run)
+    work = switch_case["work"]
+    before = _head(work)
+
+    result = run_sync(_sync_config(work, switch_case["tmp"]), logging.getLogger("test"))
+
+    assert result["success"] is False
+    assert "deinit" in result["message"].lower()
+    assert _head(work) == before  # pull never ran
