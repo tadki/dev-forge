@@ -258,6 +258,51 @@ RC_D4=$?
 [ "$RC_D4" != "0" ] && pass "D4: deinit failure fails the yield (rc=$RC_D4)" \
                     || fail "D4: deinit failure swallowed (rc=0)"
 
+echo "=== E) align call site: failing deinit keeps HEAD and hints (M09) ==="
+WORK_E=$(build_fixture "$TMPDIR/e") || exit 1
+cd "$WORK_E" || exit 1
+git checkout -qb shared/qa1694
+commit_slice_form "$WORK_E"
+gq push -q origin HEAD:shared/qa1694
+git reset -q --hard HEAD~1
+git checkout -q -B shared/qa1694 HEAD
+gq submodule update --init --recursive >/dev/null 2>&1
+GITLINK_SHA=$(git rev-parse HEAD)
+[ -e "$WORK_E/$SUB_PATH/.git" ] && pass "E: precondition materialized" \
+                              || fail "E: precondition not materialized"
+REAL_GIT_E=$(command -v git)
+SHIM_E="$TMPDIR/shim-e"
+mkdir -p "$SHIM_E"
+cat > "$SHIM_E/git" <<SHIM
+#!/bin/bash
+for a in "\$@"; do
+  if [ "\$a" = "deinit" ]; then
+    echo "shim: deinit refused" >&2
+    exit 128
+  fi
+done
+exec "$REAL_GIT_E" "\$@"
+SHIM
+chmod +x "$SHIM_E/git"
+OUT_E=$(
+    export GIT_CONFIG_COUNT=1
+    export GIT_CONFIG_KEY_0=protocol.file.allow
+    export GIT_CONFIG_VALUE_0=always
+    export PATH="$SHIM_E:$PATH"
+    source "$HELPER_LIB"
+    cd "$WORK_E" || exit 1
+    align_agent_branch_to_working_branch "$WORK_E" "shared/qa1694" "SUCCESS" "REBASE_FAIL"
+) 2>&1
+RC_E=$?
+[ "$RC_E" = "0" ] && pass "E: align rc=0 (recoverable stop)" || fail "E: align rc=$RC_E"
+[ "$(git -C "$WORK_E" rev-parse HEAD)" = "$GITLINK_SHA" ] && pass "E: HEAD did not move" \
+                                                          || fail "E: HEAD moved despite a failed yield"
+HINT_E=$(echo "$OUT_E" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)
+case "$HINT_E" in
+    *让位失败*) pass "E: yield-failure hint emitted" ;;
+    *) fail "E: expected 让位失败 hint — got: $HINT_E" ;;
+esac
+
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = "0" ]
