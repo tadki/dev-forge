@@ -261,13 +261,27 @@
 |---|---|
 | 注册时点 | 无（source 库） |
 | 触发条件 | 被 gdformat-gdlint 等脚本 source |
-| 动作语义 | 单落点解析 addons/godot_mcp/launch/ 工具链路径；解析不到返回 1（无 legacy 回退） |
+| 动作语义 | 单落点解析 addons/godot_mcp/launch/ 工具链路径；解析不到返回 1（无 legacy 回退）（历史基线；SEE-1686 S4 起改锚规范检出，见 2.11-after） |
 | 拦截通道 | n/a |
 | 状态与幂等 | 无状态 |
 | fail-open | 调用方决定降级 |
 | 输出协议 | stdout 路径 |
-| env 依赖 | submodule 挂载布局 |
+| env 依赖 | submodule 挂载布局（历史基线；S4 后见 2.11-after） |
 
+### 2.11-after godot-mcp-launch-path.lib.sh（SEE-1686 S4 拆库后，2026-12-02）
+
+| 维度 | 迁移后（现状） |
+|---|---|
+| 注册时点 | 无（source 库） |
+| 触发条件 | 被 `auto-pr-on-stop.sh`（2 处）与 `repo-checkout.sh`（2 处）source，共 4 处调用（方案 V-04） |
+| 动作语义 | 单落点解析独立规范检出 `~/tools/godot-mcp/launch/` 工具链路径（跟踪 `release`，经 repo-sync 自动同步）；规范检出缺失时返回 1、不输出任何子模块路径、stderr 告警 |
+| 拦截通道 | n/a |
+| 状态与幂等 | 无状态 |
+| fail-open | 调用方决定降级 |
+| 输出协议 | stdout 路径；缺失时 stderr 告警 + 非 0 退出 |
+| env 依赖 | 规范检出布局；`GODOT_MCP_CANONICAL_ROOT` 覆盖规范检出根（测试/沙箱用，缺省 `~/tools/godot-mcp`）；第二参数（宿主 root）为既有调用形式兼容保留，解析不再使用 |
+
+日检 H 维监控该解析结果：H2「钩子解析」source 同一个库，断言解析指向规范检出。D3 部署（PR-d3 进入生产检出）之前，生产检出里的解析库仍是旧的子模块单落点，H2 告警属预期；生产切换 S6（平台 MCP 条目改指规范检出）之前，H3「在役进程与日志」告警也属预期。两类告警都不等同于故障。
 
 ### 3.5-after S6 lane 通道桥接新增语义（v2 引擎 P1 扩展，2026-09-20）
 
