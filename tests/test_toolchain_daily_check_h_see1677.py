@@ -13,6 +13,7 @@ H3 只计 godot-mcp 控制面在役进程（解释器脚本落在 addons/godot_m
 """
 
 import argparse
+import datetime
 import os
 import subprocess
 import sys
@@ -41,9 +42,15 @@ def _kol():
     return str(tdc.KOL_CHECKOUT_ROOT).rstrip("/")
 
 
+def _make_checker(report_dir):
+    """单点构造被测 DailyCheck (report_dir 是唯一的构造参数)。"""
+    return tdc.DailyCheck(argparse.Namespace(report_dir=str(report_dir)))
+
+
 @pytest.fixture(autouse=True)
-def _restore_module_constants(monkeypatch):
-    """每个测试结束后恢复被 patch 的模块常量与 H2 环境变量 (防泄漏)。"""
+def _pin_module_constants(monkeypatch):
+    """每个测试开始前把模块常量与 H2 环境变量钉到夹具值 (monkeypatch 在
+    teardown 自动还原, 防测试间泄漏)。"""
     monkeypatch.setattr(tdc, "CANONICAL_GODOT_MCP_ROOT", FIXTURE_CANONICAL)
     monkeypatch.setattr(tdc, "KOL_CHECKOUT_ROOT", FIXTURE_KOL_ROOT)
     monkeypatch.setattr(tdc, "HOOK_LAUNCH_PATH_LIB", FIXTURE_HOOK_LIB)
@@ -51,16 +58,26 @@ def _restore_module_constants(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _safe_h3_baseline(monkeypatch):
-    """dim_h 跑三项 — h1/h2-only 测试把 h3 钉在清洁态避免真实 /proc 噪音。"""
-    monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-                        lambda: iter([(1, "bash %s/launch/godot-mcp-launcher.sh" % _canonical())]))
-    monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
+def _safe_h3_baseline(monkeypatch, tmp_path):
+    """dim_h 跑三项 — h1/h2 专项测试把 h3 钉在可取证的清洁态 (进程无命中 +
+    可读且无命中的日志源), 避免真实 /proc 与日志目录噪音; h3 用例自行覆盖。"""
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: iter([]))
+    baseline_log = tmp_path / "godot-mcp-launcher-baseline.log"
+    baseline_log.write_text("baseline line without timestamp\n", encoding="utf-8")
+    monkeypatch.setattr(tdc, "launcher_log_sources",
+                        lambda: [("baseline", str(tmp_path), str(baseline_log))])
+
+
+@pytest.fixture()
+def h1_quiet(monkeypatch):
+    """h2/h3 专项测试把 h1 检查置空 — 被测维度之外的判定不混入本用例。"""
+    monkeypatch.setattr(tdc.DailyCheck, "_check_h1_canonical_checkout",
+                        lambda self, dim: None)
 
 
 @pytest.fixture()
 def checker(tmp_path):
-    return tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    return _make_checker(tmp_path)
 
 
 @pytest.fixture()
@@ -153,7 +170,7 @@ def test_h1_real_method_head_match_is_ok(bare_remote_repo, monkeypatch, tmp_path
     """远端头 == HEAD → ok。"""
     work = bare_remote_repo["work"]
     tdc.CANONICAL_GODOT_MCP_ROOT = work
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    checker = _make_checker(tmp_path)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_canonical_ok") == tdc.OK
@@ -171,7 +188,7 @@ def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch, tmp
                    capture_output=True, check=True)
     subprocess.run(["git", "-C", work, "reset", "-q", "--hard", "HEAD~1"],
                    capture_output=True, check=True)
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare))
+    checker = _make_checker(bare)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_head_diverged") == tdc.WARN
@@ -186,7 +203,7 @@ def test_h1_real_method_remote_unreachable_is_unknown(bare_remote_repo, monkeypa
     # origin 指向不存在路径
     subprocess.run(["git", "-C", work, "remote", "set-url", "origin",
                     "/tmp/see1677-nonexistent-origin-XXXX"], check=True)
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    checker = _make_checker(tmp_path)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_unknown") == tdc.WARN
@@ -199,7 +216,7 @@ def test_h1_real_method_timeout_is_unknown(bare_remote_repo, monkeypatch, tmp_pa
     work = bare_remote_repo["work"]
     tdc.CANONICAL_GODOT_MCP_ROOT = work
     monkeypatch.setattr(tdc, "H1_REMOTE_TIMEOUT_S", 0)
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    checker = _make_checker(tmp_path)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_unknown") == tdc.WARN
@@ -223,7 +240,7 @@ def hook_lib(tmp_path):
     return str(lib)
 
 
-def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, monkeypatch):
+def test_h2_legacy_submodule_path_is_warn(h1_quiet, checker, hook_lib, monkeypatch):
     monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH",
                        _kol() + "/addons/godot_mcp/launch")
     checker.dim_h()
@@ -232,7 +249,7 @@ def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, monkeypatch):
     assert "h2_canonical" not in codes
 
 
-def test_h2_canonical_path_is_ok(checker, hook_lib, monkeypatch):
+def test_h2_canonical_path_is_ok(h1_quiet, checker, hook_lib, monkeypatch):
     monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH", _canonical() + "/launch")
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
@@ -240,7 +257,7 @@ def test_h2_canonical_path_is_ok(checker, hook_lib, monkeypatch):
     assert "h2_legacy_path" not in codes
 
 
-def test_h2_resolution_failure_is_unknown_not_ok(checker, hook_lib, tmp_path):
+def test_h2_resolution_failure_is_unknown_not_ok(h1_quiet, checker, hook_lib, tmp_path):
     failing = tmp_path / "failing-lib.sh"
     failing.write_text("#!/usr/bin/env bash\nmcp_launch_script() { return 1; }\n",
                        encoding="utf-8")
@@ -252,7 +269,7 @@ def test_h2_resolution_failure_is_unknown_not_ok(checker, hook_lib, tmp_path):
     assert "h2_legacy_path" not in codes
 
 
-def test_h2_missing_lib_is_unknown(checker, tmp_path):
+def test_h2_missing_lib_is_unknown(h1_quiet, checker, tmp_path):
     tdc.HOOK_LAUNCH_PATH_LIB = str(tmp_path / "no-such-lib.sh")
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
@@ -301,7 +318,6 @@ def test_h3_argument_path_is_not_counted(checker, monkeypatch, tmp_path):
 
 
 def test_h3_launcher_log_with_submodule_path_is_warn(checker, monkeypatch, tmp_path):
-    import datetime
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: iter([]))
     log = tmp_path / "godot-mcp-launcher-Bachi.log"
@@ -371,7 +387,6 @@ def test_failure_patterns_still_catch_generic_error():
 
 
 def test_scan_launcher_failures_counts_addon_incompatible(tmp_path, monkeypatch):
-    import datetime
     today = datetime.datetime.now(datetime.timezone.utc)
     log = tmp_path / "godot-mcp-launcher-Bachi.log"
     stamp = today.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -392,7 +407,10 @@ def test_scan_launcher_failures_counts_addon_incompatible(tmp_path, monkeypatch)
 
 def _h3_only_checker(monkeypatch, tmp_path, cmdlines, log_lines=None):
     """钉住 H3 单项环境：指定进程命令行 + 可控日志行，h1/h2 不干扰。"""
-    import datetime
+    monkeypatch.setattr(tdc.DailyCheck, "_check_h1_canonical_checkout",
+                        lambda self, dim: None)
+    monkeypatch.setattr(tdc.DailyCheck, "_check_h2_hooks_resolve_canonical",
+                        lambda self, dim: None)
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
                         lambda: iter(list(enumerate(cmdlines, start=100))))
@@ -403,7 +421,7 @@ def _h3_only_checker(monkeypatch, tmp_path, cmdlines, log_lines=None):
         log.write_text("".join(log_lines), encoding="utf-8")
         monkeypatch.setattr(tdc, "launcher_log_sources",
                             lambda: [("T", str(tmp_path), str(log))])
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    checker = _make_checker(tmp_path)
     return checker
 
 
@@ -488,7 +506,6 @@ def test_h3_tmp_sandbox_copy_not_counted(monkeypatch, tmp_path):
 
 def test_h3_log_history_only_lines_not_warn(monkeypatch, tmp_path):
     """只有历史行（昨日含路径）→ 不告警（当日无行 → clean）。"""
-    import datetime
     yesterday = (datetime.datetime.now(datetime.timezone.utc)
                  - datetime.timedelta(days=1)).date().isoformat()
     log_lines = [
@@ -502,7 +519,6 @@ def test_h3_log_history_only_lines_not_warn(monkeypatch, tmp_path):
 
 def test_h3_log_today_line_with_path_is_warn(monkeypatch, tmp_path):
     """当日有含生产路径的行 → 告警。"""
-    import datetime
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     log_lines = [
         f"{today_str}T10:00:00Z exec {_kol()}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
@@ -515,7 +531,6 @@ def test_h3_log_today_line_with_path_is_warn(monkeypatch, tmp_path):
 
 def test_h3_log_today_line_without_path_is_clean(monkeypatch, tmp_path):
     """当日有行但不含该路径 → clean。"""
-    import datetime
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     log_lines = [
         f"{today_str}T10:00:00Z normal startup line\n",
@@ -530,7 +545,6 @@ def test_h3_log_today_line_without_path_is_clean(monkeypatch, tmp_path):
 
 def test_h3_log_no_timestamp_line_not_counted(monkeypatch, tmp_path):
     """无时间戳的行不计（当日窗口口径）。"""
-    import datetime
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     log_lines = [
         f"{today_str}T10:00:00Z clean line\n",
@@ -544,7 +558,6 @@ def test_h3_log_no_timestamp_line_not_counted(monkeypatch, tmp_path):
 
 def test_h3_log_over_2mb_still_scanned(monkeypatch, tmp_path):
     """目标 3：超过 2MB 的日志仍被扫描到（读取上界与 _scan_day_lines 对齐 20MB）。"""
-    import datetime
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     filler = "x" * 200 + "\n"
     with open(tmp_path / "godot-mcp-launcher-T.log", "w", encoding="utf-8") as fh:
@@ -555,7 +568,7 @@ def test_h3_log_over_2mb_still_scanned(monkeypatch, tmp_path):
     monkeypatch.setattr(tdc, "launcher_log_sources",
                         lambda: [("T", str(tmp_path),
                                   str(tmp_path / "godot-mcp-launcher-T.log"))])
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    checker = _make_checker(tmp_path)
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
     assert "h3_launcher_logs" in codes, ">2MB 日志尾部当日行必须仍被扫描"
