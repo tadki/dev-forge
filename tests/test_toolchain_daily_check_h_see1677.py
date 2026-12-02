@@ -1,4 +1,4 @@
-"""§SPEC-012 + §SPEC-029 + §SPEC-032 (SEE-1677 PR-d2): 日检新增三项 + addon_incompatible 失败码。
+"""§SPEC-012 + §SPEC-029 (SEE-1677 PR-d2): 日检新增三项 + addon_incompatible 失败码。
 
 H1 规范检出存在且 HEAD == 远端 release 头（带超时上界）；缺失 = 红线；
     HEAD 不一致 = 告警；远端头取不到 = 「未知」告警（不当作通过）。
@@ -115,6 +115,87 @@ def test_h1_remote_unavailable_is_unknown(checker, canonical_repo, monkeypatch):
     assert codes.get("h1_canonical_ok") != tdc.OK
 
 
+# --- H1: 真 _fetch_remote_release_head 被测（本地 bare 仓远端） --------------
+# 夹具远端清单（git remote -v 等价）: origin = <tmp>/see1677-h1-real/origin.git
+
+
+@pytest.fixture()
+def bare_remote_repo(tmp_path):
+    """本地 bare 仓当远端 + 本地 work 仓 origin 指向 bare 仓（release 分支）。"""
+    base = str(tmp_path / "see1677-h1-real")
+    bare = os.path.join(base, "origin.git")
+    work = os.path.join(base, "work")
+    os.makedirs(base, exist_ok=True)
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "release", bare], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "release", work], check=True)
+    for opt, val in [("user.email", "t@t"), ("user.name", "T")]:
+        subprocess.run(["git", "-C", work, "config", opt, val], check=True)
+    open(os.path.join(work, "a.txt"), "w").write("a")
+    subprocess.run(["git", "-C", work, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", work, "commit", "-q", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", work, "remote", "add", "origin", bare], check=True)
+    subprocess.run(["git", "-C", work, "push", "-q", "-u", "origin", "release"],
+                   capture_output=True, check=True)
+    return {"bare": bare, "work": work}
+
+
+def test_h1_real_method_head_match_is_ok(bare_remote_repo, monkeypatch):
+    """远端头 == HEAD → ok。"""
+    work = bare_remote_repo["work"]
+    tdc.CANONICAL_GODOT_MCP_ROOT = work
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare_remote_repo["bare"]))
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h1_canonical_ok") == tdc.OK
+
+
+def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch):
+    """远端前进而检出停在旧提交 → h1_head_diverged（关键场景）。"""
+    work = bare_remote_repo["work"]
+    bare = bare_remote_repo["bare"]
+    tdc.CANONICAL_GODOT_MCP_ROOT = work
+    # 远端推进一个提交，本地不 pull → 本地落后
+    subprocess.run(["git", "-C", work, "commit", "--allow-empty", "-q", "-m", "remote-advance"],
+                   capture_output=True, check=True)
+    subprocess.run(["git", "-C", work, "push", "-q", "origin", "release"],
+                   capture_output=True, check=True)
+    subprocess.run(["git", "-C", work, "reset", "-q", "--hard", "HEAD~1"],
+                   capture_output=True, check=True)
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare))
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h1_head_diverged") == tdc.WARN
+    assert codes.get("h1_canonical_ok") != tdc.OK, \
+        "远端前进而检出落后时不得判 ok"
+
+
+def test_h1_real_method_remote_unreachable_is_unknown(bare_remote_repo, monkeypatch):
+    """远端不可达 → h1_unknown（不当作通过）。"""
+    work = bare_remote_repo["work"]
+    tdc.CANONICAL_GODOT_MCP_ROOT = work
+    # origin 指向不存在路径
+    subprocess.run(["git", "-C", work, "remote", "set-url", "origin",
+                    "/tmp/see1677-nonexistent-origin-XXXX"], check=True)
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare_remote_repo["bare"]))
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h1_unknown") == tdc.WARN
+    assert codes.get("h1_canonical_ok") != tdc.OK
+
+
+def test_h1_real_method_timeout_is_unknown(bare_remote_repo, monkeypatch):
+    """取远端头超时 → h1_unknown（不当作通过）。
+    monkeypatch H1_REMOTE_TIMEOUT_S → 0 使 subprocess.run 立即 TimeoutExpired。"""
+    work = bare_remote_repo["work"]
+    tdc.CANONICAL_GODOT_MCP_ROOT = work
+    monkeypatch.setattr(tdc, "H1_REMOTE_TIMEOUT_S", 0)
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare_remote_repo["bare"]))
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h1_unknown") == tdc.WARN
+    assert codes.get("h1_canonical_ok") != tdc.OK
+
+
 # --- H2: 钩子解析（source 同一个接口，输出路径受控） ------------------------
 
 
@@ -133,12 +214,9 @@ def hook_lib(tmp_path):
 
 
 def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, monkeypatch):
-    os.environ["SEE1677_FAKE_LAUNCH_PATH"] = \
-        "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch"
-    try:
-        checker.dim_h()
-    finally:
-        monkeypatch.delenv("SEE1677_FAKE_LAUNCH_PATH", raising=False)
+    monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH",
+                       "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch")
+    checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h2_legacy_path") == tdc.WARN
     assert "h2_canonical" not in codes
