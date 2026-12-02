@@ -254,6 +254,28 @@ def test_failed_restore_is_logged_as_failed(switch_case, monkeypatch, caplog):
     assert "restore failed:" in restore_logs[-1]
 
 
+def test_stash_failure_after_yield_restores_submodule_content(switch_case, caplog):
+    """§SPEC-111: a stash failure after the yield must also restore the
+    pinned submodule content — the sync still fails, but the checkout keeps
+    the addon."""
+    work = switch_case["work"]
+    _git(work, ["config", "protocol.file.allow", "always"])
+    # Dirty parent tree + stash_on_dirty disabled => the stash step refuses.
+    Path(work, "README.md").write_text("dirty\n")
+
+    with caplog.at_level(logging.WARNING, logger="repo_sync"):
+        ok, msg = do_pull_ff_only(work, "origin", "master", False)
+
+    assert ok is False
+    assert "stash_on_dirty disabled" in msg
+    assert "restore" in msg.lower()
+    assert Path(work, SUB_PATH, "plugin.cfg").is_file()
+    assert Path(work, SUB_PATH, ".git").exists()
+    restore_logs = [r.getMessage() for r in caplog.records if "restore" in r.getMessage()]
+    assert restore_logs, "the stash-failure restore must be logged"
+    assert "restore succeeded:" in restore_logs[-1]
+
+
 def test_sync_fails_but_restores_after_yield(switch_case, monkeypatch):
     """Same counter-example at sync level: run_sync reports failure while the
     addon content is back in place."""
