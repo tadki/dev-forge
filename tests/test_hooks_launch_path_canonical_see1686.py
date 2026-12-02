@@ -48,15 +48,20 @@ def resolve_with_lib(lib, name, host_root, canonical_root):
                           text=True, timeout=10, env=env)
 
 
+def _plant_launch_tool(launch_dir):
+    """在 launch/ 下放置同名可执行工具（规范检出与宿主子模块夹具共用）。"""
+    launch_dir.mkdir(parents=True)
+    tool = launch_dir / LAUNCH_TOOL
+    tool.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    tool.chmod(0o755)
+
+
 @pytest.fixture()
 def canonical_checkout(tmp_path):
     """规范检出夹具：<tmp>/tools/godot-mcp，launch/ 下有可执行工具。"""
-    launch = tmp_path / "tools" / "godot-mcp" / "launch"
-    launch.mkdir(parents=True)
-    tool = launch / LAUNCH_TOOL
-    tool.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    tool.chmod(0o755)
-    return str(tmp_path / "tools" / "godot-mcp")
+    root = tmp_path / "tools" / "godot-mcp"
+    _plant_launch_tool(root / "launch")
+    return str(root)
 
 
 @pytest.fixture()
@@ -65,12 +70,9 @@ def kol_with_submodule(tmp_path):
 
     用于证明「只认规范检出」：宿主子模块在位也绝不回退（判别性测试 5）。
     """
-    launch = tmp_path / "kol-service" / "addons" / "godot_mcp" / "launch"
-    launch.mkdir(parents=True)
-    tool = launch / LAUNCH_TOOL
-    tool.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    tool.chmod(0o755)
-    return str(tmp_path / "kol-service")
+    root = tmp_path / "kol-service"
+    _plant_launch_tool(root / "addons" / "godot_mcp" / "launch")
+    return str(root)
 
 
 # --- 解析库行为（真实库，V-16 / V-45 判别性测试 5） --------------------------
@@ -89,7 +91,7 @@ def test_canonical_wins_over_host_submodule(canonical_checkout,
 
 
 def test_canonical_missing_returns_1_without_submodule_path(
-        tmp_path, monkeypatch, kol_with_submodule):
+        tmp_path, kol_with_submodule):
     """V-16/V-45 核心：规范检出缺失 → rc 1、stdout 无任何路径、stderr 告警。
 
     宿主树带完整子模块挂载（含同名可执行工具）也不得回退——这是拆库一期

@@ -12,7 +12,6 @@ A 维判定语义不变：env 契约检查、缺失降级路径均照旧；.mcp.
 import argparse
 import json
 import os
-import stat
 import sys
 
 import pytest
@@ -80,9 +79,9 @@ def _canonical():
 # --- 端口表读点 --------------------------------------------------------------
 
 
-def test_ports_table_reads_canonical_even_with_submodule_mount():
+def test_ports_table_reads_canonical_even_with_submodule_mount(tmp_path):
     """宿主子模块挂载在位也必须读规范检出的端口表（判别：Decoy 不得出现）。"""
-    agents, path = _make_checker("/tmp").load_ports_table()
+    agents, path = _make_checker(tmp_path).load_ports_table()
     assert "Alpha" in agents, "必须读到规范检出夹具的端口表: %r" % agents
     assert "Beta" in agents
     assert "Decoy" not in agents, "读到宿主子模块挂载了: %r" % agents
@@ -94,7 +93,7 @@ def test_ports_table_missing_canonical_reports_canonical_path(
     """规范检出缺失 → 端口表空，且报告的缺失路径是规范检出（不是子模块挂载）。"""
     monkeypatch.setattr(tdc, "CANONICAL_GODOT_MCP_ROOT",
                         str(tmp_path / "does-not-exist"))
-    agents, path = _make_checker("/tmp").load_ports_table()
+    agents, path = _make_checker(tmp_path).load_ports_table()
     assert agents == {}
     assert path.startswith(str(tmp_path / "does-not-exist") + os.sep), path
 
@@ -102,10 +101,10 @@ def test_ports_table_missing_canonical_reports_canonical_path(
 # --- launcher 文本读点 -------------------------------------------------------
 
 
-def test_launcher_text_reads_canonical_even_with_submodule_mount():
+def test_launcher_text_reads_canonical_even_with_submodule_mount(tmp_path):
     """A2 env 契约读规范检出的 launcher：子模块挂载的缺键副本不得被读到。"""
     issues = []
-    text = _make_checker("/tmp")._load_launcher_text("A", issues)
+    text = _make_checker(tmp_path)._load_launcher_text("A", issues)
     assert text is not None, "规范检出的 launcher 必须可读到"
     assert CANONICAL_MARKER in text, "读到的是宿主子模块挂载的副本"
     assert issues == [], \
