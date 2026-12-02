@@ -81,7 +81,7 @@
         "harnesses": [
           "claude"
         ],
-        "path": "/e2e/king-of-likes/addons/godot_mcp",
+        "path": "/e2e/tools/godot-mcp",
         "workspace": "jerry",
         "hasClaudeMd": true,
         "claudeMdLines": 29,
@@ -649,7 +649,7 @@
       "id": "mcp-endpoint:project-kol-godot-mcp",
       "kind": "mcp-endpoint",
       "name": "godot-mcp",
-      "summary": "stdio node addons/godot_mcp/launch/godot-mcp-shim.mjs",
+      "summary": "stdio node /e2e/tools/godot-mcp/launch/godot-mcp-shim.mjs",
       "attach": {
         "level": "project",
         "ref": "/e2e/king-of-likes"
