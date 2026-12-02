@@ -946,6 +946,36 @@ def release_materialized_gitlink_for_fast_forward(
     return True, "; ".join(skipped)
 
 
+def _stash_dirty_tree_for_pull(
+    repo_path: str, stash_on_dirty: bool, timeout: int | None
+) -> tuple[bool, str, bool]:
+    """Stash a dirty working tree before the fast-forward.
+
+    Returns (ok, message, had_stash); ok=False must stop the pull.
+    """
+    if not is_working_tree_dirty(repo_path, timeout=timeout):
+        return True, "", False
+    if not stash_on_dirty:
+        return False, "working tree dirty (stash_on_dirty disabled)", False
+    stash_cmd = ["stash", "push", "--include-untracked", "-m", "auto-sync-stash"]
+    r = git_run(repo_path, stash_cmd, check=False, timeout=timeout)
+    if r.returncode == 0:
+        return True, "", True
+    stderr = r.stderr.strip() if r.stderr else ""
+    retry = _cleanup_gitlinks_and_retry_stash(
+        repo_path, stash_cmd, stderr, timeout=timeout
+    )
+    if retry is None:
+        return False, f"stash failed: {stderr}", False
+    if retry.returncode != 0:
+        return (
+            False,
+            f"stash failed after gitlink cleanup: {retry.stderr.strip()}",
+            False,
+        )
+    return True, "", True
+
+
 def do_pull_ff_only(
     repo_path: str,
     remote: str,
@@ -962,28 +992,11 @@ def do_pull_ff_only(
     if not yield_ok:
         return False, yield_msg
     yield_prefix = f"{yield_msg}; " if yield_msg.startswith("yielded") else ""
-    had_stash = False
-    stash_cmd = ["stash", "push", "--include-untracked", "-m", "auto-sync-stash"]
-    if is_working_tree_dirty(repo_path, timeout=timeout):
-        if not stash_on_dirty:
-            return False, "working tree dirty (stash_on_dirty disabled)"
-        r = git_run(repo_path, stash_cmd, check=False, timeout=timeout)
-        if r.returncode != 0:
-            stderr = r.stderr.strip() if r.stderr else ""
-            retry = _cleanup_gitlinks_and_retry_stash(
-                repo_path, stash_cmd, stderr, timeout=timeout
-            )
-            if retry is not None:
-                if retry.returncode != 0:
-                    return (
-                        False,
-                        f"stash failed after gitlink cleanup: {retry.stderr.strip()}",
-                    )
-                had_stash = True
-            else:
-                return False, f"stash failed: {stderr}"
-        else:
-            had_stash = True
+    stash_ok, stash_msg, had_stash = _stash_dirty_tree_for_pull(
+        repo_path, stash_on_dirty, timeout
+    )
+    if not stash_ok:
+        return False, stash_msg
 
     try:
         r = git_run(
