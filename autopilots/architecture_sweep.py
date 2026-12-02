@@ -64,10 +64,6 @@ MULTICA_HOME = os.path.expanduser(os.environ.get("MULTICA_HOME", "~/.multica"))
 ARCH_PATROL_HOME = os.path.join(MULTICA_HOME, "arch-patrol")
 BASELINE_FILE = os.path.join(ARCH_PATROL_HOME, "baseline.jsonl")
 HEARTBEAT_FILE = os.path.join(ARCH_PATROL_HOME, "heartbeat.jsonl")
-REDLINE_MANIFEST = os.path.join(ARCH_PATROL_HOME, "redline.manifest")
-# Sidecar recording the addons/godot_mcp gitlink pointer at manifest
-# generation time (SEE-1289/SEE-1332). Keys: {"pointer": <sha>, "generated_at": <iso>}.
-REDLINE_POINTER_FILE = os.path.join(ARCH_PATROL_HOME, "redline.pointer")
 REPORT_FILE = os.path.join(ARCH_PATROL_HOME, "last_report.json")
 
 # Severity levels (higher = more urgent).
@@ -465,12 +461,13 @@ def write_baseline(metrics: dict, findings: list[str], dry_run: bool) -> None:
     append_jsonl(BASELINE_FILE, record)
 
 
-def build_heartbeat_summary(total_findings: int, new_findings: int, redline_skipped: bool = False) -> str:
-    """Compose the heartbeat summary line. A redline skip (SEE-1434) is always
-    surfaced so a missing-coverage run is distinguishable from a clean run."""
+def build_heartbeat_summary(total_findings: int, new_findings: int, redline_no_evidence: bool = False) -> str:
+    """Compose the heartbeat summary line. A redline run without verify
+    evidence (§SPEC-114) is always surfaced so a missing-coverage run stays
+    distinguishable from a clean run."""
     summary = f"findings={total_findings} new={new_findings}"
-    if redline_skipped:
-        summary += " redline=skipped_uninitialized"
+    if redline_no_evidence:
+        summary += " redline=no_evidence"
     return summary
 
 
@@ -486,399 +483,122 @@ def write_heartbeat(status: str, summary: str, dry_run: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Redline manifest (addons/godot_mcp/)
+# Redline (addons/godot_mcp/) — delegated to KOL's vendor verify script
 # ---------------------------------------------------------------------------
+# SEE-1694 §SPEC-114: the sweep no longer maintains its own manifest or
+# gitlink classification — KOL's `.dev/scripts/vendor_godot_mcp.py verify` is
+# the single source of truth (tree vs manifest vs upstream commit). Outcomes:
+#   exit 0 -> consistent, no findings
+#   exit 2 -> inconsistent, one critical per file named in the output
+#   exit 3 / unexpected exit / timeout / missing script -> evidence missing:
+#             a single warn, never a pass
+# A gitlink-form addons/godot_mcp (KOL not switched to the vendored slice yet)
+# is evidence-missing on purpose: there is no vendored content to judge.
 
-# SEE-1630: `godot --headless --import` (run only by the L1 self-produced GUT
-# step) writes generated import byproducts into the redline tree — `*.import`
-# metadata beside every imported asset and a `.godot/` import cache. These are
-# generated, unversioned output (the vendored submodule's own .gitignore
-# declares `*.import`/`.godot/` ignored; its pinned commits track zero of them),
-# so counting them fabricated REDLINE_NEW:critical every Monday.
-#
-# R1 (QA HIGH): the exclusion must follow "unversioned", NOT the filename — a
-# `.import` (or any byproduct shape) that IS tracked in the pinned commit is
-# real redline content, so its add/modify/delete must stay critical. We
-# therefore only omit byproduct-shaped files absent from the pinned tree
-# (`_gitlink_blob_map`), and only when that map is readable (fail closed
-# otherwise). Tracked `.uid` sidecars are never byproducts — the addon versions
-# them deliberately.
-GODOT_IMPORT_SUFFIX = ".import"
-GODOT_CACHE_DIR = ".godot"
+REDLINE_DIR = os.path.join("addons", "godot_mcp")
+VENDOR_VERIFY_SCRIPT = os.path.join(".dev", "scripts", "vendor_godot_mcp.py")
+VENDOR_VERIFY_TIMEOUT_S = 300
+
+_REDLINE_PATH_RE = re.compile(r"(addons/godot_mcp/[^\s:,'\")]+)")
 
 
-def _is_godot_byproduct_shape(rel: str) -> bool:
-    """Pure shape test: is `rel` a Godot import byproduct *shape*?
-
-    True for `*.import` files and anything inside a `.godot/` cache dir. Shape
-    alone does not prove it is generated — callers must also confirm it is
-    unversioned (see `_is_generated_byproduct`)."""
-    parts = rel.replace("\\", "/").split("/")
-    if GODOT_CACHE_DIR in parts[:-1]:
-        return True
-    return parts[-1].endswith(GODOT_IMPORT_SUFFIX)
-
-
-def _is_generated_byproduct(rel: str, blob_map: dict) -> bool:
-    """True only for a byproduct-shaped path the pinned commit does NOT track.
-
-    `blob_map` is the pinned tree ({repo-relative path: git blob sha}); an empty
-    map means the tree was unresolvable, so nothing can be proven untracked —
-    fail closed and keep the file (it stays a real candidate the caller
-    reports). A byproduct-shaped file the pinned tree DOES track is versioned
-    redline content and is kept (SEE-1630 R1)."""
-    if not _is_godot_byproduct_shape(rel):
-        return False
-    return bool(blob_map) and rel not in blob_map
-
-
-def _strip_generated_byproducts(manifest: dict, blob_map: dict) -> dict:
-    """Drop generated (unversioned) byproducts from a manifest snapshot."""
+def _redline_no_evidence(reason: str) -> dict:
     return {
-        rel: sha
-        for rel, sha in manifest.items()
-        if not _is_generated_byproduct(rel, blob_map)
+        "rule_id": "REDLINE_NO_EVIDENCE",
+        "severity": SEVERITY_WARN,
+        "file": "addons/godot_mcp/",
+        "line": 0,
+        "message": "Redline verify 未取到证据（不计为通过）：" + reason,
     }
 
 
-def compute_redline_manifest(repo_root: str) -> dict:
-    """Compute SHA256 manifest for addons/godot_mcp/. Returns {relpath: sha256}.
-
-    Excludes `.git` (SEE-1289 HIGH-1): the submodule checkout's gitdir pointer
-    embeds the host worktree name, so hashing it makes the baseline
-    non-portable across worktrees. `.git` is git plumbing, not addon content.
-
-    Includes byproduct-shaped files as-is; `check_redline` strips the generated
-    (unversioned) ones against the pinned tree (SEE-1630 R1) so versioned
-    `.import`/`.godot` content stays under comparison.
-    """
-    addon_dir = os.path.join(repo_root, "addons", "godot_mcp")
-    manifest = {}
-    if not os.path.isdir(addon_dir):
-        return manifest
-    for root, dirs, files in os.walk(addon_dir):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in files:
-            if name == ".git":
-                continue
-            fp = os.path.join(root, name)
-            rel = os.path.relpath(fp, repo_root)
-            try:
-                with open(fp, "rb") as f:
-                    manifest[rel] = hashlib.sha256(f.read()).hexdigest()
-            except OSError:
-                manifest[rel] = "ERROR"
-    return manifest
-
-
-def load_redline_manifest() -> dict:
-    """Load the stored redline manifest. Returns {relpath: sha256} or {}."""
-    if not os.path.isfile(REDLINE_MANIFEST):
-        return {}
-    try:
-        with open(REDLINE_MANIFEST, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, IOError, OSError):
-        return {}
-
-
-def save_redline_manifest(manifest: dict, dry_run: bool) -> None:
-    if dry_run:
-        return
-    ensure_dir(os.path.dirname(REDLINE_MANIFEST))
-    with open(REDLINE_MANIFEST, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2, ensure_ascii=False)
-
-
-def _git_blob_sha(fp: str) -> str:
-    """Git blob object sha1 of a working-tree file ("" when unreadable).
-
-    The empty-string failure keeps unreadable files real violations: no blob
-    sha ever equals "", so the fail-closed comparison never matches.
-    """
-    try:
-        with open(fp, "rb") as f:
-            data = f.read()
-    except OSError:
-        return ""
-    return hashlib.sha1(b"blob %d\x00" % len(data) + data).hexdigest()
-
-
-def _gitlink_pointer(repo_root: str) -> str:
-    """Return the addons/godot_mcp gitlink SHA pinned by parent HEAD, or "".
-
-    Reads the committed tree entry only — never touches the submodule
-    worktree, honoring the vendored-addon red line.
-    """
-    try:
-        out = subprocess.run(
-            ["git", "-C", repo_root, "rev-parse", "HEAD:addons/godot_mcp"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return ""
-
-
-def _submodule_materialized(repo_root: str) -> str:
-    """Classify the addons/godot_mcp gitlink materialization state (SEE-1434).
-
-    Returns "yes" (child worktree populated), "no" (registered gitlink whose
-    disk directory is missing or holds no files — the plain `multica repo
-    checkout` state), or "unknown" (detection itself failed). Only a
-    git-positive "no" may skip the redline comparison; "unknown" fails closed
-    so a broken detector can never silently drop redline coverage.
-    """
-    addon_dir = os.path.join(repo_root, "addons", "godot_mcp")
-    try:
-        out = subprocess.run(
-            ["git", "-C", repo_root, "ls-files", "-s", "addons/godot_mcp"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        registered = out.stdout.strip().startswith("160000")
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    if not registered:
-        return "yes"  # not a submodule at all: nothing to skip
-    if not os.path.isdir(addon_dir):
-        return "no"
-    try:
-        has_content = any(os.scandir(addon_dir))
-    except OSError:
-        return "unknown"
-    return "yes" if has_content else "no"
-
-
-def _save_pointer(pointer: str, dry_run: bool) -> None:
-    """Record the gitlink at manifest (re)generation time (audit bookkeeping).
-
-    Write-only by design (SEE-1332 LOW fix): nothing in the sweep reads this
-    back — the deterministic criterion sources the pinned commit from parent
-    HEAD directly, so a missing or stale sidecar can never influence
-    classification or reporting.
-    """
-    if dry_run or not pointer:
-        return
-    ensure_dir(os.path.dirname(REDLINE_POINTER_FILE))
-    with open(REDLINE_POINTER_FILE, "w", encoding="utf-8") as f:
-        json.dump(
-            {"pointer": pointer, "generated_at": datetime.now(timezone.utc).isoformat()},
-            f,
-            indent=2,
-            ensure_ascii=False,
-        )
-
-
-def _gitlink_blob_map(repo_root: str, pointer: str) -> dict:
-    """Map {addon-relpath: git blob sha1} for the pinned fork commit.
-
-    §SPEC-001 deterministic criterion source: a working file is a compliant
-    gitlink-bump artifact iff its blob sha equals the entry recorded here.
-    Any failure to resolve the pinned tree (no gitlink, git unavailable,
-    pruned commit) yields {} and the caller fails closed — raw hits then all
-    stay critical rather than being downgraded on guesswork.
-    """
-    if not pointer:
-        return {}
-    addon_dir = os.path.join(repo_root, "addons", "godot_mcp")
-    try:
-        r = subprocess.run(
-            ["git", "-C", addon_dir, "ls-tree", "-r", "-z", pointer],
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    if r.returncode != 0:
-        return {}
-    # ls-tree runs inside the submodule, so paths are addon-relative; re-key
-    # to repo-relative paths to match the manifest key space.
-    prefix = "addons/godot_mcp/"
-    blobs = {}
-    for entry in r.stdout.split(b"\0"):
-        if not entry:
-            continue
-        head, _sep, path = entry.partition(b"\t")
-        parts = head.split()
-        if len(parts) >= 3:
-            blobs[prefix + path.decode("utf-8", "replace")] = parts[2].decode("ascii")
-    return blobs
-
-
-def _redline_critical(rule_id: str, rel: str, message: str, content_id: str = "") -> dict:
-    """Build a REDLINE_* critical. ``content_id`` carries the offending content's
-    hash so the dedup key can distinguish a genuinely new violation at the same
-    path from a repeat of one already in the baseline (SEE-1630)."""
-    finding = {
-        "rule_id": rule_id,
+def _redline_critical(rel: str, message: str) -> dict:
+    return {
+        "rule_id": "REDLINE_INCONSISTENT",
         "severity": SEVERITY_CRITICAL,
         "file": rel,
         "line": 0,
         "message": message,
     }
-    if content_id:
-        finding["content_id"] = content_id
-    return finding
 
 
-def _classify_redline_hits(repo_root: str, stored: dict, current: dict, blob_map: dict) -> tuple:
-    """Split raw manifest-vs-tree hits into (real violations, artifact count).
+def _gitlink_in_head(repo_root: str) -> bool:
+    try:
+        r = subprocess.run(
+            ["git", "-C", repo_root, "ls-files", "-s", "--", REDLINE_DIR],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip().startswith("160000")
 
-    Per-file deterministic criterion (SEE-1332 §SPEC-001): NEW/MODIFIED is an
-    artifact iff the working file's blob sha equals the blob recorded in the
-    fork commit pinned by parent HEAD; DELETED is an artifact iff that commit
-    no longer ships the file (only provable when the tree was read at all —
-    an empty blob_map fails closed, keeping every hit real).
-    """
-    real = []
-    artifacts = 0
-    for rel, sha in stored.items():
-        if rel not in current:
-            if not blob_map or rel in blob_map:
-                real.append(
-                    _redline_critical(
-                        "REDLINE_DELETED",
-                        rel,
-                        f"Redline file deleted: {rel}",
-                        content_id=sha,
-                    )
-                )
-            else:
-                artifacts += 1
-        elif current[rel] != sha:
-            if rel in blob_map and blob_map[rel] == _git_blob_sha(os.path.join(repo_root, rel)):
-                artifacts += 1
-            else:
-                real.append(
-                    _redline_critical(
-                        "REDLINE_MODIFIED",
-                        rel,
-                        f"Redline file modified: {rel}",
-                        content_id=current[rel],
-                    )
-                )
-    for rel in current:
-        if rel in stored:
-            continue
-        if rel in blob_map and blob_map[rel] == _git_blob_sha(os.path.join(repo_root, rel)):
-            artifacts += 1
-        else:
-            real.append(
-                _redline_critical(
-                    "REDLINE_NEW",
-                    rel,
-                    f"Redline file added: {rel}",
-                    content_id=current[rel],
-                )
+
+def _inconsistent_findings(output: str) -> list[dict]:
+    """One critical per file the verify output names; unnamed output still
+    yields one critical — inconsistency is proven even without a path."""
+    named: list[str] = []
+    for line in output.splitlines():
+        for match in _REDLINE_PATH_RE.finditer(line):
+            path = match.group(1).rstrip(".,;)")
+            if path not in named:
+                named.append(path)
+    if not named:
+        return [
+            _redline_critical(
+                "addons/godot_mcp/",
+                "verify 报切片与清单/上游不一致（未点名文件）：" + output.strip()[:500],
             )
-    return real, artifacts
-
-
-def _reset_redline_baseline(pointer: str, current: dict, artifacts: int, dry_run: bool) -> dict:
-    """Re-bless the working tree as baseline after a pure bump-artifact sweep.
-
-    SEE-1289 family behavior: every raw hit was proven content-identical to
-    the pinned fork commit, so the manifest converges to that state and the
-    artifacts never re-report. Never called while real violations exist.
-    The message names only the pinned gitlink (LOW fix: the sidecar is audit
-    bookkeeping written on every reset, never an input to reporting — a
-    missing or stale sidecar cannot change what this sweep says).
-    """
-    save_redline_manifest(current, dry_run)
-    _save_pointer(pointer, dry_run)
-    return {
-        "rule_id": "REDLINE_BASELINE_RESET",
-        "severity": SEVERITY_INFO,
-        "file": "addons/godot_mcp/",
-        "line": 0,
-        "message": (
-            "redline_baseline_reset: addons/godot_mcp"
-            f" baseline re-blessed at gitlink {pointer[:12]}"
-            f" ({artifacts} bump artifacts)."
-        ),
-    }
-
-
-def _redline_skipped_uninitialized() -> dict:
-    """Single explicit downgrade warning for an unmaterialized gitlink (SEE-1434).
-
-    Warn (never critical): coverage is MISSING, not violated — the SEE-1433
-    incident showed that comparing against an empty disk tree fabricates one
-    critical per stored manifest entry.
-    """
-    return {
-        "rule_id": "REDLINE_SKIPPED_UNINITIALIZED",
-        "severity": SEVERITY_WARN,
-        "file": "addons/godot_mcp/",
-        "line": 0,
-        "message": (
-            "Redline check skipped: addons/godot_mcp gitlink is NOT materialized "
-            "(run `git submodule update --init` to restore redline coverage). "
-            "No REDLINE_* findings are trustworthy in this state."
-        ),
-    }
+        ]
+    return [
+        _redline_critical(path, f"verify 报切片与清单/上游不一致：{path}")
+        for path in named
+    ]
 
 
 def check_redline(repo_root: str, dry_run: bool) -> list[dict]:
-    """Verify addons/godot_mcp/ hashes against stored manifest. Returns findings.
-
-    SEE-1434 guard: when the gitlink is registered but NOT materialized, the
-    disk tree is empty and any comparison would fabricate one REDLINE_DELETED
-    per stored entry — skip entirely with a single explicit downgrade warning
-    instead, and never touch the stored manifest/pointer.
-
-    SEE-1332: raw hits are classified against the gitlink pinned by parent
-    HEAD; compliant bump artifacts (§SPEC-001) are not reported as critical.
-    The manifest is re-blessed ONLY when every raw hit was an artifact, so a
-    real violation can never be laundered into the baseline (§SPEC-002).
-    """
-    if _submodule_materialized(repo_root) == "no":
-        # Skip is side-effect free: the stored manifest stays as-is so the
-        # next materialized run resumes the comparison cleanly.
-        return [_redline_skipped_uninitialized()]
-
-    findings = []
-    pointer = _gitlink_pointer(repo_root)
-    blob_map = _gitlink_blob_map(repo_root, pointer)
-    # SEE-1630 R1: omit *generated* (unversioned) import byproducts from both
-    # sides — they must neither fabricate REDLINE_NEW nor be blessed into the
-    # manifest — while a byproduct-shaped file the pinned tree DOES track stays
-    # real redline content, so a versioned `.import` add/modify/delete is still
-    # a critical finding.
-    current = _strip_generated_byproducts(compute_redline_manifest(repo_root), blob_map)
-    stored = _strip_generated_byproducts(load_redline_manifest(), blob_map)
-
-    if not stored:
-        # First run: store the manifest and report info.
-        save_redline_manifest(current, dry_run)
-        _save_pointer(pointer, dry_run)
-        findings.append(
-            {
-                "rule_id": "REDLINE_INIT",
-                "severity": SEVERITY_INFO,
-                "file": "addons/godot_mcp/",
-                "line": 0,
-                "message": "Redline manifest initialized (first run).",
-            }
+    """SEE-1694 §SPEC-114: delegate the redline to KOL's vendor verify script."""
+    script = os.path.join(repo_root, VENDOR_VERIFY_SCRIPT)
+    if not os.path.isfile(script):
+        return [_redline_no_evidence(f"verify 脚本缺失：{VENDOR_VERIFY_SCRIPT}")]
+    if _gitlink_in_head(repo_root):
+        return [
+            _redline_no_evidence(
+                "addons/godot_mcp 仍为 gitlink 形态（KOL 尚未切到 vendor 切片）"
+            )
+        ]
+    try:
+        r = subprocess.run(
+            [sys.executable or "python3", script, "verify"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=VENDOR_VERIFY_TIMEOUT_S,
         )
-        return findings
+    except subprocess.TimeoutExpired:
+        return [
+            _redline_no_evidence(
+                f"verify 超时（>{VENDOR_VERIFY_TIMEOUT_S}s，上游不可达？）"
+            )
+        ]
+    except OSError as exc:
+        return [_redline_no_evidence(f"verify 无法执行：{exc}")]
 
-    real, artifacts = _classify_redline_hits(repo_root, stored, current, blob_map)
-    findings.extend(real)
-
-    if artifacts and not real:
-        findings.append(_reset_redline_baseline(pointer, current, artifacts, dry_run))
-    return findings
-
+    output = r.stdout or ""
+    if r.stderr:
+        output = f"{output}\n{r.stderr}"
+    if r.returncode == 0:
+        return []
+    if r.returncode == 2:
+        return _inconsistent_findings(output)
+    return [
+        _redline_no_evidence(
+            f"verify 无法取到上游证据（exit {r.returncode}）：{output.strip()[:500]}"
+        )
+    ]
 
 # ---------------------------------------------------------------------------
 # L0 checks — syntax-level daily snapshot
@@ -2073,12 +1793,12 @@ def _locate_repo_root(workspace_root: str, current_hash: str) -> str:
 
 def _run_l0_checks(repo_root: str, prod_gd, fast_mode: bool, dry_run: bool,
                    all_findings: list, metrics: dict) -> tuple:
-    """Redline + L0 checks；返回 (redline_skipped, gdlint_warnings)。"""
+    """Redline + L0 checks；返回 (redline_no_evidence, gdlint_warnings)。"""
     # Redline check (always runs, even in --fast)
     redline_findings = check_redline(repo_root, dry_run)
     all_findings.extend(redline_findings)
-    redline_skipped = any(
-        f["rule_id"] == "REDLINE_SKIPPED_UNINITIALIZED" for f in redline_findings
+    redline_no_evidence = any(
+        f["rule_id"] == "REDLINE_NO_EVIDENCE" for f in redline_findings
     )
 
     # 1. Deprecated bridges
@@ -2133,7 +1853,7 @@ def _run_l0_checks(repo_root: str, prod_gd, fast_mode: bool, dry_run: bool,
     all_findings.extend(gp_findings)
     metrics["guard_pending"] = len(gp_findings)
 
-    return redline_skipped, gdlint_warnings
+    return redline_no_evidence, gdlint_warnings
 
 
 def _run_l1_checks(repo_root: str, workspace_root: str, run_l1: bool, fast_mode: bool,
@@ -2216,7 +1936,7 @@ def main() -> int:
     all_findings: list = []
     metrics: dict = {}
 
-    redline_skipped, gdlint_warnings = _run_l0_checks(
+    redline_no_evidence, gdlint_warnings = _run_l0_checks(
         repo_root, prod_gd, fast_mode, dry_run, all_findings, metrics)
     _run_l1_checks(repo_root, workspace_root, run_l1, fast_mode, all_findings, metrics,
                    junit_stable_path=junit_stable_path)
@@ -2232,7 +1952,7 @@ def main() -> int:
     write_baseline(metrics, list(current_keys), dry_run)
     write_heartbeat(
         "ok" if _phase_error_count == 0 else "error",
-        build_heartbeat_summary(len(all_findings), len(new_findings), redline_skipped),
+        build_heartbeat_summary(len(all_findings), len(new_findings), redline_no_evidence),
         dry_run,
     )
 

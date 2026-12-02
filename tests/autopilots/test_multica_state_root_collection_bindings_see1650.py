@@ -59,7 +59,10 @@ def test_helpers_module_binds_its_state_root_to_the_pinned_root():
 
 
 def test_sweep_module_binds_state_files_under_the_pinned_root():
+    # SEE-1694: the redline manifest/pointer state files are retired with the
+    # verify-script delegation; the remaining state roots keep the same
+    # import-time binding contract.
     for attr in ("ARCH_PATROL_HOME", "BASELINE_FILE", "REPORT_FILE",
-                 "HEARTBEAT_FILE", "REDLINE_MANIFEST", "REDLINE_POINTER_FILE"):
+                 "HEARTBEAT_FILE"):
         _assert_bound_under_pinned_root(
             f"architecture_sweep.{attr}", getattr(sweep, attr))
