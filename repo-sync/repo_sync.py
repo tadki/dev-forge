@@ -976,6 +976,23 @@ def _stash_dirty_tree_for_pull(
     return True, "", True
 
 
+def _restore_yielded_submodule(repo_path: str, timeout: int | None) -> str:
+    """Best-effort restore of the pinned submodule content after a yield whose
+    sync did not advance (§SPEC-111).
+
+    The yield emptied the addon directory; a sync that then fails (stash or
+    pull) must not leave the checkout without the addon. Returns the message
+    suffix and logs the outcome truthfully — the sync itself still fails.
+    """
+    restore_ok, restore_msg = do_submodule_update(repo_path, timeout=timeout)
+    logging.getLogger("repo_sync").warning(
+        "sync failed after gitlink yield; best-effort submodule restore %s: %s",
+        "succeeded" if restore_ok else "failed",
+        restore_msg,
+    )
+    return f"submodule restore after failed sync: {restore_msg}"
+
+
 def do_pull_ff_only(
     repo_path: str,
     remote: str,
@@ -997,6 +1014,10 @@ def do_pull_ff_only(
         repo_path, stash_on_dirty, timeout
     )
     if not stash_ok:
+        # SEE-1694 §SPEC-111: the yield already emptied the addon dir — a
+        # refused/failed stash must not leave the checkout without it.
+        if yielded:
+            stash_msg = f"{stash_msg}; {_restore_yielded_submodule(repo_path, timeout)}"
         return False, stash_msg
 
     try:
@@ -1019,13 +1040,7 @@ def do_pull_ff_only(
     # best-effort so the checkout is never left without the addon; the sync
     # still fails so the next cycle retries.
     if not pull_ok and yielded:
-        restore_ok, restore_msg = do_submodule_update(repo_path, timeout=timeout)
-        logging.getLogger("repo_sync").warning(
-            "pull failed after gitlink yield; best-effort submodule restore %s: %s",
-            "succeeded" if restore_ok else "failed",
-            restore_msg,
-        )
-        pull_msg = f"{pull_msg}; submodule restore after failed pull: {restore_msg}"
+        pull_msg = f"{pull_msg}; {_restore_yielded_submodule(repo_path, timeout)}"
 
     # Submodule content must follow the new pointers (SEE-1268) — a pointer-only
     # pull leaves the child working trees stale, which downstream consumers read
