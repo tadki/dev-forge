@@ -283,6 +283,31 @@ set_agent_upstream() {
     git branch --set-upstream-to="$desired_upstream" "$current_branch" >/dev/null 2>&1
 }
 
+# SEE-1694 §SPEC-112: yield a materialized submodule before the session hook
+# moves HEAD. Mirrors repo_sync's pre-fast-forward yield (§SPEC-111): a
+# populated child worktree blocks git from replacing the gitlink with regular
+# files, so deinit -f it first when the target no longer records a gitlink.
+# Still-gitlink targets and unmaterialized states are no-ops; failure is
+# explicit and the caller must not move HEAD.
+yield_materialized_gitlinks_for_reset() {
+    local repo_dir="$1" target_ref="$2"
+    local gitlink_paths path_rel target_mode
+    gitlink_paths=$(git -C "$repo_dir" ls-files --stage 2>/dev/null | awk '$1 == "160000" {print $4}')
+    [ -n "$gitlink_paths" ] || return 0
+    git -C "$repo_dir" rev-parse --verify "${target_ref}^{commit}" >/dev/null 2>&1 || return 0
+    while IFS= read -r path_rel; do
+        [ -n "$path_rel" ] || continue
+        target_mode=$(git -C "$repo_dir" ls-tree "$target_ref" -- "$path_rel" 2>/dev/null | awk '{print $1; exit}')
+        [ "$target_mode" = "160000" ] && continue
+        [ -e "$repo_dir/$path_rel/.git" ] || continue
+        if ! git -C "$repo_dir" submodule deinit -f -- "$path_rel" >/dev/null 2>&1; then
+            echo "[repo-checkout] gitlink yield failed: git submodule deinit -f $path_rel (target no longer records a gitlink)" >&2
+            return 1
+        fi
+    done <<< "$gitlink_paths"
+    return 0
+}
+
 # Align the agent branch HEAD to origin/<working_branch>, set upstream. Single
 # source of truth for the A/B/C entry points (Refacty §3, Revy R8), so the
 # race/early-exit path inherits the same protection as the main path (Revy E8).
@@ -429,6 +454,16 @@ ${unpushed}
         needs_reset=true
     fi
 
+    # SEE-1694 §SPEC-112: yield a materialized gitlink BEFORE HEAD moves — a
+    # populated child worktree would otherwise block the reset to a slice-form
+    # target (or leave it as garbage). A failed yield keeps HEAD where it is.
+    if [ "$needs_reset" = true ]; then
+        if ! yield_materialized_gitlinks_for_reset "$repo_dir" "$desired_upstream"; then
+            output_hint "[repo-checkout] gitlink 让位失败：submodule deinit 未成功，HEAD 保持原位（未 reset 到 ${desired_upstream}）。请检查 addons/godot_mcp 的 submodule 状态后重试。当前仓库： $repo_dir"
+            exit 0
+        fi
+    fi
+
     # Dirty stash only when we are about to move HEAD.
     if [ "$needs_reset" = true ] && is_worktree_dirty; then
         if ! git stash push -m "repo-checkout auto-stash before reset" >/dev/null 2>&1; then
@@ -538,14 +573,6 @@ ${conflict_files}
     # SEE-1268: the aligned HEAD may carry submodule pointers — materialize the
     # content (best-effort) before handing the worktree to the agent.
     ensure_submodules_materialized "$repo_dir" || true
-    # SEE-1285: SessionStart [gitlink-sync] hint — 一行零 token 状态提示。
-    # state.json 缺失/损坏时 lib 自身静默跳过（rc 0 无输出）。
-    # SEE-1381 §SPEC-021：hint 路径锚定本脚本自身目录（$0 在 run_script
-    # ${HOOKS_DIR}/... 与直接 bash 调用下均指向本脚本），不再依赖 cwd=仓库根——
-    # 非仓库根 cwd 下 hint 由静默缺失转为正常产出（语义增强）；仓库根 cwd 口径零变化。
-    local _gitlink_hint
-    _gitlink_hint="$(bash "$(cd "$(dirname "$0")" && pwd)/lib/gitlink-sync-hint.sh" 2>/dev/null || true)"
-    [ -n "$_gitlink_hint" ] && output_hint "$_gitlink_hint"
     output_hint "${success_msg}"
     exit 0
 }
@@ -581,6 +608,19 @@ cleanup_removed_submodules() {
     local path
     while IFS= read -r path; do
         [ -n "$path" ] || continue
+        # SEE-1694 §SPEC-112: a path whose HEAD entry is REGULAR content (tree)
+        # but still carries a .git pointer is residue of the gitlink→slice
+        # switch — an unguarded reset --hard leaves the old child worktree on
+        # disk. Drop the pointer and untracked leftovers; tracked slice files
+        # stay untouched.
+        local _head_mode
+        _head_mode=$(git -C "$repo_dir" ls-tree HEAD -- "$path" 2>/dev/null | awk '{print $1; exit}')
+        if [ -n "$_head_mode" ] && [ "$_head_mode" != "160000" ]; then
+            rm -f "${repo_dir:?}/$path/.git" 2>/dev/null
+            git -C "$repo_dir" clean -fdq -- "$path" 2>/dev/null || true
+            output_hint "[repo-checkout] 已清理 gitlink→切片切换后的子模块残留： $path（SEE-1694）"
+            continue
+        fi
         # HEAD 里仍跟踪（gitlink 或普通文件）→ 不清；现行 .gitmodules 仍注册 → 不清。
         if git -C "$repo_dir" ls-tree -r --name-only HEAD -- "$path" 2>/dev/null | grep -q .; then
             continue
