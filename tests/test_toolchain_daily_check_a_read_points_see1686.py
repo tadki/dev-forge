@@ -120,8 +120,10 @@ def test_launcher_missing_records_input_missing_under_canonical(
     issues = []
     text = checker._load_launcher_text("A", issues)
     assert text is None
-    missing = [p for p in checker.input_missing
-               if str(p).startswith(missing_root)]
-    assert missing, "缺失必须记录 input_missing: %r" % checker.input_missing
-    assert all(str(p).startswith(missing_root) for p in missing), \
-        "缺失路径必须锚定规范检出: %r" % checker.input_missing
+    expected = os.path.join(missing_root, tdc.CANONICAL_LAUNCH_DIR_REL,
+                            "godot-mcp-launcher.sh")
+    recorded = [str(p) for p in checker.input_missing]
+    assert expected in recorded, \
+        "缺失必须记录规范检出的 launcher 路径 %s: %r" % (expected, recorded)
+    assert not any("addons/godot_mcp" in p for p in recorded), \
+        "缺失路径不得来自宿主子模块挂载: %r" % recorded
