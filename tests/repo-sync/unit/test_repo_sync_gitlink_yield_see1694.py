@@ -157,6 +157,9 @@ def test_materialized_gitlink_to_slice_fast_forwards_cleanly(switch_case):
     assert not list(Path(work, SUB_PATH).rglob(".git"))
     status = _git(work, ["status", "--porcelain", "--", SUB_PATH]).stdout
     assert status.strip() == ""
+    # A successful sync must not claim a restore (nothing was emptied-and-left).
+    assert "restore" not in result["message"].lower()
+    assert "pull success" in result["message"]
 
 
 def test_target_still_gitlink_is_noop_at_yield(switch_case):
@@ -252,6 +255,59 @@ def test_failed_restore_is_logged_as_failed(switch_case, monkeypatch, caplog):
     restore_logs = [r.getMessage() for r in caplog.records if "restore" in r.getMessage()]
     assert restore_logs, "the failed restore must be logged"
     assert "restore failed:" in restore_logs[-1]
+
+
+def test_stash_failure_without_yield_does_not_restore(monkeypatch, caplog):
+    """Symmetric guard (R06): a stash failure with NO yield (target still
+    gitlink-form) must not claim or perform a restore — nothing was emptied."""
+    import repo_sync
+
+    with tempfile.TemporaryDirectory() as d:
+        trees = _build_switch_trees(d)
+        work = _clone_materialized(d, trees["remote"])
+        _git(work, ["config", "protocol.file.allow", "always"])
+        _git(work, ["fetch", "origin"])
+        Path(work, "README.md").write_text("dirty\n")
+
+        with caplog.at_level(logging.WARNING, logger="repo_sync"):
+            ok, msg = do_pull_ff_only(work, "origin", "master", False)
+
+        assert ok is False
+        assert "stash_on_dirty disabled" in msg
+        assert "restore" not in msg.lower()
+        assert not [r for r in caplog.records if "restore" in r.getMessage()]
+        assert Path(work, SUB_PATH, ".git").exists()
+        assert Path(work, SUB_PATH, "plugin.cfg").is_file()
+
+
+def test_unresolvable_target_fails_closed(switch_case):
+    """A fast-forward target that cannot be resolved must fail the yield —
+    never fall through to a pull it cannot judge."""
+    work = switch_case["work"]
+    ok, msg = release_materialized_gitlink_for_fast_forward(
+        work, "origin/no-such-branch", timeout=None
+    )
+    assert ok is False
+    assert "cannot resolve" in msg
+
+
+def test_no_gitlinks_is_an_explicit_noop(tmp_path):
+    """A repo without index gitlinks reports the no-op explicitly (not a
+    silent empty string) — the caller's message must stay diagnosable."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    _git(str(plain), ["init", "-q", "-b", "master"])
+    _git(str(plain), ["config", "user.email", "t@t"])
+    _git(str(plain), ["config", "user.name", "T"])
+    Path(plain, "a.txt").write_text("a")
+    _git(str(plain), ["add", "."])
+    _git(str(plain), ["commit", "-qm", "c1"])
+
+    ok, msg = release_materialized_gitlink_for_fast_forward(
+        str(plain), "HEAD", timeout=None
+    )
+    assert ok is True
+    assert "no gitlinks" in msg
 
 
 def test_stash_failure_after_yield_restores_submodule_content(switch_case, caplog):

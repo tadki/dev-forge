@@ -258,6 +258,44 @@ RC_D4=$?
 [ "$RC_D4" != "0" ] && pass "D4: deinit failure fails the yield (rc=$RC_D4)" \
                     || fail "D4: deinit failure swallowed (rc=0)"
 
+echo "=== D5) unresolvable target is a no-op in the yield helper ==="
+WORK_D5=$(build_fixture "$TMPDIR/d5") || exit 1
+( source "$HELPER_LIB"; yield_materialized_gitlinks_for_reset "$WORK_D5" "origin/no-such-branch" 2>/dev/null )
+RC_D5=$?
+[ "$RC_D5" = "0" ] && pass "D5: helper rc=0 on unresolvable target" || fail "D5: rc=$RC_D5"
+[ -e "$WORK_D5/$SUB_PATH/.git" ] && pass "D5: materialization untouched" \
+                               || fail "D5: wrongly deinit'ed on unresolvable target"
+
+echo "=== F) unregistered residue (empty _head_mode) is cleaned by the hook ==="
+WORK_F=$(build_fixture "$TMPDIR/f") || exit 1
+cd "$WORK_F" || exit 1
+git checkout -qb shared/qa1694
+gq push -q origin shared/qa1694
+# Residue of an already-removed submodule: untracked dir + .git pointer.
+mkdir -p "$WORK_F/stray"
+printf 'gitdir: %s\n' "$WORK_F/.git/modules/stray" > "$WORK_F/stray/.git"
+echo "stray" > "$WORK_F/stray/leftover.txt"
+OUT_F=$(run_align "$HELPER_LIB" "$WORK_F" "shared/qa1694")
+RC_F=$?
+[ "$RC_F" = "0" ] && pass "F: align rc=0" || fail "F: align rc=$RC_F"
+[ ! -e "$WORK_F/stray" ] && pass "F: unregistered residue removed" \
+                        || fail "F: residue still present"
+
+echo "=== G) registered materialized gitlink is never cleaned by the hook ==="
+WORK_G=$(build_fixture "$TMPDIR/g") || exit 1
+cd "$WORK_G" || exit 1
+git checkout -qb shared/qa1694
+gq push -q origin shared/qa1694
+gq submodule update --init --recursive >/dev/null 2>&1
+echo "scratch" > "$WORK_G/$SUB_PATH/local-scratch.txt"
+OUT_G=$(run_align "$HELPER_LIB" "$WORK_G" "shared/qa1694")
+RC_G=$?
+[ "$RC_G" = "0" ] && pass "G: align rc=0" || fail "G: align rc=$RC_G"
+[ -e "$WORK_G/$SUB_PATH/.git" ] && pass "G: registered gitlink keeps its pointer" \
+                               || fail "G: registered gitlink was deinit'ed/cleaned"
+[ -f "$WORK_G/$SUB_PATH/local-scratch.txt" ] && pass "G: untracked file inside registered submodule survives" \
+                                            || fail "G: untracked file inside registered submodule was removed"
+
 echo "=== E) align call site: failing deinit keeps HEAD and hints (M09) ==="
 WORK_E=$(build_fixture "$TMPDIR/e") || exit 1
 cd "$WORK_E" || exit 1
