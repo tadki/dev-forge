@@ -1,27 +1,36 @@
 #!/usr/bin/env bash
-# SEE-1273 T5-F: godot-mcp launch 工具路径解析库（hooks 共用）。
+# SEE-1686 PR-d3 (拆库一期 S4, SEE-1675 §4): godot-mcp launch 工具路径解析库
+# （hooks 共用）。
 #
-# T5-F 旧路径体系完全退役后，launch 工具链唯一落点是 submodule 挂载内的
-# addons/godot_mcp/launch/（gitlink 已切 fork main，submodule 内 launch/
-# 自 T1 提根后随 addon 挂载落地）。本库按此单落点解析。
-# 历史注：T3 期曾按「优先 submodule 内、兜底 .dev/godot-mcp/launch」双落点，
-# 兜底分支已随 T5-F 旧目录整体删除一并移除——现在解析不到即返回 1（调用方
-# 自行决定降级行为），不再回退任何 legacy 路径。
+# 拆库一期后 launch 控制面的唯一生效落点是独立规范检出 ~/tools/godot-mcp
+# （跟踪 release 分支，经 repo-sync 自动同步）。本库只认规范检出，不再解析
+# 宿主树内的子模块挂载 addons/godot_mcp/launch——规范检出缺失时返回 1、
+# 不输出任何子模块路径，并在 stderr 告警（方案 V-16/V-45 判别性测试 5；
+# 一期不删除子模块路径本身，只是钩子不再使用它）。
+# 历史注：T3 期为「submodule 内、兜底 .dev/godot-mcp/launch」双落点，T5-F
+# 删兜底改 submodule 单落点；本期把落点从子模块挂载搬到规范检出。
+# 第二参数（宿主 root）仅为既有 4 处调用的形式兼容保留（方案 V-04），
+# 解析不再使用它——工具链自身经 --worktree/--project-godot 等显式参数定位宿主。
 #
-# 用法：source 本文件后调用 mcp_launch_script <name>，输出可执行文件路径。
+# 用法：source 本文件后调用 mcp_launch_script <name> [宿主root]，
+# 输出可执行文件路径；解析不到返回 1。
+# 测试/沙箱经 GODOT_MCP_CANONICAL_ROOT 覆盖规范检出根（与日检 H 维同源，
+# toolchain_daily_check.py CANONICAL_GODOT_MCP_ROOT）。
 
 mcp_launch_dir() {
-    local root="${1:-$PWD}"
-    if [ -d "$root/addons/godot_mcp/launch" ]; then
-        printf '%s\n' "$root/addons/godot_mcp/launch"
+    local canonical_root="${GODOT_MCP_CANONICAL_ROOT:-$HOME/tools/godot-mcp}"
+    local dir="$canonical_root/launch"
+    if [ -d "$dir" ]; then
+        printf '%s\n' "$dir"
     else
+        printf 'mcp_launch_script: 规范检出缺失 (%s) — launch 工具只认规范检出，不回退子模块路径\n' "$dir" >&2
         return 1
     fi
 }
 
 mcp_launch_script() {
-    local name="$1" root="${2:-$PWD}" dir
-    dir="$(mcp_launch_dir "$root")" || return 1
+    local name="$1" dir
+    dir="$(mcp_launch_dir)" || return 1
     if [ -x "$dir/$name" ]; then
         printf '%s\n' "$dir/$name"
         return 0
