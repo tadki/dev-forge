@@ -773,13 +773,42 @@ def parse_iso(value):
 # --- 各维度检查器 -------------------------------------------------------------
 
 
-# SEE-1677 §SPEC-012: 控制面进程判定 — 被解释器执行的脚本落在
-# addons/godot_mcp/launch/ 下的才计入 (proxy / launcher / shim);
-# 命令行参数含该路径的进程 (git diff / grep 等) 不算。
-_CONTROL_PLANE_SCRIPT_RE = re.compile(
-    r'(?:^|\s)(?:node|bash|sh|python3?|tsx|ts-node)\s+'
-    r'\S*addons/godot_mcp/launch/',
-    re.I)
+# SEE-1677 §SPEC-012: 控制面进程判定 — 按被执行的入口脚本名认定：
+# godot-mcp-launcher.sh / godot-mcp-proxy.mjs / godot-mcp-shim.mjs,
+# 以及经 launch 目录拉起的 server CLI (…/launch/../server/dist/cli.js)。
+# 解释器写成裸名或绝对路径都认得；launch/tests/ 下的测试脚本、
+# configure-mcp-port.sh 这类一次性引导脚本、以及只把路径当作参数的
+# 命令 (git diff / grep 等) 不计入。
+_CONTROL_PLANE_SCRIPT_NAMES = frozenset([
+    "godot-mcp-launcher.sh", "godot-mcp-proxy.mjs", "godot-mcp-shim.mjs",
+])
+_LAUNCH_DIR_MARKER = "addons/godot_mcp/launch/"
+_INTERPRETER_BASENAMES = frozenset([
+    "node", "bash", "sh", "python", "python3", "tsx", "ts-node",
+])
+_SERVER_CLI_VIA_LAUNCH = "launch/../server/dist/cli.js"
+
+
+def _is_control_plane_process(cmdline):
+    """被解释器执行的脚本落在 addons/godot_mcp/launch/ 下 → True。
+
+    解释器写成裸名或绝对路径都认得；按入口脚本 basename 认定，
+    launch/tests/ 测试脚本与 configure-mcp-port.sh 等一次性引导不计入。
+    """
+    tokens = cmdline.replace("\x00", " ").split()
+    for i, token in enumerate(tokens):
+        if _LAUNCH_DIR_MARKER not in token:
+            continue
+        basename = os.path.basename(token)
+        if basename in _CONTROL_PLANE_SCRIPT_NAMES and i > 0:
+            prev = os.path.basename(tokens[i - 1])
+            if prev in _INTERPRETER_BASENAMES:
+                return True
+    if _SERVER_CLI_VIA_LAUNCH in cmdline:
+        return True
+    return False
+
+
 
 def _iter_live_cmdlines():
     """在役进程命令行只读枚举 → (pid, cmdline) 生成器。
@@ -1972,7 +2001,7 @@ class DailyCheck:
             cmdline_unknown = True   # 证据通道不可用哨兵
         else:
             for pid, cmdline in cmdline_iter:
-                if _CONTROL_PLANE_SCRIPT_RE.search(cmdline):
+                if _is_control_plane_process(cmdline):
                     candidates.add(str(pid))
 
         sources = launcher_log_sources()
