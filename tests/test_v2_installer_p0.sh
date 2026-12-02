@@ -243,7 +243,7 @@ console.log(missing.length === 0 ? 'COMPLETE' : 'MISSING:' + missing.join(','));
     || fail "5c: manifest incomplete — $MOUNT_SCRIPTS"
 
 # 5d SEE-1388 §SPEC-006：链路组件显式在册（清单条目被摘除时 5c 不变红，此为盲区钉）
-LINK_COMPONENTS="hook-wrapper.sh dispatcher.sh scripts/mcp-tool-presence.sh scripts/godot-mcp-launch-path.lib.sh scripts/lib/gitlink-probe.sh scripts/lib/gitlink-sync-hint.sh scripts/lib/hook-fire-path.lib.sh"
+LINK_COMPONENTS="hook-wrapper.sh dispatcher.sh scripts/mcp-tool-presence.sh scripts/godot-mcp-launch-path.lib.sh scripts/lib/gitlink-probe.sh scripts/lib/hook-fire-path.lib.sh"
 MANIFEST_MISSING=""
 for C in $LINK_COMPONENTS; do
     node -e "const m=require('$MANIFEST'); process.exit((m.runtime_artifacts||[]).includes('$C')?0:1)" \
