@@ -52,7 +52,7 @@ if [ -n "$PROJECT_ROOT" ] && [ -n "$GIT_COMMAND_ROOT" ] && [ "$GIT_COMMAND_ROOT"
   exit 0
 fi
 
-# --- SEE-1273 T5-F: godot-mcp launch 单落点解析库（submodule addons/godot_mcp/launch）---
+# --- SEE-1686 S4（原 SEE-1273 T5-F）: godot-mcp launch 解析库（只认规范检出）---
 # shellcheck source=scripts/godot-mcp-launch-path.lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/godot-mcp-launch-path.lib.sh" 2>/dev/null || true
 
@@ -66,7 +66,7 @@ fi
 # gitignored, so it can never be committed. Runs BEFORE the master/main branch
 # filter below; the auto-commit/push/PR flow still skips master.
 sanitize_lease_sidecar() {
-    # SEE-1273 T5-F: launch 工具单落点解析（submodule addons/godot_mcp/launch）
+    # SEE-1686 S4: launch 工具经解析库定位（只认规范检出）
     local restore_sh
     restore_sh="$(mcp_launch_script restore-godot-original.sh "${PROJECT_ROOT:-$(pwd)}")" || return 0
     [ -f project.godot ] || return 0   # restore anchors the worktree via project.godot
@@ -104,7 +104,7 @@ sanitize_project_godot_mcp
 # a no-op when nothing is running. Runs on every branch (the master filter
 # below governs only the auto-commit/push/PR flow).
 stop_editor_on_exit() {
-    # SEE-1273 T5-F: 单落点解析（submodule addons/godot_mcp/launch）
+    # SEE-1686 S4: launch 工具经解析库定位（只认规范检出）
     local stop_sh
     stop_sh="$(mcp_launch_script stop-godot-editor.sh "${PROJECT_ROOT:-$(pwd)}")" || return 0
     # KOL_AGENT_NAME / KOL_MCP_PORT may be inherited from the session env; the

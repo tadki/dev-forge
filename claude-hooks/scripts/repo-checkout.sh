@@ -494,7 +494,7 @@ ${conflict_files}
     # current checkout explicitly and export the agent name; keep the
     # non-blocking best-effort (no failure hint on the common non-agent /
     # no-toolchain cases) but LOG a hint when the script is present and fails.
-    # SEE-1273 T5-F: launch 工具链单落点解析（submodule addons/godot_mcp/launch）
+    # SEE-1686 S4: launch 工具链经解析库定位（只认规范检出）
     PREPARE_WT="$(mcp_launch_script prepare-worktree.sh "$(pwd)")" || PREPARE_WT=""
     if [[ -x "$PREPARE_WT" ]]; then
         # KOL_AGENT_NAME: MULTICA_AGENT_NAME when set; otherwise resolve the
@@ -935,7 +935,7 @@ if check_integrity "$REPO_DIR"; then
     try_shared_branch_reset "$REPO_DIR" || try_auto_create_shared_branch "$REPO_DIR" || true
     # SEE-1242 B-2 P3: doctor 注册层断言 + 工具清单被动记录（观测，软失败）。
     # 限时包裹：SessionStart 永不被观测工具阻塞（与 GIT_FETCH_TIMEOUT 同纪律）。
-    # SEE-1273 T3: 双落点解析（优先 submodule、兜底旧路径）
+    # SEE-1686 S4: 解析库只认规范检出
     ASSERT_REG="$(mcp_launch_script mcp-assert-registration.sh "$REPO_DIR" || true)"
     if [ -n "$ASSERT_REG" ] && [ -x "$ASSERT_REG" ]; then
         PROJECT_ROOT="$(cd .. && pwd)" timeout 10 \

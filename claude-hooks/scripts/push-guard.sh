@@ -342,7 +342,7 @@ run_sidecar_guard() {
     " < "$sidecar" 2>/dev/null || true)
     if [ "$state" = "active" ]; then
       echo "[push-guard] 提示：worktree sidecar state=active（lease 未释放），sidecar 不会进 git，不会污染 push 内容。" >&2
-      echo "[push-guard] 建议：运行 addons/godot_mcp/launch/restore-godot-original.sh 释放 lease（不阻塞本次 push）。" >&2
+      echo "[push-guard] 建议：运行 ~/tools/godot-mcp/launch/restore-godot-original.sh 释放 lease（不阻塞本次 push）。" >&2
     fi
   fi
 }
