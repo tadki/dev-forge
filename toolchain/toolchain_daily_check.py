@@ -120,7 +120,11 @@ if not KOL_CHECKOUT_ROOT:
                 KOL_CHECKOUT_ROOT = _line.split("=", 1)[1].strip()
                 break
 KOL_CHECKOUT_ROOT = KOL_CHECKOUT_ROOT or "/mnt/d/GodotProjects/king-of-likes"
-LAUNCH_DIR_REL = os.path.join("addons", "godot_mcp", "launch")
+# SEE-1686 S4: A 维的两个 launch 读点（agent-ports.json、godot-mcp-launcher.sh）
+# 改锚规范检出（拆库后控制面唯一生效落点；宿主树带子模块挂载也不读）。
+# KOL 侧读点不变：.mcp.json / project.godot / 侧车仍属服务检出；H3 探测
+# 子模块残留是有意指向生产子模块路径的，也不变。
+CANONICAL_LAUNCH_DIR_REL = "launch"
 START_SH_REL = os.path.join("launch", "toolchain-start.sh")
 SYSTEMD_DIR_REL = os.path.join(DEV_FORGE_ROOT, "launch", "systemd")
 # SEE-1519 §SPEC-003: 运行态门判的 systemd unit 名（单源常量，测试与巡检共用，
@@ -935,7 +939,8 @@ class DailyCheck:
         SEE-1240 WS-1: default_port 字段已删除（死配置——addon 硬编码自身
         DEFAULT_PORT=6550 且从不读本文件）。仅读 .agents 静态分配表。
         """
-        path = os.path.join(KOL_CHECKOUT_ROOT, LAUNCH_DIR_REL, "agent-ports.json")
+        path = os.path.join(CANONICAL_GODOT_MCP_ROOT, CANONICAL_LAUNCH_DIR_REL,
+                            "agent-ports.json")
         data = read_json(path)
         agents = data.get("agents", {}) if isinstance(data, dict) else {}
         return agents, path
@@ -1019,7 +1024,8 @@ class DailyCheck:
 
     def _load_launcher_text(self, dim, issues):
         # A2: launcher env 契约 (KOL_AGENT_NAME / GODOT_PORT / GODOT_HOST)
-        launcher = os.path.join(KOL_CHECKOUT_ROOT, LAUNCH_DIR_REL, "godot-mcp-launcher.sh")
+        launcher = os.path.join(CANONICAL_GODOT_MCP_ROOT,
+                                CANONICAL_LAUNCH_DIR_REL, "godot-mcp-launcher.sh")
         launcher_text = safe_read(launcher)
         if launcher_text:
             env_contract = {
