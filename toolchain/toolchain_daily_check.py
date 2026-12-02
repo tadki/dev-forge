@@ -838,26 +838,36 @@ def _is_control_plane_process(cmdline):
     return False
 
 
+PROC_DIR = "/proc"   # Linux 进程文件系统; 测试 monkeypatch 此常量模拟「不可用」
+
+
 def _iter_live_cmdlines():
-    """在役进程命令行只读枚举 → (pid, cmdline) 生成器。
+    """在役进程命令行只读枚举 → (pid, cmdline) 可迭代对象。
 
     cmdline 单进程截 H3_CMDLINE_MAX_BYTES (开销上界); /proc 不可用的环境
-    返回 None 哨兵 (调用方报「未知」); 自身进程跳过。模块级函数 — 测试经
-    monkeypatch.setattr(tdc, "_iter_live_cmdlines", ...) 注入。
+    返回 None 哨兵 (调用方报「未知」); 自身进程跳过。注意：本函数必须是
+    普通函数而非生成器函数——生成器函数体内的 return None 只会终止迭代,
+    调用方永远拿到生成器对象, None 哨兵到不了 _h3_scan_processes。
+    测试经 monkeypatch.setattr(tdc, "_iter_live_cmdlines", ...) 注入替身,
+    或 monkeypatch PROC_DIR 指向不存在路径走真实的「不可用」分支。
     """
-    if not os.path.isdir("/proc"):
+    if not os.path.isdir(PROC_DIR):
         return None
-    my_pid = os.getpid()
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit() or int(entry) == my_pid:
-            continue
-        try:
-            with open("/proc/%s/cmdline" % entry, "r",
-                      encoding="utf-8", errors="replace") as f:
-                cmdline = f.read(H3_CMDLINE_MAX_BYTES).replace("\x00", " ")
-        except OSError:
-            continue
-        yield (int(entry), cmdline)
+
+    def _scan():
+        my_pid = os.getpid()
+        for entry in os.listdir(PROC_DIR):
+            if not entry.isdigit() or int(entry) == my_pid:
+                continue
+            try:
+                with open(os.path.join(PROC_DIR, entry, "cmdline"), "r",
+                          encoding="utf-8", errors="replace") as f:
+                    cmdline = f.read(H3_CMDLINE_MAX_BYTES).replace("\x00", " ")
+            except OSError:
+                continue
+            yield (int(entry), cmdline)
+
+    return _scan()
 
 
 class DailyCheck:
