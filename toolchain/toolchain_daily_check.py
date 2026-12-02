@@ -718,6 +718,25 @@ def _scan_day_lines(path, today_str):
     return counts
 
 
+def _scan_day_lines_matching(path, today_str, pattern):
+    """单文件当日窗口行含 pattern 计数 → int; 文件不可读返回 None。
+
+    口径与 _scan_day_lines / scan_launcher_failures 相同: 行首时间戳归属日期,
+    无时间戳的行不计 (launcher 日志只追加永不轮转, 全量扫描会让切换后告警
+    永远清不掉, SEE-1677 §SPEC-012 口径澄清)。"""
+    text = safe_read(path, max_bytes=2_000_000)
+    if not text:
+        return None
+    count = 0
+    for line in text.splitlines():
+        m = LAUNCHER_LOG_LINE_TS.match(line)
+        if not m or m.group(1) != today_str:
+            continue
+        if pattern in line:
+            count += 1
+    return count
+
+
 def _merge_label_line_counts(file_counts):
     """同 label 各文件当日行计数 → 行多重集 max 合并 (副本计一次, 互补段求和)。"""
     merged = Counter()
@@ -792,20 +811,26 @@ _SERVER_CLI_VIA_LAUNCH = "launch/../server/dist/cli.js"
 def _is_control_plane_process(cmdline):
     """被解释器执行的脚本落在 addons/godot_mcp/launch/ 下 → True。
 
-    解释器写成裸名或绝对路径都认得；按入口脚本 basename 认定，
-    launch/tests/ 测试脚本与 configure-mcp-port.sh 等一次性引导不计入。
+    解释器写成裸名或绝对路径都认得；解释器与脚本之间夹着以 - 开头的选项
+    也认得（向后跳过选项找解释器）；按入口脚本 basename 认定，server CLI
+    同样按位置认（launch/../server/dist/cli.js 出现在脚本 token 上），
+    不在整行找子串。launch/tests/ 测试脚本与 configure-mcp-port.sh 等
+    一次性引导不计入。
     """
     tokens = cmdline.replace("\x00", " ").split()
     for i, token in enumerate(tokens):
         if _LAUNCH_DIR_MARKER not in token:
             continue
-        basename = os.path.basename(token)
-        if basename in _CONTROL_PLANE_SCRIPT_NAMES and i > 0:
-            prev = os.path.basename(tokens[i - 1])
-            if prev in _INTERPRETER_BASENAMES:
-                return True
-    if _SERVER_CLI_VIA_LAUNCH in cmdline:
-        return True
+        is_entry = os.path.basename(token) in _CONTROL_PLANE_SCRIPT_NAMES
+        is_server_cli = _SERVER_CLI_VIA_LAUNCH in token
+        if not (is_entry or is_server_cli):
+            continue
+        # 向后跳过以 - 开头的选项找解释器
+        j = i - 1
+        while j >= 0 and tokens[j].startswith("-"):
+            j -= 1
+        if j >= 0 and os.path.basename(tokens[j]) in _INTERPRETER_BASENAMES:
+            return True
     return False
 
 
@@ -1992,8 +2017,14 @@ class DailyCheck:
                       % resolved)
 
     def _check_h3_live_submodule_paths(self, dim):
-        """在役 proxy / launcher 进程命令行与最近 launcher 日志出现
-        addons/godot_mcp/launch → 告警; 证据缺失的每一种情形报「未知」。"""
+        """在役 proxy / launcher 进程命令行与最近 launcher 日志的当日窗口出现
+        生产子模块路径 → 告警; 证据缺失的每一种情形报「未知」。"""
+        today = datetime.now(timezone.utc)
+        today_str = today.date().isoformat()
+        # 生产子模块路径 — 限定 KOL 服务检出前缀 (§SPEC-012 口径澄清:
+        # /tmp 沙箱与 worktree 里的同名副本不算)
+        submodule_path = KOL_CHECKOUT_ROOT.rstrip("/") + "/addons/godot_mcp/launch"
+
         candidates = set()
         cmdline_unknown = False
         cmdline_iter = _iter_live_cmdlines()
@@ -2001,7 +2032,7 @@ class DailyCheck:
             cmdline_unknown = True   # 证据通道不可用哨兵
         else:
             for pid, cmdline in cmdline_iter:
-                if _is_control_plane_process(cmdline):
+                if _is_control_plane_process(cmdline) and submodule_path in cmdline:
                     candidates.add(str(pid))
 
         sources = launcher_log_sources()
@@ -2011,11 +2042,12 @@ class DailyCheck:
             log_unknown = True   # 无日志源 = 日志证据缺失
         else:
             for label, _logs_dir, path in sources:
-                text = safe_read(path, max_bytes=2_000_000)
-                if text is None:
+                count = _scan_day_lines_matching(
+                    path, today_str, submodule_path)
+                if count is None:
                     log_unknown = True   # 单个源不可读 = 该源证据缺失
                     continue
-                if "addons/godot_mcp/launch" in text:
+                if count > 0:
                     log_hits.append(label)
 
         has_hits = bool(candidates or log_hits)
@@ -2023,11 +2055,11 @@ class DailyCheck:
         if has_hits:
             if candidates:
                 self.warn(dim, "h3_live_processes",
-                          "在役进程命令行含子模块 launch 路径: pid %s"
+                          "在役进程命令行含生产子模块 launch 路径: pid %s"
                           % ",".join(sorted(candidates)))
             if log_hits:
                 self.warn(dim, "h3_launcher_logs",
-                          "launcher 日志含子模块 launch 路径: %s"
+                          "launcher 日志含生产子模块 launch 路径: %s"
                           % ",".join(sorted(set(log_hits))))
             return
 
@@ -2041,7 +2073,7 @@ class DailyCheck:
             return
 
         self.ok(dim, "h3_clean",
-                "在役进程与 launcher 日志均无子模块 launch 路径残留")
+                "在役进程与 launcher 日志当日窗口均无生产子模块 launch 路径")
 
     def dim_h(self):
         """H: godot-mcp 拆库机检 (SEE-1677 §SPEC-012)。

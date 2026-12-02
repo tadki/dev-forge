@@ -139,17 +139,17 @@ def bare_remote_repo(tmp_path):
     return {"bare": bare, "work": work}
 
 
-def test_h1_real_method_head_match_is_ok(bare_remote_repo, monkeypatch):
+def test_h1_real_method_head_match_is_ok(bare_remote_repo, monkeypatch, tmp_path):
     """远端头 == HEAD → ok。"""
     work = bare_remote_repo["work"]
     tdc.CANONICAL_GODOT_MCP_ROOT = work
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare_remote_repo["bare"]))
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_canonical_ok") == tdc.OK
 
 
-def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch):
+def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch, tmp_path):
     """远端前进而检出停在旧提交 → h1_head_diverged（关键场景）。"""
     work = bare_remote_repo["work"]
     bare = bare_remote_repo["bare"]
@@ -169,27 +169,27 @@ def test_h1_real_method_head_diverged_is_warn(bare_remote_repo, monkeypatch):
         "远端前进而检出落后时不得判 ok"
 
 
-def test_h1_real_method_remote_unreachable_is_unknown(bare_remote_repo, monkeypatch):
+def test_h1_real_method_remote_unreachable_is_unknown(bare_remote_repo, monkeypatch, tmp_path):
     """远端不可达 → h1_unknown（不当作通过）。"""
     work = bare_remote_repo["work"]
     tdc.CANONICAL_GODOT_MCP_ROOT = work
     # origin 指向不存在路径
     subprocess.run(["git", "-C", work, "remote", "set-url", "origin",
                     "/tmp/see1677-nonexistent-origin-XXXX"], check=True)
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare_remote_repo["bare"]))
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_unknown") == tdc.WARN
     assert codes.get("h1_canonical_ok") != tdc.OK
 
 
-def test_h1_real_method_timeout_is_unknown(bare_remote_repo, monkeypatch):
+def test_h1_real_method_timeout_is_unknown(bare_remote_repo, monkeypatch, tmp_path):
     """取远端头超时 → h1_unknown（不当作通过）。
     monkeypatch H1_REMOTE_TIMEOUT_S → 0 使 subprocess.run 立即 TimeoutExpired。"""
     work = bare_remote_repo["work"]
     tdc.CANONICAL_GODOT_MCP_ROOT = work
     monkeypatch.setattr(tdc, "H1_REMOTE_TIMEOUT_S", 0)
-    checker = tdc.DailyCheck(argparse.Namespace(report_dir=bare_remote_repo["bare"]))
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_unknown") == tdc.WARN
@@ -256,9 +256,9 @@ def test_h3_control_plane_process_is_warn(checker, monkeypatch):
     """正例：被解释器执行的脚本落在 addons/godot_mcp/launch/ 下 → 告警。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
         lambda: iter([
-            (4242, "node /mnt/d/x/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
-            (4243, "bash /mnt/d/x/addons/godot_mcp/launch/godot-mcp-launcher.sh --port 6551"),
-            (4244, "node /mnt/d/x/addons/godot_mcp/launch/godot-mcp-shim.mjs"),
+            (4242, "node /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
+            (4243, "bash /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-launcher.sh --port 6551"),
+            (4244, "node /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-shim.mjs"),
         ]))
     monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
     checker.dim_h()
@@ -274,9 +274,9 @@ def test_h3_argument_path_is_not_counted(checker, monkeypatch, tmp_path):
     """反例：命令行只是把路径当作参数的进程不算。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
         lambda: iter([
-            (500, "git diff -- /mnt/d/x/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
-            (501, "grep -r pattern /mnt/d/x/addons/godot_mcp/launch/"),
-            (502, "cat /mnt/d/x/addons/godot_mcp/launch/godot-mcp-launcher.sh"),
+            (500, "git diff -- /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
+            (501, "grep -r pattern /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/"),
+            (502, "cat /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-launcher.sh"),
             (503, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh"),
         ]))
     clean_log = tmp_path / "godot-mcp-launcher-clean.log"
@@ -291,10 +291,13 @@ def test_h3_argument_path_is_not_counted(checker, monkeypatch, tmp_path):
 
 
 def test_h3_launcher_log_with_submodule_path_is_warn(checker, monkeypatch, tmp_path):
+    import datetime
+    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: iter([]))
     log = tmp_path / "godot-mcp-launcher-Bachi.log"
-    log.write_text("2026-12-02T00:00:00Z normal line\n"
-                   "using /mnt/d/x/addons/godot_mcp/launch/env.sh\n",
+    log.write_text(f"{today_str}T00:00:00Z normal line\n"
+                   f"{today_str}T00:01:00Z using "
+                   "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/env.sh\n",
                    encoding="utf-8")
     monkeypatch.setattr(tdc, "launcher_log_sources",
                         lambda: [("Bachi", str(tmp_path), str(log))])
@@ -372,3 +375,158 @@ def test_scan_launcher_failures_counts_addon_incompatible(tmp_path, monkeypatch)
     codes = daily["Bachi"]
     assert codes["addon_incompatible"] == 2
     assert codes["error"] == 1
+
+
+# --- H3 进程判定分类（目标 3 + LOW：绝对路径解释器 / server CLI / 排除项 / - 选项）
+
+
+def _h3_only_checker(monkeypatch, tmp_path, cmdlines, log_lines=None):
+    """钉住 H3 单项环境：指定进程命令行 + 可控日志行，h1/h2 不干扰。"""
+    import datetime
+    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines",
+                        lambda: iter(list(enumerate(cmdlines, start=100))))
+    if log_lines is None:
+        monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
+    else:
+        log = tmp_path / "godot-mcp-launcher-T.log"
+        log.write_text("".join(log_lines), encoding="utf-8")
+        monkeypatch.setattr(tdc, "launcher_log_sources",
+                            lambda: [("T", str(tmp_path), str(log))])
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    return checker
+
+
+KOL_PREFIX = "/mnt/d/GodotProjects/king-of-likes"
+
+
+def test_h3_absolute_path_interpreter_is_counted(monkeypatch, tmp_path):
+    """绝对路径解释器（/usr/bin/node）执行入口脚本 → 计入。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        f"/usr/bin/node {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" in codes
+
+
+def test_h3_server_cli_via_launch_is_counted(monkeypatch, tmp_path):
+    """经 launch 目录拉起的 server CLI（launch/../server/dist/cli.js）→ 计入。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        f"node {KOL_PREFIX}/addons/godot_mcp/launch/../server/dist/cli.js",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" in codes
+
+
+def test_h3_launch_tests_scripts_not_counted(monkeypatch, tmp_path):
+    """launch/tests/ 下的测试脚本 → 不计入。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        f"bash {KOL_PREFIX}/addons/godot_mcp/launch/tests/scripts/test_x.sh",
+        f"node {KOL_PREFIX}/addons/godot_mcp/launch/tests/unit/helper.mjs",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" not in codes
+
+
+def test_h3_configure_one_shot_not_counted(monkeypatch, tmp_path):
+    """configure-mcp-port.sh 一次性引导 → 不计入。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        f"bash {KOL_PREFIX}/addons/godot_mcp/launch/configure-mcp-port.sh",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" not in codes
+
+
+def test_h3_options_between_interpreter_and_script(monkeypatch, tmp_path):
+    """LOW：解释器与脚本之间夹着以 - 开头的选项也认得。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        f"node --max-old-space-size=4096 {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
+        f"/usr/bin/node --harmony {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-shim.mjs",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" in codes
+
+
+def test_h3_server_cli_argument_only_not_counted(monkeypatch, tmp_path):
+    """LOW：server CLI 按位置认——git diff 以 cli.js 路径为参数不计入。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        f"git diff -- {KOL_PREFIX}/addons/godot_mcp/launch/../server/dist/cli.js",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" not in codes
+
+
+def test_h3_tmp_sandbox_copy_not_counted(monkeypatch, tmp_path):
+    """目标 2：/tmp 沙箱里的同名 launch 副本不算（非 KOL 服务检出前缀）。"""
+    checker = _h3_only_checker(monkeypatch, tmp_path, [
+        "node /tmp/see1677-qa-fixture/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
+        "bash /home/jerry/worktrees/see-x/KingOfLikes-Godot/addons/godot_mcp/launch/godot-mcp-launcher.sh",
+    ])
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_live_processes" not in codes
+
+
+# --- H3 日志当日窗口（目标 1：口径同 scan_launcher_failures）
+
+
+def test_h3_log_history_only_lines_not_warn(monkeypatch, tmp_path):
+    """只有历史行（昨日含路径）→ 不告警（当日无行 → clean）。"""
+    import datetime
+    yesterday = (datetime.datetime.now(datetime.timezone.utc)
+                 - datetime.timedelta(days=1)).date().isoformat()
+    log_lines = [
+        f"{yesterday}T10:00:00Z exec {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
+    ]
+    checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_launcher_logs" not in codes
+
+
+def test_h3_log_today_line_with_path_is_warn(monkeypatch, tmp_path):
+    """当日有含生产路径的行 → 告警。"""
+    import datetime
+    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    log_lines = [
+        f"{today_str}T10:00:00Z exec {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
+    ]
+    checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_launcher_logs" in codes
+
+
+def test_h3_log_today_line_without_path_is_clean(monkeypatch, tmp_path):
+    """当日有行但不含该路径 → clean。"""
+    import datetime
+    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    log_lines = [
+        f"{today_str}T10:00:00Z normal startup line\n",
+        f"{today_str}T10:01:00Z connected to godot\n",
+    ]
+    checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_launcher_logs" not in codes
+    assert "h3_clean" in codes
+
+
+def test_h3_log_no_timestamp_line_not_counted(monkeypatch, tmp_path):
+    """无时间戳的行不计（当日窗口口径）。"""
+    import datetime
+    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    log_lines = [
+        f"{today_str}T10:00:00Z clean line\n",
+        f"no timestamp {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
+    ]
+    checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_launcher_logs" not in codes
