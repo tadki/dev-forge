@@ -724,7 +724,7 @@ def _scan_day_lines_matching(path, today_str, pattern):
     口径与 _scan_day_lines / scan_launcher_failures 相同: 行首时间戳归属日期,
     无时间戳的行不计 (launcher 日志只追加永不轮转, 全量扫描会让切换后告警
     永远清不掉, SEE-1677 §SPEC-012 口径澄清)。"""
-    text = safe_read(path, max_bytes=2_000_000)
+    text = safe_read(path, max_bytes=20_000_000)
     if not text:
         return None
     count = 0
@@ -2016,39 +2016,46 @@ class DailyCheck:
                       "钩子解析仍指向子模块挂载 %s — 阶段性告警 (S4 后自动消除)"
                       % resolved)
 
+    @staticmethod
+    def _h3_scan_processes(submodule_path):
+        """在役进程扫描 → (candidates, cmdline_unknown)。"""
+        candidates = set()
+        cmdline_iter = _iter_live_cmdlines()
+        if cmdline_iter is None:
+            return candidates, True   # 证据通道不可用哨兵
+        for pid, cmdline in cmdline_iter:
+            if _is_control_plane_process(cmdline) and submodule_path in cmdline:
+                candidates.add(str(pid))
+        return candidates, False
+
+    @staticmethod
+    def _h3_scan_logs(today_str, submodule_path):
+        """launcher 日志当日窗口扫描 → (log_hits, log_unknown, n_sources)。"""
+        log_hits = []
+        sources = launcher_log_sources()
+        if not sources:
+            return log_hits, True, 0   # 无日志源 = 日志证据缺失
+        log_unknown = False
+        for label, _logs_dir, path in sources:
+            count = _scan_day_lines_matching(path, today_str, submodule_path)
+            if count is None:
+                log_unknown = True   # 单个源不可读 = 该源证据缺失
+                continue
+            if count > 0:
+                log_hits.append(label)
+        return log_hits, log_unknown, len(sources)
+
     def _check_h3_live_submodule_paths(self, dim):
         """在役 proxy / launcher 进程命令行与最近 launcher 日志的当日窗口出现
         生产子模块路径 → 告警; 证据缺失的每一种情形报「未知」。"""
-        today = datetime.now(timezone.utc)
-        today_str = today.date().isoformat()
+        today_str = datetime.now(timezone.utc).date().isoformat()
         # 生产子模块路径 — 限定 KOL 服务检出前缀 (§SPEC-012 口径澄清:
         # /tmp 沙箱与 worktree 里的同名副本不算)
         submodule_path = KOL_CHECKOUT_ROOT.rstrip("/") + "/addons/godot_mcp/launch"
 
-        candidates = set()
-        cmdline_unknown = False
-        cmdline_iter = _iter_live_cmdlines()
-        if cmdline_iter is None:
-            cmdline_unknown = True   # 证据通道不可用哨兵
-        else:
-            for pid, cmdline in cmdline_iter:
-                if _is_control_plane_process(cmdline) and submodule_path in cmdline:
-                    candidates.add(str(pid))
-
-        sources = launcher_log_sources()
-        log_unknown = False
-        log_hits = []
-        if not sources:
-            log_unknown = True   # 无日志源 = 日志证据缺失
-        else:
-            for label, _logs_dir, path in sources:
-                count = _scan_day_lines_matching(
-                    path, today_str, submodule_path)
-                if count is None:
-                    log_unknown = True   # 单个源不可读 = 该源证据缺失
-                    continue
-                if count > 0:
-                    log_hits.append(label)
+        candidates, cmdline_unknown = self._h3_scan_processes(submodule_path)
+        log_hits, log_unknown, n_sources = self._h3_scan_logs(
+            today_str, submodule_path)
 
         has_hits = bool(candidates or log_hits)
 
@@ -2069,7 +2076,7 @@ class DailyCheck:
                       "子模块路径残留检查证据缺失 (cmdline=%s, 日志源=%d)"
                       " — 不当作通过"
                       % ("不可用" if cmdline_unknown else "可用",
-                         len(sources)))
+                         n_sources))
             return
 
         self.ok(dim, "h3_clean",
