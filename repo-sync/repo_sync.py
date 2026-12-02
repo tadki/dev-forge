@@ -876,6 +876,76 @@ def is_working_tree_dirty(repo_path: str, timeout: int | None = None) -> bool:
     return bool(r.stdout.strip())
 
 
+def _tree_entry_mode(
+    repo_path: str, rev: str, path: str, timeout: int | None = None
+) -> str | None:
+    """Tree-entry mode at <rev>:<path>; None when the path is absent there."""
+    r = git_run(repo_path, ["ls-tree", rev, "--", path], check=False, timeout=timeout)
+    if r.returncode != 0:
+        return None
+    for line in r.stdout.splitlines():
+        if line:
+            return line.split(None, 1)[0]
+    return None
+
+
+def release_materialized_gitlink_for_fast_forward(
+    repo_path: str,
+    target_ref: str,
+    timeout: int | None = None,
+) -> tuple[bool, str]:
+    """SEE-1694 §SPEC-111: yield a materialized submodule before the fast-forward.
+
+    A populated submodule worktree blocks git from replacing the gitlink with
+    regular tree entries (the KOL de-submoduling switch), so when the target
+    commit no longer records a gitlink at the path the child is deinit'ed
+    first. Still-gitlink targets and unmaterialized states are no-ops — the
+    existing pull-then-materialize path owns those. A failed deinit fails the
+    sync: the pull must not run on an unyielded tree.
+    """
+    resolved = git_run(repo_path, ["rev-parse", "--verify", f"{target_ref}^{{commit}}"],
+                       check=False, timeout=timeout)
+    if resolved.returncode != 0:
+        return False, (
+            f"cannot resolve fast-forward target {target_ref}: "
+            f"{resolved.stderr.strip() or resolved.stdout.strip()}"
+        )
+
+    gitlinks = _iter_gitlinks(repo_path, timeout)
+    if not gitlinks:
+        return True, "no gitlinks in index — no yield needed"
+
+    yielded: list[str] = []
+    skipped: list[str] = []
+    for path_rel, _sha in gitlinks:
+        if _tree_entry_mode(repo_path, target_ref, path_rel, timeout) == "160000":
+            skipped.append(f"{path_rel}: target still records a gitlink — no action")
+            continue
+        if not (Path(repo_path) / path_rel / ".git").exists():
+            skipped.append(f"{path_rel}: not materialized — no action")
+            continue
+        r = git_run(
+            repo_path,
+            ["submodule", "deinit", "-f", "--", path_rel],
+            check=False,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return False, (
+                f"gitlink yield failed: submodule deinit -f {path_rel} "
+                f"(target no longer records a gitlink): "
+                f"{(r.stderr.strip() or r.stdout.strip())}"
+            )
+        yielded.append(path_rel)
+
+    if yielded:
+        return True, (
+            "yielded materialized gitlinks before fast-forward: "
+            + ", ".join(yielded)
+        )
+    return True, "; ".join(skipped)
+
+
 def do_pull_ff_only(
     repo_path: str,
     remote: str,
@@ -883,6 +953,15 @@ def do_pull_ff_only(
     stash_on_dirty: bool,
     timeout: int | None = None,
 ) -> tuple[bool, str]:
+    # SEE-1694 §SPEC-111: yield before anything else touches the tree — a
+    # materialized gitlink that the target replaces with regular files would
+    # otherwise reject the fast-forward.
+    yield_ok, yield_msg = release_materialized_gitlink_for_fast_forward(
+        repo_path, f"{remote}/{branch}", timeout=timeout
+    )
+    if not yield_ok:
+        return False, yield_msg
+    yield_prefix = f"{yield_msg}; " if yield_msg.startswith("yielded") else ""
     had_stash = False
     stash_cmd = ["stash", "push", "--include-untracked", "-m", "auto-sync-stash"]
     if is_working_tree_dirty(repo_path, timeout=timeout):
@@ -914,7 +993,7 @@ def do_pull_ff_only(
             timeout=timeout,
         )
         pull_ok = r.returncode == 0
-        pull_msg = (
+        pull_msg = yield_prefix + (
             "pull success" if pull_ok else f"pull --ff-only failed: {r.stderr.strip()}"
         )
     except Exception as e:
