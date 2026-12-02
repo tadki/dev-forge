@@ -105,9 +105,9 @@ LEDGER_PERIOD_RE = re.compile(r"第\s*(\d+)\s*期")
 # A 维被测物（launcher/端口表/.mcp.json/project.godot）本体仍属 KOL 主检出
 # （godot-mcp 运行域，不随本迁移移动）→ 相对路径改锚到 TARGET_REPO_ROOT。
 DEV_FORGE_ROOT = os.path.expanduser("~/tools/dev-forge")
-# SEE-1677 §SPEC-012: 钩子实际使用的 launch 工具路径解析库 (SEE-1273 T5-F)。
-# H2 source 同一个库调用同一个 mcp_launch_script 解析函数, 不复刻路径逻辑
-# (S4 改解析函数后本项无需改动即指向规范检出)。
+# SEE-1677 §SPEC-012: 钩子实际使用的 launch 工具路径解析库 (SEE-1686 S4 起
+# 只认规范检出)。H2 source 同一个库调用同一个 mcp_launch_script 解析函数,
+# 不复刻路径逻辑——解析库改动无需同步本文件。
 HOOK_LAUNCH_PATH_LIB = os.path.join(
     DEV_FORGE_ROOT, "claude-hooks", "scripts", "godot-mcp-launch-path.lib.sh")
 KOL_CHECKOUT_ROOT = os.environ.get("TARGET_REPO_ROOT")
@@ -2023,11 +2023,10 @@ class DailyCheck:
             self.ok(dim, "h2_canonical",
                     "钩子解析指向规范检出: %s" % resolved)
         else:
-            # D2 部署后、D3 (S4 钩子改解析函数) 之前的阶段性预期 = 告警;
-            # S4 合入解析库改动后本项自动转 ok, 日检无需再改。
+            # SEE-1686 S4 后解析库只认规范检出，正常不会再落到此分支；
+            # 保守告警不当作通过（复核是否有人为子模块路径开了旁路）。
             self.warn(dim, "h2_legacy_path",
-                      "钩子解析仍指向子模块挂载 %s — 阶段性告警 (S4 后自动消除)"
-                      % resolved)
+                      "钩子解析未指向规范检出 %s — 不当作通过" % resolved)
 
     @staticmethod
     def _h3_scan_processes(submodule_path):
