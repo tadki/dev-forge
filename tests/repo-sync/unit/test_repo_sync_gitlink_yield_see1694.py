@@ -182,6 +182,131 @@ def test_unmaterialized_gitlink_is_noop_at_yield(switch_case):
     assert "not materialized" in msg.lower()
 
 
+def test_failed_pull_after_yield_restores_submodule_content(switch_case, monkeypatch, caplog):
+    """§SPEC-111 counter-example: the yield deinits the addon, then the pull
+    fails (network). The sync still fails, but the pinned submodule content is
+    restored — a failing sync must never leave the checkout with the addon
+    missing."""
+    import repo_sync
+
+    work = switch_case["work"]
+    # Local file-transport remotes need this for the restore clone (git >=
+    # 2.38.1 blocks file:// submodule transports by default).
+    _git(work, ["config", "protocol.file.allow", "always"])
+    assert Path(work, SUB_PATH, ".git").exists()
+
+    real_git_run = repo_sync.git_run
+
+    def fake_git_run(repo_path, args, check=True, timeout=None):
+        if list(args[:2]) == ["pull", "--ff-only"]:
+            return subprocess.CompletedProcess(["git"], 128, "", "simulated network failure")
+        return real_git_run(repo_path, args, check=check, timeout=timeout)
+
+    monkeypatch.setattr(repo_sync, "git_run", fake_git_run)
+
+    with caplog.at_level(logging.WARNING, logger="repo_sync"):
+        ok, msg = do_pull_ff_only(work, "origin", "master", True)
+
+    assert ok is False
+    assert "restore" in msg.lower()
+    assert Path(work, SUB_PATH, ".git").exists()
+    assert Path(work, SUB_PATH, "plugin.cfg").is_file()
+    assert Path(work, SUB_PATH, "plugin.gd").is_file()
+    # The restore outcome must be logged truthfully (not always "succeeded").
+    restore_logs = [r.getMessage() for r in caplog.records if "restore" in r.getMessage()]
+    assert restore_logs, "the restore attempt must be logged"
+    assert "restore succeeded:" in restore_logs[-1]
+
+
+def test_failed_restore_is_logged_as_failed(switch_case, monkeypatch, caplog):
+    """When the restore itself cannot succeed, the log must say so — the
+    checkout is still reported as a failed sync."""
+    import repo_sync
+
+    work = switch_case["work"]
+    _git(work, ["config", "protocol.file.allow", "always"])
+
+    real_git_run = repo_sync.git_run
+
+    def fake_git_run(repo_path, args, check=True, timeout=None):
+        if list(args[:2]) == ["pull", "--ff-only"]:
+            return subprocess.CompletedProcess(["git"], 128, "", "simulated network failure")
+        return real_git_run(repo_path, args, check=check, timeout=timeout)
+
+    monkeypatch.setattr(repo_sync, "git_run", fake_git_run)
+    # The restore step itself fails (child origin unreachable).
+    monkeypatch.setattr(
+        repo_sync,
+        "do_submodule_update",
+        lambda repo_path, timeout=None, logger=None: (
+            False,
+            "submodule update --init --recursive failed: simulated restore failure",
+        ),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="repo_sync"):
+        ok, msg = do_pull_ff_only(work, "origin", "master", True)
+
+    assert ok is False
+    assert "restore" in msg.lower()
+    restore_logs = [r.getMessage() for r in caplog.records if "restore" in r.getMessage()]
+    assert restore_logs, "the failed restore must be logged"
+    assert "restore failed:" in restore_logs[-1]
+
+
+def test_sync_fails_but_restores_after_yield(switch_case, monkeypatch):
+    """Same counter-example at sync level: run_sync reports failure while the
+    addon content is back in place."""
+    import repo_sync
+
+    work = switch_case["work"]
+    _git(work, ["config", "protocol.file.allow", "always"])
+    before = _head(work)
+
+    real_git_run = repo_sync.git_run
+
+    def fake_git_run(repo_path, args, check=True, timeout=None):
+        if list(args[:2]) == ["pull", "--ff-only"]:
+            return subprocess.CompletedProcess(["git"], 128, "", "simulated network failure")
+        return real_git_run(repo_path, args, check=check, timeout=timeout)
+
+    monkeypatch.setattr(repo_sync, "git_run", fake_git_run)
+
+    result = run_sync(_sync_config(work, switch_case["tmp"]), logging.getLogger("test"))
+
+    assert result["success"] is False
+    assert "restore" in result["message"].lower()
+    assert _head(work) == before  # HEAD did not move
+    assert Path(work, SUB_PATH, "plugin.cfg").is_file()
+    assert Path(work, SUB_PATH, ".git").exists()
+
+
+def test_no_restore_claimed_when_nothing_was_yielded(monkeypatch):
+    """A failed pull without a yield (target still gitlink-form) must not claim
+    a restore — nothing was emptied."""
+    import repo_sync
+
+    with tempfile.TemporaryDirectory() as d:
+        trees = _build_switch_trees(d)
+        work = _clone_materialized(d, trees["remote"])
+        _git(work, ["config", "protocol.file.allow", "always"])
+        _git(work, ["fetch", "origin"])
+
+        real_git_run = repo_sync.git_run
+
+        def fake_git_run(repo_path, args, check=True, timeout=None):
+            if list(args[:2]) == ["pull", "--ff-only"]:
+                return subprocess.CompletedProcess(["git"], 128, "", "simulated network failure")
+            return real_git_run(repo_path, args, check=check, timeout=timeout)
+
+        monkeypatch.setattr(repo_sync, "git_run", fake_git_run)
+
+        ok, msg = do_pull_ff_only(work, "origin", "master", True)
+
+    assert ok is False
+    assert "restore" not in msg.lower()
+
+
 def test_yield_failure_blocks_the_pull(switch_case, monkeypatch):
     """A failing `git submodule deinit -f` must fail the sync with the reason
     and leave HEAD where it was (pull never runs)."""
