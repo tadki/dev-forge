@@ -1,6 +1,6 @@
 # 工具链半周检 Agent 评审 Prompt 模板
 
-> 版本：v2.7（2026-11-25，SEE-1634 续轮：写明拼装器以退出码 4 结束时的处置，两仓默认分支写清；v2.6 台账落 main 改为「推本执行 issue 共享分支 → 开台账 PR → 报告末尾 @Atlas 请合账」，删去「滞留时不 @ 任何人」那一分支并订正过期路径；v2.3 起结构与粒度约定不变）
+> 版本：v2.8（2026-12-02，SEE-1688：§7 主题素材 D 的 CRAP 判高标准改为 Uncle Bob 的 `unclebob/crap4java` 阈值 `score > 8.0`；v2.7 2026-11-25 SEE-1634 续轮：写明拼装器以退出码 4 结束时的处置，两仓默认分支写清；v2.6 台账落 main 改为「推本执行 issue 共享分支 → 开台账 PR → 报告末尾 @Atlas 请合账」，删去「滞留时不 @ 任何人」那一分支并订正过期路径；v2.3 起结构与粒度约定不变）
 > 调度方：Multica autopilot（由 SEE-1183 任务 2b 配置，每周两次）
 > 执行方：具备仓库只读访问权限的评审 agent（默认 Archi；可按主题轮换或固定）
 > 性质：模板（prompt 文本），非可执行脚本。**拼装已脚本化**：执行 agent 每期运行 `dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py`，脚本输出即当期完整评审 prompt（期号派生、四主题轮换、当期对标参考随主题注入、占位符替换、Kill Switch 检查均已内置）。本文件是脚本的拼装素材与设计规格。
@@ -175,7 +175,7 @@ multica issue comment add <本执行IssueID> \
 
 ## 7. 主题素材 D · GQT 库架构（第 4 / 8 / 12 ... 期注入）
 
-关注独立仓 `tadki/godot-qa-toolkit`（GQT，经 `scripts/install.sh` 全局 pip editable 安装、被 CI 与 dev-forge 工具链消费）的架构健康。核心方向——各检查器（doctor / gherkin / complexity / coverage / mutation / timing 等）职责边界是否清晰、结果契约是否一致（退出码 / 输出结构）；质量与风险信号统一用 CRAP 分数排序（`CRAP = cc²×(1−c)³+cc`，c 取 raw 0–1 行覆盖率、禁预取整，无有效覆盖分母不出分；score ≥ 30 或 cc ≥ 15 = high risk），coverage / complexity 仅作 CRAP 输入与诊断，不再以覆盖率百分比或复杂度阈值作独立质量门；重复或功能相近的检查器与实现是否存在、该合并或清理的代码；扩展新检查器的接入成本与既有范式的一致性；与消费方（本仓库 CI workflow、dev-forge 脚本）之间的耦合面是否稳定。
+关注独立仓 `tadki/godot-qa-toolkit`（GQT，经 `scripts/install.sh` 全局 pip editable 安装、被 CI 与 dev-forge 工具链消费）的架构健康。核心方向——各检查器（doctor / gherkin / complexity / coverage / mutation / timing 等）职责边界是否清晰、结果契约是否一致（退出码 / 输出结构）；质量与风险信号统一用 CRAP 分数排序（`CRAP = cc²×(1−c)³+cc`，c 取 raw 0–1 行覆盖率、禁预取整，无有效覆盖分母不出分；score > 8.0 = high risk），coverage / complexity 仅作 CRAP 输入与诊断，不再以覆盖率百分比或复杂度阈值作独立质量门；重复或功能相近的检查器与实现是否存在、该合并或清理的代码；扩展新检查器的接入成本与既有范式的一致性；与消费方（本仓库 CI workflow、dev-forge 脚本）之间的耦合面是否稳定。
 
 本期对标参考（按需引用，不要硬套）：pytest 插件体系的入口注册与结果契约、mypy 的 checker 分层与公共诊断结构、CLI 工具的统一退出码约定（如 syft / trivy 的扫描器结果 schema）、Google Testing Blog 对测试工具分层职责的论述。
 
@@ -185,6 +185,7 @@ multica issue comment add <本执行IssueID> \
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v2.8 | 2026-12-02 | Owner 指令（SEE-1688）：§7 主题素材 D 的 CRAP 判高标准由 30/15 双条件改为 Uncle Bob 的 `unclebob/crap4java` 阈值 `score > 8.0` |
 | v2.7 | 2026-11-25 | Leader 裁定第 12 条（SEE-1634）：写明拼装器以退出码 4 结束时的处置——不派生期号、不写台账、不重试、不用 `--nth` 强行补跑，把拼装器输出的那行错误原样发到本执行 issue 并 @Atlas 请求排查，这是除「请合账」外唯一允许的 @（§0 失败处理与拼装说明、§2.1 新增一条、§2.2 放行这一处）；§1 与 §2.1 把 dev-forge 的分支由 `master` 改为两仓默认分支（KOL `master`、dev-forge `main`） |
 | v2.6 | 2026-11-25 | Owner 定案（SEE-1634，合账触发方式 A）：§2.1「台账落 main」改为可执行形态——台账与期号计数器推到本执行 issue 的共享分支、开台账 PR、不自行合并，汇报评论末尾 @Atlas 说「请合账」且这是唯一允许的 @；更早一期台账 PR 未合入时先原样承接再追加；删除 v2.5「PR 滞留时不 @ 任何人」那一分支；§2.2 与 §3 同步（产出改为四步、骨架加「台账 PR」一节、台账只追加、红线通道注明「请合账」照常）；订正过期路径（拼装脚本路径补 `autopilots/`，工具链域清单去掉已迁走的 `review-prompts/`）；§0 拼装说明改为期号派生（与合并解耦，探测不到不派生） |
 | v2.5 | 2026-11-04 | Owner 指令（SEE-1516 §SPEC-004，fingerprint 8e0c896702d2）：§2.1 新增台账落 main 可执行条款——平台 description「须立即升级 @Atlas」与「不 @ 任何人」自相矛盾不可执行，改三分支形态：正常期开 PR 落 main；滞留期不 @ 只如实标注（日检 F6/F7 warn 机器承接）；裁决走「滚动台账 → Atlas 周会裁决」单链 |
