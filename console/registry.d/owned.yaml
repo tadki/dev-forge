@@ -100,7 +100,7 @@ entries:
     meta: { owner: jerry, category: game, lifecycle: stable, criticality: medium, runtime: claude-code }
 
   - id: godot-mcp-instructions
-    match: { pathPrefix: "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/CLAUDE.md" }
+    match: { pathPrefix: "/home/jerry/tools/godot-mcp/CLAUDE.md" }
     platforms: [claude-code]
     meta: { owner: jerry, category: game, lifecycle: stable, criticality: medium, runtime: claude-code }
 

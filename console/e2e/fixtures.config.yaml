@@ -14,7 +14,7 @@ workspaces:
         path: /e2e/king-of-likes
         harnesses: [claude]
       - git: https://github.com/tadki/godot-mcp.git
-        path: /e2e/king-of-likes/addons/godot_mcp
+        path: /e2e/tools/godot-mcp
         harnesses: [claude]
     residents: [Fronti, Revy]
 multica:
