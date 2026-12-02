@@ -14,7 +14,7 @@ workspaces:
         path: /mnt/d/GodotProjects/king-of-likes
         harnesses: [claude]
       - git: https://github.com/tadki/godot-mcp.git
-        path: /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp
+        path: /home/jerry/tools/godot-mcp
         harnesses: [claude]
       - git: https://github.com/tadki/dev-forge.git
         path: /home/jerry/tools/dev-forge
