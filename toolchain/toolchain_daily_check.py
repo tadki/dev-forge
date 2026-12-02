@@ -89,6 +89,7 @@ CANONICAL_GODOT_MCP_ROOT = os.environ.get(
     "GODOT_MCP_CANONICAL_ROOT",
     os.path.expanduser(os.path.join("~", "tools", "godot-mcp")))
 H2_SUBPROCESS_TIMEOUT_S = 10   # 解析是纯 bash 文件测试, 上界只防悬挂
+H1_REMOTE_TIMEOUT_S = 15       # git ls-remote 远端头取证上界 (网络 + git 开销)
 H3_CMDLINE_MAX_BYTES = 4096    # /proc/<pid>/cmdline 单进程读取上界 (开销上界)
 
 # SEE-1516 §SPEC-001/002 (fingerprint 8e0c896702d2): 台账期次不变量机检。
@@ -771,6 +772,14 @@ def parse_iso(value):
 
 # --- 各维度检查器 -------------------------------------------------------------
 
+
+# SEE-1677 §SPEC-012: 控制面进程判定 — 被解释器执行的脚本落在
+# addons/godot_mcp/launch/ 下的才计入 (proxy / launcher / shim);
+# 命令行参数含该路径的进程 (git diff / grep 等) 不算。
+_CONTROL_PLANE_SCRIPT_RE = re.compile(
+    r'(?:^|\s)(?:node|bash|sh|python3?|tsx|ts-node)\s+'
+    r'\S*addons/godot_mcp/launch/',
+    re.I)
 
 def _iter_live_cmdlines():
     """在役进程命令行只读枚举 → (pid, cmdline) 生成器。
@@ -1871,8 +1880,23 @@ class DailyCheck:
 
     # -- H godot-mcp 拆库 (SEE-1677 §SPEC-012 / §SPEC-029) ----------------------
 
+    def _fetch_remote_release_head(self, root):
+        """git ls-remote origin release → 远端 release 头 SHA (带超时上界)。
+        取不到时抛出 RuntimeError (调用方报未知)。"""
+        result = subprocess.run(
+            ["git", "-C", root, "ls-remote", "origin", "refs/heads/release"],
+            capture_output=True, text=True, timeout=H1_REMOTE_TIMEOUT_S)
+        if result.returncode != 0:
+            raise RuntimeError(
+                "git ls-remote failed (rc=%d): %s"
+                % (result.returncode, result.stderr.strip()[:200]))
+        sha = result.stdout.strip().split("\t")[0] if result.stdout.strip() else ""
+        if not re.match(r"^[0-9a-f]{40}$", sha):
+            raise RuntimeError("git ls-remote returned invalid SHA: %r" % sha)
+        return sha
+
     def _check_h1_canonical_checkout(self, dim):
-        """规范检出存在且 HEAD == 放行分支 (release) 头; 缺失 = 红线。"""
+        """规范检出存在且 HEAD == 远端 release 头 (带超时上界); 缺失 = 红线。"""
         root = CANONICAL_GODOT_MCP_ROOT
         if not os.path.isdir(root):
             self.fail(dim, "h1_canonical_missing",
@@ -1880,10 +1904,16 @@ class DailyCheck:
             return
         try:
             head = git_out(root, ["rev-parse", "HEAD"])
-            release_head = git_out(root, ["rev-parse", "origin/release"])
         except Exception as exc:
             self.warn(dim, "h1_unknown",
                       "规范检出 HEAD 取证失败 (%s): %s — 不当作通过"
+                      % (root, exc))
+            return
+        try:
+            release_head = self._fetch_remote_release_head(root)
+        except Exception as exc:
+            self.warn(dim, "h1_unknown",
+                      "远端 release 头取证失败 (%s): %s — 不当作通过"
                       % (root, exc))
             return
         if head == release_head:
@@ -1942,7 +1972,7 @@ class DailyCheck:
             cmdline_unknown = True   # 证据通道不可用哨兵
         else:
             for pid, cmdline in cmdline_iter:
-                if "addons/godot_mcp/launch" in cmdline:
+                if _CONTROL_PLANE_SCRIPT_RE.search(cmdline):
                     candidates.add(str(pid))
 
         sources = launcher_log_sources()

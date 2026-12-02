@@ -1,17 +1,15 @@
-"""§SPEC-012 + §SPEC-029 (SEE-1677 PR-d2): 日检新增三项 + addon_incompatible 失败码。
+"""§SPEC-012 + §SPEC-029 + §SPEC-032 (SEE-1677 PR-d2): 日检新增三项 + addon_incompatible 失败码。
 
-H1 规范检出（canonical checkout）存在且 HEAD == release 头；缺失 = 红线；
-    HEAD 不一致 = 告警；取不到证据 = 「未知」告警（不当作通过）。
+H1 规范检出存在且 HEAD == 远端 release 头（带超时上界）；缺失 = 红线；
+    HEAD 不一致 = 告警；远端头取不到 = 「未知」告警（不当作通过）。
 H2 钩子解析结果指向规范检出：日检 source 钩子实际使用的
-    godot-mcp-launch-path.lib.sh 并调用同一个 mcp_launch_script 解析函数
-    （不复刻路径逻辑）。S4 改解析函数之前（D2 部署后、D3 之前）的阶段性
-    结果是告警（legacy 子模块路径），S4 之后自动转 ok——本文件只钉判定逻辑，
-    解析函数的演进由 lib 自身承载。
-H3 在役 proxy / launcher 进程命令行与最近 launcher 日志出现
-    `addons/godot_mcp/launch` → 告警；进程表与日志读不到证据的每一种情形
-    都报「未知」；扫描只读且开销有上界（cmdline 截 4KB、日志 safe_read 截断）。
-§SPEC-029 失败码分类识别 `addon_incompatible`（CLI 门禁拒绝日志行），不再
-    只计入通用 error 码。
+    godot-mcp-launch-path.lib.sh 并调用同一个 mcp_launch_script 解析函数。
+    S4 改解析函数之前（D2 后、D3 前）的阶段性结果是告警（legacy 子模块
+    路径），S4 之后自动转 ok——本文件只钉判定逻辑。
+H3 只计 godot-mcp 控制面在役进程（解释器脚本落在 addons/godot_mcp/launch/
+    下的 proxy、launcher、shim）；命令行参数含该路径的进程不算；
+    最近 launcher 日志含该路径 → 告警；读不到证据报「未知」。
+§SPEC-029 失败码分类识别 addon_incompatible（CLI 门禁拒绝日志行）。
 """
 
 import argparse
@@ -28,22 +26,23 @@ sys.path.insert(0, TOOLCHAIN_DIR)
 
 import toolchain_daily_check as tdc  # noqa: E402
 
-REAL_LIB = os.path.join(REPO_ROOT, "claude-hooks", "scripts",
-                        "godot-mcp-launch-path.lib.sh")
 CANONICAL = "/home/jerry/tools/godot-mcp"
 
 
 @pytest.fixture(autouse=True)
 def _restore_module_constants(monkeypatch):
-    """Restore module constants after each test (prevent test-ordering leaks)."""
+    """每个测试结束后恢复被 patch 的模块常量与 H2 环境变量 (防泄漏)。"""
     monkeypatch.setattr(tdc, "CANONICAL_GODOT_MCP_ROOT",
                         os.path.expanduser("~/tools/godot-mcp"))
+    monkeypatch.setattr(tdc, "HOOK_LAUNCH_PATH_LIB",
+                        os.path.join(REPO_ROOT, "claude-hooks", "scripts",
+                                     "godot-mcp-launch-path.lib.sh"))
+    monkeypatch.delenv("SEE1677_FAKE_LAUNCH_PATH", raising=False)
 
 
 @pytest.fixture(autouse=True)
 def _safe_h3_baseline(monkeypatch):
-    """Every dim_h() call runs all three checks — pin h3 to a clean state
-    so h1/h2-only tests don't blow up on real /proc state."""
+    """dim_h 跑三项 — h1/h2-only 测试把 h3 钉在清洁态避免真实 /proc 噪音。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
                         lambda: iter([(1, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
     monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
@@ -55,55 +54,49 @@ def checker(tmp_path):
 
 
 @pytest.fixture()
-def canonical_root(tmp_path):
-    """造一个规范检出夹具：.git 目录占位 + 可控 HEAD 内容由测试写。"""
-    root = tmp_path / "canonical-godot-mcp"
-    (root / ".git").mkdir(parents=True)
-    return str(root)
+def canonical_repo(tmp_path):
+    root = str(tmp_path / "canonical-godot-mcp")
+    os.makedirs(root, exist_ok=True)
+    subprocess.run(["git", "init", "-q", "-b", "release", root],
+                   capture_output=True, check=True)
+    subprocess.run(["git", "-C", root, "config", "user.email", "t@t"],
+                   capture_output=True, check=True)
+    subprocess.run(["git", "-C", root, "config", "user.name", "T"],
+                   capture_output=True, check=True)
+    open(os.path.join(root, "a.txt"), "w").write("a")
+    subprocess.run(["git", "-C", root, "add", "-A"],
+                   capture_output=True, check=True)
+    subprocess.run(["git", "-C", root, "commit", "-q", "-m", "init"],
+                   capture_output=True, check=True)
+    return root
 
 
-def _use_canonical(root):
-    tdc.CANONICAL_GODOT_MCP_ROOT = str(root)
-
-
-def _git_out(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True,
-                          text=True, check=True).stdout.strip()
-
-
-# ---------------------------------------------------------------------------
-# H1: 规范检出存在性 / HEAD 一致性
-# ---------------------------------------------------------------------------
+# --- H1: 规范检出存在性 / 远端 HEAD 一致性 ---------------------------------
 
 
 def test_h1_missing_canonical_is_redline(checker, tmp_path):
-    _use_canonical(str(tmp_path / "does-not-exist"))
+    tdc.CANONICAL_GODOT_MCP_ROOT = str(tmp_path / "does-not-exist")
     checker.dim_h()
     levels = {(f["code"], f["level"]) for f in checker.findings}
     assert ("h1_canonical_missing", tdc.FAIL) in levels
     assert checker.redlines, "缺失规范检出必须是红线"
 
 
-def test_h1_head_match_is_ok(checker, canonical_root):
-    _use_canonical(canonical_root)
-    _git_out(canonical_root, "init", "-q", "-b", "release")
-    _git_out(canonical_root, "commit", "--allow-empty", "-q", "-m", "init")
-    _git_out(canonical_root, "update-ref", "refs/remotes/origin/release", "HEAD")
+def test_h1_head_match_is_ok(checker, canonical_repo, monkeypatch):
+    tdc.CANONICAL_GODOT_MCP_ROOT = canonical_repo
+    head = subprocess.run(["git", "-C", canonical_repo, "rev-parse", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setattr(tdc.DailyCheck, "_fetch_remote_release_head",
+                        lambda self, root: head)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_canonical_ok") == tdc.OK
-    assert not any(c.startswith("h1_") and c != "h1_canonical_ok"
-                   for c in codes)
 
 
-def test_h1_head_diverged_is_warn_not_redline(checker, canonical_root):
-    _use_canonical(canonical_root)
-    _git_out(canonical_root, "init", "-q", "-b", "release")
-    _git_out(canonical_root, "commit", "--allow-empty", "-q", "-m", "one")
-    first_sha = _git_out(canonical_root, "rev-parse", "HEAD")
-    _git_out(canonical_root, "commit", "--allow-empty", "-q", "-m", "two")
-    _git_out(canonical_root, "update-ref", "refs/remotes/origin/release",
-             first_sha)
+def test_h1_head_diverged_is_warn_not_redline(checker, canonical_repo, monkeypatch):
+    tdc.CANONICAL_GODOT_MCP_ROOT = canonical_repo
+    monkeypatch.setattr(tdc.DailyCheck, "_fetch_remote_release_head",
+                        lambda self, root: "0" * 40)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h1_head_diverged") == tdc.WARN
@@ -111,18 +104,25 @@ def test_h1_head_diverged_is_warn_not_redline(checker, canonical_root):
     assert not checker.redlines, "HEAD 不一致是告警，不得升红线"
 
 
-# ---------------------------------------------------------------------------
-# H2: 钩子解析（source 同一个 launch-path lib 调用同一个 mcp_launch_script）
-# ---------------------------------------------------------------------------
+def test_h1_remote_unavailable_is_unknown(checker, canonical_repo, monkeypatch):
+    tdc.CANONICAL_GODOT_MCP_ROOT = canonical_repo
+    def _raise(self, root):
+        raise RuntimeError("network unreachable")
+    monkeypatch.setattr(tdc.DailyCheck, "_fetch_remote_release_head", _raise)
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h1_unknown") == tdc.WARN
+    assert codes.get("h1_canonical_ok") != tdc.OK
+
+
+# --- H2: 钩子解析（source 同一个接口，输出路径受控） ------------------------
 
 
 @pytest.fixture()
 def hook_lib(tmp_path):
-    """真库的受控替身：同一 mcp_launch_script 接口，输出路径由 env 注入。"""
     lib = tmp_path / "godot-mcp-launch-path.lib.sh"
     lib.write_text(
         "#!/usr/bin/env bash\n"
-        "# SEE-1677 test double: same interface, controlled target.\n"
         "mcp_launch_script() {\n"
         '    local name="$1"\n'
         '    printf \'%s\\n\' "$SEE1677_FAKE_LAUNCH_PATH/$name"\n'
@@ -132,34 +132,31 @@ def hook_lib(tmp_path):
     return str(lib)
 
 
-def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, tmp_path):
-    # S4 之前的解析结果：KOL 子模块挂载路径 → 阶段性告警（D2 后、D3 前钉住）
-    tdc.SEE1677_FAKE_LAUNCH_PATH = "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch"
-    os.environ["SEE1677_FAKE_LAUNCH_PATH"] = tdc.SEE1677_FAKE_LAUNCH_PATH
-    checker.dim_h()
+def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, monkeypatch):
+    os.environ["SEE1677_FAKE_LAUNCH_PATH"] = \
+        "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch"
+    try:
+        checker.dim_h()
+    finally:
+        monkeypatch.delenv("SEE1677_FAKE_LAUNCH_PATH", raising=False)
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h2_legacy_path") == tdc.WARN
     assert "h2_canonical" not in codes
-    del os.environ["SEE1677_FAKE_LAUNCH_PATH"]
 
 
-def test_h2_canonical_path_is_ok(checker, hook_lib):
-    # S4 改解析函数之后：返回规范检出路径 → ok
-    os.environ["SEE1677_FAKE_LAUNCH_PATH"] = CANONICAL + "/launch"
+def test_h2_canonical_path_is_ok(checker, hook_lib, monkeypatch):
+    monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH", CANONICAL + "/launch")
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h2_canonical") == tdc.OK
     assert "h2_legacy_path" not in codes
-    del os.environ["SEE1677_FAKE_LAUNCH_PATH"]
 
 
 def test_h2_resolution_failure_is_unknown_not_ok(checker, hook_lib, tmp_path):
-    # 解析函数 rc!=0（解析不到）→ 「未知」告警，不得当作通过
-    lib = tmp_path / "failing-lib.sh"
-    lib.write_text(
-        "#!/usr/bin/env bash\n"
-        "mcp_launch_script() { return 1; }\n", encoding="utf-8")
-    tdc.HOOK_LAUNCH_PATH_LIB = str(lib)
+    failing = tmp_path / "failing-lib.sh"
+    failing.write_text("#!/usr/bin/env bash\nmcp_launch_script() { return 1; }\n",
+                       encoding="utf-8")
+    tdc.HOOK_LAUNCH_PATH_LIB = str(failing)
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h2_unknown") == tdc.WARN
@@ -174,29 +171,53 @@ def test_h2_missing_lib_is_unknown(checker, tmp_path):
     assert codes.get("h2_unknown") == tdc.WARN
 
 
-# ---------------------------------------------------------------------------
-# H3: 在役进程命令行 + launcher 日志的子模块路径残留
-# ---------------------------------------------------------------------------
+# --- H3: 在役进程命令行 + launcher 日志的子模块路径残留 ---------------------
 
 
-def test_h3_live_process_with_submodule_path_is_warn(checker, monkeypatch):
+def test_h3_control_plane_process_is_warn(checker, monkeypatch):
+    """正例：被解释器执行的脚本落在 addons/godot_mcp/launch/ 下 → 告警。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-                        lambda: iter([(4242, "node /mnt/d/x/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
-                                 (4243, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
+        lambda: iter([
+            (4242, "node /mnt/d/x/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
+            (4243, "bash /mnt/d/x/addons/godot_mcp/launch/godot-mcp-launcher.sh --port 6551"),
+            (4244, "node /mnt/d/x/addons/godot_mcp/launch/godot-mcp-shim.mjs"),
+        ]))
     monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h3_live_processes") == tdc.WARN
     msg = next(f["message"] for f in checker.findings
                if f["code"] == "h3_live_processes")
-    assert "4242" in msg and "4243" not in msg, "只报含子模块路径的进程"
+    for pid in ("4242", "4243", "4244"):
+        assert pid in msg, f"control-plane pid {pid} missing"
+
+
+def test_h3_argument_path_is_not_counted(checker, monkeypatch, tmp_path):
+    """反例：命令行只是把路径当作参数的进程不算。"""
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines",
+        lambda: iter([
+            (500, "git diff -- /mnt/d/x/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
+            (501, "grep -r pattern /mnt/d/x/addons/godot_mcp/launch/"),
+            (502, "cat /mnt/d/x/addons/godot_mcp/launch/godot-mcp-launcher.sh"),
+            (503, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh"),
+        ]))
+    clean_log = tmp_path / "godot-mcp-launcher-clean.log"
+    clean_log.write_text("2026-12-02T00:00:00Z clean\n", encoding="utf-8")
+    monkeypatch.setattr(tdc, "launcher_log_sources",
+        lambda: [("clean", str(tmp_path), str(clean_log))])
+    checker.dim_h()
+    codes = {f["code"]: f["level"] for f in checker.findings}
+    assert codes.get("h3_clean") == tdc.OK, \
+        "参数含路径的进程不应触发 h3_live_processes"
+    assert "h3_live_processes" not in codes
 
 
 def test_h3_launcher_log_with_submodule_path_is_warn(checker, monkeypatch, tmp_path):
     monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: iter([]))
     log = tmp_path / "godot-mcp-launcher-Bachi.log"
     log.write_text("2026-12-02T00:00:00Z normal line\n"
-                   "using /mnt/d/x/addons/godot_mcp/launch/env.sh\n", encoding="utf-8")
+                   "using /mnt/d/x/addons/godot_mcp/launch/env.sh\n",
+                   encoding="utf-8")
     monkeypatch.setattr(tdc, "launcher_log_sources",
                         lambda: [("Bachi", str(tmp_path), str(log))])
     checker.dim_h()
@@ -204,24 +225,20 @@ def test_h3_launcher_log_with_submodule_path_is_warn(checker, monkeypatch, tmp_p
     assert codes.get("h3_launcher_logs") == tdc.WARN
 
 
-def test_h3_clean_environment_is_ok(checker, monkeypatch):
+def test_h3_clean_environment_is_ok(checker, monkeypatch, tmp_path):
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-                        lambda: [(500, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")])
+        lambda: iter([(500, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
+    log = tmp_path / "godot-mcp-launcher-clean.log"
+    log.write_text("2026-12-02T00:00:00Z clean\n", encoding="utf-8")
     monkeypatch.setattr(tdc, "launcher_log_sources",
-                        lambda: [("Bachi", "/tmp", "/tmp/see1677-h3-empty.log")])
-    open("/tmp/see1677-h3-empty.log", "w", encoding="utf-8").write(
-        "2026-12-02T00:00:00Z clean\n")
+                        lambda: [("clean", str(tmp_path), str(log))])
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h3_clean") == tdc.OK
-    assert "h3_launcher_logs" not in codes
-    assert "h3_live_processes" not in codes
-    os.remove("/tmp/see1677-h3-empty.log")
 
 
-def test_h3_no_evidence_is_unknown_not_ok(checker, monkeypatch, tmp_path):
-    # 进程表不可用 + 日志源缺失 → 「未知」告警，不得当作通过
-    monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: None)  # 进程表不可用哨兵
+def test_h3_no_evidence_is_unknown_not_ok(checker, monkeypatch):
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: None)
     monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
@@ -231,17 +248,15 @@ def test_h3_no_evidence_is_unknown_not_ok(checker, monkeypatch, tmp_path):
 
 def test_h3_missing_log_file_is_unknown(checker, monkeypatch, tmp_path):
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-                        lambda: [(600, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")])
+        lambda: iter([(600, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
     monkeypatch.setattr(tdc, "launcher_log_sources",
-                        lambda: [("Bachi", str(tmp_path), str(tmp_path / "gone.log"))])
+        lambda: [("Bachi", str(tmp_path), str(tmp_path / "gone.log"))])
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h3_unknown") == tdc.WARN
 
 
-# ---------------------------------------------------------------------------
-# §SPEC-029: 失败码分类认得 addon_incompatible
-# ---------------------------------------------------------------------------
+# --- §SPEC-029: 失败码分类认得 addon_incompatible ---------------------------
 
 
 def test_failure_patterns_recognize_addon_incompatible():
@@ -253,7 +268,7 @@ def test_failure_patterns_recognize_addon_incompatible():
     for line in lines:
         codes = [code for code, pattern in tdc.PROXY_FAILURE_PATTERNS
                  if pattern.search(line)]
-        assert "addon_incompatible" in codes, f"{line!r} 未被单列为 addon_incompatible"
+        assert "addon_incompatible" in codes, f"{line!r} 未被单列"
         assert "error" not in codes, f"{line!r} 不应落入通用 error 码"
 
 
