@@ -4,9 +4,9 @@ __pycache__/
 node_modules/
 
 # grepai: project config is tracked; runtime artifacts (locks, gob caches, logs) are not
-# config.yaml 会被 grepai watch 持续改写 watch.last_index_time。本机对其设了
-# `git update-index --skip-worktree .grepai/config.yaml` 屏蔽该噪声；
-# 真实改配置时先 `--no-skip-worktree` 解除、改完提交后再设回。
+# grepai watch 不再改写 config.yaml；运行时时间戳写入同目录的 watch_state.yaml。
+# config.yaml 可安全入库跟踪；本机既有 skip-worktree 标志是否解除尚待裁决，
+# 修改配置前应先检查该标志状态，避免改动被 Git 隐藏。
 .grepai/*
 !.grepai/config.yaml
 
