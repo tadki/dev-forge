@@ -704,37 +704,41 @@ def launcher_log_sources():
     return sorted(sources, key=lambda s: (s[0], s[1]))
 
 
-def _scan_day_lines(path, today_str):
-    """单文件当日窗口行计数 → Counter(line -> n); 文件不可读返回 None。"""
+def _iter_day_window_lines(path, today_str):
+    """单文件当日窗口行 → 行列表; 文件不可读返回 None。
+
+    口径与 scan_launcher_failures 相同: 行首时间戳归属日期, 无时间戳的行
+    不计 (launcher 日志只追加永不轮转, 全量扫描会让切换后告警永远清不掉,
+    SEE-1677 §SPEC-012 口径澄清)。"""
     text = safe_read(path, max_bytes=20_000_000)
     if not text:
         return None
-    counts = Counter()
+    day_lines = []
     for line in text.splitlines():
         m = LAUNCHER_LOG_LINE_TS.match(line)
         if not m or m.group(1) != today_str:
             continue
+        day_lines.append(line)
+    return day_lines
+
+
+def _scan_day_lines(path, today_str):
+    """单文件当日窗口行计数 → Counter(line -> n); 文件不可读返回 None。"""
+    day_lines = _iter_day_window_lines(path, today_str)
+    if day_lines is None:
+        return None
+    counts = Counter()
+    for line in day_lines:
         counts[line] += 1
     return counts
 
 
 def _scan_day_lines_matching(path, today_str, pattern):
-    """单文件当日窗口行含 pattern 计数 → int; 文件不可读返回 None。
-
-    口径与 _scan_day_lines / scan_launcher_failures 相同: 行首时间戳归属日期,
-    无时间戳的行不计 (launcher 日志只追加永不轮转, 全量扫描会让切换后告警
-    永远清不掉, SEE-1677 §SPEC-012 口径澄清)。"""
-    text = safe_read(path, max_bytes=20_000_000)
-    if not text:
+    """单文件当日窗口行含 pattern 计数 → int; 文件不可读返回 None。"""
+    day_lines = _iter_day_window_lines(path, today_str)
+    if day_lines is None:
         return None
-    count = 0
-    for line in text.splitlines():
-        m = LAUNCHER_LOG_LINE_TS.match(line)
-        if not m or m.group(1) != today_str:
-            continue
-        if pattern in line:
-            count += 1
-    return count
+    return sum(1 for line in day_lines if pattern in line)
 
 
 def _merge_label_line_counts(file_counts):
@@ -832,7 +836,6 @@ def _is_control_plane_process(cmdline):
         if j >= 0 and os.path.basename(tokens[j]) in _INTERPRETER_BASENAMES:
             return True
     return False
-
 
 
 def _iter_live_cmdlines():
