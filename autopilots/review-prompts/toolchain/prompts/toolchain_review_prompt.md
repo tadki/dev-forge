@@ -1,6 +1,6 @@
 # 工具链半周检 Agent 评审 Prompt 模板
 
-> 版本：v2.7（2026-11-25，SEE-1634 续轮：写明拼装器以退出码 4 结束时的处置，两仓默认分支写清；v2.6 台账落 main 改为「推本执行 issue 共享分支 → 开台账 PR → 报告末尾 @Atlas 请合账」，删去「滞留时不 @ 任何人」那一分支并订正过期路径；v2.3 起结构与粒度约定不变）
+> 版本：v2.8（2026-12-02，SEE-1686 S4：控制面改锚独立规范检出 `~/tools/godot-mcp`（跟踪 `release`），`addons/godot_mcp` 子模块保留但不再是执行落点；§2.1 日检产物补充 H 维三项与过渡期两类预期告警；v2.3 起结构与粒度约定不变）
 > 调度方：Multica autopilot（由 SEE-1183 任务 2b 配置，每周两次）
 > 执行方：具备仓库只读访问权限的评审 agent（默认 Archi；可按主题轮换或固定）
 > 性质：模板（prompt 文本），非可执行脚本。**拼装已脚本化**：执行 agent 每期运行 `dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py`，脚本输出即当期完整评审 prompt（期号派生、四主题轮换、当期对标参考随主题注入、占位符替换、Kill Switch 检查均已内置）。本文件是脚本的拼装素材与设计规格。
@@ -54,8 +54,8 @@ python3 dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py --o
 ### 2.1 要做的事
 
 - 评审前先了解以下背景，不要凭空假设：
-  - 两仓默认分支（只读）：`KingOfLikes-Godot` 的 `master`、dev-forge 的 `main`。工具链域：dev-forge 仓库（`claude-hooks/`、`autopilots/`、`toolchain/`、`adapters/`、`launch/`、`bootstrap/`、`tests/` 等为主域；`addons/godot_mcp/`（KOL submodule，只读）与 `.github/workflows/` 为 KOL 侧残留检查点）、`~/.claude/settings.json` 注册链，以及两库独立仓 `tadki/godot-mcp`、`tadki/godot-qa-toolkit`，按主题自行决定探索范围；
-  - 最近 7 天日检产物：`{{daily_report_dir}}`（`latest.json` 当日全量 + `history.json` 30 天窗口）；
+  - 两仓默认分支（只读）：`KingOfLikes-Godot` 的 `master`、dev-forge 的 `main`。工具链域：dev-forge 仓库（`claude-hooks/`、`autopilots/`、`toolchain/`、`adapters/`、`launch/`、`bootstrap/`、`tests/` 等为主域；`addons/godot_mcp/`（KOL submodule，只读；拆库一期 S4 起控制面不再从这里执行）与 `.github/workflows/` 为 KOL 侧残留检查点）、`~/.claude/settings.json` 注册链、godot-mcp 规范检出 `~/tools/godot-mcp`（跟踪 `release`，拆库一期 S4 起 launch 控制面的唯一生效落点，经 repo-sync 自动同步），以及两库独立仓 `tadki/godot-mcp`、`tadki/godot-qa-toolkit`，按主题自行决定探索范围；
+  - 最近 7 天日检产物：`{{daily_report_dir}}`（`latest.json` 当日全量 + `history.json` 30 天窗口）。其中 H 维（godot-mcp 拆库机检）三项：**规范检出**（`~/tools/godot-mcp` 存在且 HEAD 等于远端 `release` 头，缺失为红线）、**钩子解析**（钩子经 `godot-mcp-launch-path.lib.sh` 同源解析到规范检出）、**在役进程与日志**（在役进程命令行与 launcher 日志当日窗口不出现生产子模块 launch 路径）。过渡期两类告警是预期、不是故障：D3 部署（PR-d3 进入生产检出）之前「钩子解析」会告警；生产切换 S6（平台 MCP 条目改指规范检出）之前「在役进程与日志」会告警；
   - 上一期半周检台账：`{{ledger_path}}`（用于趋势线比对与条目去重）；
   - 按主题用 hindsight recall 检索过往工具链决策与教训。
 - 评审完成后把本期条目追加到台账 `{{ledger_path}}`，供下期去重与趋势比对。
@@ -74,7 +74,7 @@ python3 dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py --o
 - 不重复提报台账中已存在且状态未变化的条目（去重规则见 §3.3）；
 - 不评审游戏业务代码（属架构半周检范围）；
 - 不评审 skills 版本健康（Owner 明确从巡检范围中移除）；
-- 不触碰 `addons/godot_mcp/`（vendored 只读红线）。
+- 不触碰 `addons/godot_mcp/`（vendored 只读红线；拆库一期 S4 起控制面已迁至规范检出 `~/tools/godot-mcp`，该子模块保留但不再执行）。
 
 ---
 
@@ -159,7 +159,7 @@ multica issue comment add <本执行IssueID> \
 
 ## 5. 主题素材 B · godot-mcp 链路架构（第 2 / 6 / 10 ... 期注入）
 
-关注 godot-mcp 启动 / 桥接链路（控制面在 fork `tadki/godot-mcp`，经 `addons/godot_mcp/` submodule 挂载到本仓库）的架构健康。核心方向——单 WS slot 独占硬约束是否仍是唯一守门；状态机闭环（COLD → WARMING → WARM/FAILED/RECOVERING）每条边可观测、FAILED 退出不留残留；每类故障有独立失败码与恢复路径且 runbook 覆盖；冷启动与竞态路径（并发启动、多 runtime 接管、PID 复用、schema 漂移）的现状与设计是否一致；submodule 挂载方式下 fork 侧演进与本仓库消费侧的版本对齐与升级路径。
+关注 godot-mcp 启动 / 桥接链路（控制面在 fork `tadki/godot-mcp`；拆库一期 S4 起由独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）执行，KOL 树内的 `addons/godot_mcp/` 子模块保留但不再是执行落点）的架构健康。核心方向——单 WS slot 独占硬约束是否仍是唯一守门；状态机闭环（COLD → WARMING → WARM/FAILED/RECOVERING）每条边可观测、FAILED 退出不留残留；每类故障有独立失败码与恢复路径且 runbook 覆盖；冷启动与竞态路径（并发启动、多 runtime 接管、PID 复用、schema 漂移）的现状与设计是否一致；规范检出（`release`）与消费侧（hooks、KOL `.mcp.json` 经 shim）的版本对齐与升级路径，以及平台 MCP 条目切换前后的过渡一致性。
 
 本期对标参考（按需引用，不要硬套）：Language Server Protocol 单会话模型、VS Code Remote Server 的 launcher + lease + reaper 三段式、JetBrains IDE protocol 的单连接约束、Kubernetes lease 对象的 holderIdentity + renewTime 字段语义、git submodule / vendored 依赖的版本锁定与升级范式。
 
@@ -185,6 +185,7 @@ multica issue comment add <本执行IssueID> \
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v2.8 | 2026-12-02 | SEE-1686 S4（拆库一期）：控制面从 KOL 树内 `addons/godot_mcp` 子模块改锚独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）；子模块保留但不再是执行落点。§2.1 工具链域清单与 §5 主题 B 表述随之更新；§2.1 日检产物补充 H 维三项与过渡期两类预期告警（D3 前「钩子解析」、S6 前「在役进程与日志」）。历史版本 v2.4 的 submodule 挂载口径仅作历史 |
 | v2.7 | 2026-11-25 | Leader 裁定第 12 条（SEE-1634）：写明拼装器以退出码 4 结束时的处置——不派生期号、不写台账、不重试、不用 `--nth` 强行补跑，把拼装器输出的那行错误原样发到本执行 issue 并 @Atlas 请求排查，这是除「请合账」外唯一允许的 @（§0 失败处理与拼装说明、§2.1 新增一条、§2.2 放行这一处）；§1 与 §2.1 把 dev-forge 的分支由 `master` 改为两仓默认分支（KOL `master`、dev-forge `main`） |
 | v2.6 | 2026-11-25 | Owner 定案（SEE-1634，合账触发方式 A）：§2.1「台账落 main」改为可执行形态——台账与期号计数器推到本执行 issue 的共享分支、开台账 PR、不自行合并，汇报评论末尾 @Atlas 说「请合账」且这是唯一允许的 @；更早一期台账 PR 未合入时先原样承接再追加；删除 v2.5「PR 滞留时不 @ 任何人」那一分支；§2.2 与 §3 同步（产出改为四步、骨架加「台账 PR」一节、台账只追加、红线通道注明「请合账」照常）；订正过期路径（拼装脚本路径补 `autopilots/`，工具链域清单去掉已迁走的 `review-prompts/`）；§0 拼装说明改为期号派生（与合并解耦，探测不到不派生） |
 | v2.5 | 2026-11-04 | Owner 指令（SEE-1516 §SPEC-004，fingerprint 8e0c896702d2）：§2.1 新增台账落 main 可执行条款——平台 description「须立即升级 @Atlas」与「不 @ 任何人」自相矛盾不可执行，改三分支形态：正常期开 PR 落 main；滞留期不 @ 只如实标注（日检 F6/F7 warn 机器承接）；裁决走「滚动台账 → Atlas 周会裁决」单链 |
