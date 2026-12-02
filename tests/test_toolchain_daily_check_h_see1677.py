@@ -26,17 +26,27 @@ sys.path.insert(0, TOOLCHAIN_DIR)
 
 import toolchain_daily_check as tdc  # noqa: E402
 
-CANONICAL = "/home/jerry/tools/godot-mcp"
+FIXTURE_CANONICAL = "/see1677-fixture/tools/godot-mcp"
+FIXTURE_KOL_ROOT = "/see1677-fixture/kol-service"
+FIXTURE_HOOK_LIB = "/see1677-fixture/hooks/godot-mcp-launch-path.lib.sh"
+
+
+def _canonical():
+    """测试运行时的规范检出路径 = autouse fixture 钉住的夹具值。"""
+    return str(tdc.CANONICAL_GODOT_MCP_ROOT)
+
+
+def _kol():
+    """测试运行时的 KOL 服务检出路径 = autouse fixture 钉住的夹具值。"""
+    return str(tdc.KOL_CHECKOUT_ROOT).rstrip("/")
 
 
 @pytest.fixture(autouse=True)
 def _restore_module_constants(monkeypatch):
     """每个测试结束后恢复被 patch 的模块常量与 H2 环境变量 (防泄漏)。"""
-    monkeypatch.setattr(tdc, "CANONICAL_GODOT_MCP_ROOT",
-                        os.path.expanduser("~/tools/godot-mcp"))
-    monkeypatch.setattr(tdc, "HOOK_LAUNCH_PATH_LIB",
-                        os.path.join(REPO_ROOT, "claude-hooks", "scripts",
-                                     "godot-mcp-launch-path.lib.sh"))
+    monkeypatch.setattr(tdc, "CANONICAL_GODOT_MCP_ROOT", FIXTURE_CANONICAL)
+    monkeypatch.setattr(tdc, "KOL_CHECKOUT_ROOT", FIXTURE_KOL_ROOT)
+    monkeypatch.setattr(tdc, "HOOK_LAUNCH_PATH_LIB", FIXTURE_HOOK_LIB)
     monkeypatch.delenv("SEE1677_FAKE_LAUNCH_PATH", raising=False)
 
 
@@ -44,7 +54,7 @@ def _restore_module_constants(monkeypatch):
 def _safe_h3_baseline(monkeypatch):
     """dim_h 跑三项 — h1/h2-only 测试把 h3 钉在清洁态避免真实 /proc 噪音。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-                        lambda: iter([(1, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
+                        lambda: iter([(1, "bash %s/launch/godot-mcp-launcher.sh" % _canonical())]))
     monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
 
 
@@ -215,7 +225,7 @@ def hook_lib(tmp_path):
 
 def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, monkeypatch):
     monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH",
-                       "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch")
+                       _kol() + "/addons/godot_mcp/launch")
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h2_legacy_path") == tdc.WARN
@@ -223,7 +233,7 @@ def test_h2_legacy_submodule_path_is_warn(checker, hook_lib, monkeypatch):
 
 
 def test_h2_canonical_path_is_ok(checker, hook_lib, monkeypatch):
-    monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH", CANONICAL + "/launch")
+    monkeypatch.setenv("SEE1677_FAKE_LAUNCH_PATH", _canonical() + "/launch")
     checker.dim_h()
     codes = {f["code"]: f["level"] for f in checker.findings}
     assert codes.get("h2_canonical") == tdc.OK
@@ -256,9 +266,9 @@ def test_h3_control_plane_process_is_warn(checker, monkeypatch):
     """正例：被解释器执行的脚本落在 addons/godot_mcp/launch/ 下 → 告警。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
         lambda: iter([
-            (4242, "node /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
-            (4243, "bash /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-launcher.sh --port 6551"),
-            (4244, "node /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-shim.mjs"),
+            (4242, "node %s" % (_kol() + "/addons/godot_mcp/launch/godot-mcp-proxy.mjs")),
+            (4243, "bash %s --port 6551" % (_kol() + "/addons/godot_mcp/launch/godot-mcp-launcher.sh")),
+            (4244, "node %s" % (_kol() + "/addons/godot_mcp/launch/godot-mcp-shim.mjs")),
         ]))
     monkeypatch.setattr(tdc, "launcher_log_sources", lambda: [])
     checker.dim_h()
@@ -274,10 +284,10 @@ def test_h3_argument_path_is_not_counted(checker, monkeypatch, tmp_path):
     """反例：命令行只是把路径当作参数的进程不算。"""
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
         lambda: iter([
-            (500, "git diff -- /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-proxy.mjs"),
-            (501, "grep -r pattern /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/"),
-            (502, "cat /mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/godot-mcp-launcher.sh"),
-            (503, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh"),
+            (500, "git diff -- %s" % (_kol() + "/addons/godot_mcp/launch/godot-mcp-proxy.mjs")),
+            (501, "grep -r pattern %s" % (_kol() + "/addons/godot_mcp/launch/")),
+            (502, "cat %s" % (_kol() + "/addons/godot_mcp/launch/godot-mcp-launcher.sh")),
+            (503, "bash %s/launch/godot-mcp-launcher.sh" % _canonical()),
         ]))
     clean_log = tmp_path / "godot-mcp-launcher-clean.log"
     clean_log.write_text("2026-12-02T00:00:00Z clean\n", encoding="utf-8")
@@ -297,7 +307,7 @@ def test_h3_launcher_log_with_submodule_path_is_warn(checker, monkeypatch, tmp_p
     log = tmp_path / "godot-mcp-launcher-Bachi.log"
     log.write_text(f"{today_str}T00:00:00Z normal line\n"
                    f"{today_str}T00:01:00Z using "
-                   "/mnt/d/GodotProjects/king-of-likes/addons/godot_mcp/launch/env.sh\n",
+                   + _kol() + "/addons/godot_mcp/launch/env.sh\n",
                    encoding="utf-8")
     monkeypatch.setattr(tdc, "launcher_log_sources",
                         lambda: [("Bachi", str(tmp_path), str(log))])
@@ -308,7 +318,7 @@ def test_h3_launcher_log_with_submodule_path_is_warn(checker, monkeypatch, tmp_p
 
 def test_h3_clean_environment_is_ok(checker, monkeypatch, tmp_path):
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-        lambda: iter([(500, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
+        lambda: iter([(500, "bash %s/launch/godot-mcp-launcher.sh" % _canonical())]))
     log = tmp_path / "godot-mcp-launcher-clean.log"
     log.write_text("2026-12-02T00:00:00Z clean\n", encoding="utf-8")
     monkeypatch.setattr(tdc, "launcher_log_sources",
@@ -329,7 +339,7 @@ def test_h3_no_evidence_is_unknown_not_ok(checker, monkeypatch):
 
 def test_h3_missing_log_file_is_unknown(checker, monkeypatch, tmp_path):
     monkeypatch.setattr(tdc, "_iter_live_cmdlines",
-        lambda: iter([(600, "bash /home/jerry/tools/godot-mcp/launch/godot-mcp-launcher.sh")]))
+        lambda: iter([(600, "bash %s/launch/godot-mcp-launcher.sh" % _canonical())]))
     monkeypatch.setattr(tdc, "launcher_log_sources",
         lambda: [("Bachi", str(tmp_path), str(tmp_path / "gone.log"))])
     checker.dim_h()
@@ -397,13 +407,13 @@ def _h3_only_checker(monkeypatch, tmp_path, cmdlines, log_lines=None):
     return checker
 
 
-KOL_PREFIX = "/mnt/d/GodotProjects/king-of-likes"
+
 
 
 def test_h3_absolute_path_interpreter_is_counted(monkeypatch, tmp_path):
     """绝对路径解释器（/usr/bin/node）执行入口脚本 → 计入。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
-        f"/usr/bin/node {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
+        f"/usr/bin/node {_kol()}/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -413,7 +423,7 @@ def test_h3_absolute_path_interpreter_is_counted(monkeypatch, tmp_path):
 def test_h3_server_cli_via_launch_is_counted(monkeypatch, tmp_path):
     """经 launch 目录拉起的 server CLI（launch/../server/dist/cli.js）→ 计入。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
-        f"node {KOL_PREFIX}/addons/godot_mcp/launch/../server/dist/cli.js",
+        f"node {_kol()}/addons/godot_mcp/launch/../server/dist/cli.js",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -423,8 +433,8 @@ def test_h3_server_cli_via_launch_is_counted(monkeypatch, tmp_path):
 def test_h3_launch_tests_scripts_not_counted(monkeypatch, tmp_path):
     """launch/tests/ 下的测试脚本 → 不计入。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
-        f"bash {KOL_PREFIX}/addons/godot_mcp/launch/tests/scripts/test_x.sh",
-        f"node {KOL_PREFIX}/addons/godot_mcp/launch/tests/unit/helper.mjs",
+        f"bash {_kol()}/addons/godot_mcp/launch/tests/scripts/test_x.sh",
+        f"node {_kol()}/addons/godot_mcp/launch/tests/unit/helper.mjs",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -434,7 +444,7 @@ def test_h3_launch_tests_scripts_not_counted(monkeypatch, tmp_path):
 def test_h3_configure_one_shot_not_counted(monkeypatch, tmp_path):
     """configure-mcp-port.sh 一次性引导 → 不计入。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
-        f"bash {KOL_PREFIX}/addons/godot_mcp/launch/configure-mcp-port.sh",
+        f"bash {_kol()}/addons/godot_mcp/launch/configure-mcp-port.sh",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -444,8 +454,8 @@ def test_h3_configure_one_shot_not_counted(monkeypatch, tmp_path):
 def test_h3_options_between_interpreter_and_script(monkeypatch, tmp_path):
     """LOW：解释器与脚本之间夹着以 - 开头的选项也认得。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
-        f"node --max-old-space-size=4096 {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
-        f"/usr/bin/node --harmony {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-shim.mjs",
+        f"node --max-old-space-size=4096 {_kol()}/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
+        f"/usr/bin/node --harmony {_kol()}/addons/godot_mcp/launch/godot-mcp-shim.mjs",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -455,7 +465,7 @@ def test_h3_options_between_interpreter_and_script(monkeypatch, tmp_path):
 def test_h3_server_cli_argument_only_not_counted(monkeypatch, tmp_path):
     """LOW：server CLI 按位置认——git diff 以 cli.js 路径为参数不计入。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
-        f"git diff -- {KOL_PREFIX}/addons/godot_mcp/launch/../server/dist/cli.js",
+        f"git diff -- {_kol()}/addons/godot_mcp/launch/../server/dist/cli.js",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -466,7 +476,7 @@ def test_h3_tmp_sandbox_copy_not_counted(monkeypatch, tmp_path):
     """目标 2：/tmp 沙箱里的同名 launch 副本不算（非 KOL 服务检出前缀）。"""
     checker = _h3_only_checker(monkeypatch, tmp_path, [
         "node /tmp/see1677-qa-fixture/addons/godot_mcp/launch/godot-mcp-proxy.mjs",
-        "bash /home/jerry/worktrees/see-x/KingOfLikes-Godot/addons/godot_mcp/launch/godot-mcp-launcher.sh",
+        "bash /home/other/worktrees/see-x/KingOfLikes-Godot/addons/godot_mcp/launch/godot-mcp-launcher.sh",
     ])
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
@@ -482,7 +492,7 @@ def test_h3_log_history_only_lines_not_warn(monkeypatch, tmp_path):
     yesterday = (datetime.datetime.now(datetime.timezone.utc)
                  - datetime.timedelta(days=1)).date().isoformat()
     log_lines = [
-        f"{yesterday}T10:00:00Z exec {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
+        f"{yesterday}T10:00:00Z exec {_kol()}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
     ]
     checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
     checker.dim_h()
@@ -495,7 +505,7 @@ def test_h3_log_today_line_with_path_is_warn(monkeypatch, tmp_path):
     import datetime
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     log_lines = [
-        f"{today_str}T10:00:00Z exec {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
+        f"{today_str}T10:00:00Z exec {_kol()}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
     ]
     checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
     checker.dim_h()
@@ -524,9 +534,28 @@ def test_h3_log_no_timestamp_line_not_counted(monkeypatch, tmp_path):
     today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     log_lines = [
         f"{today_str}T10:00:00Z clean line\n",
-        f"no timestamp {KOL_PREFIX}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
+        f"no timestamp {_kol()}/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n",
     ]
     checker = _h3_only_checker(monkeypatch, tmp_path, [], log_lines=log_lines)
     checker.dim_h()
     codes = {f["code"] for f in checker.findings}
     assert "h3_launcher_logs" not in codes
+
+
+def test_h3_log_over_2mb_still_scanned(monkeypatch, tmp_path):
+    """目标 3：超过 2MB 的日志仍被扫描到（读取上界与 _scan_day_lines 对齐 20MB）。"""
+    import datetime
+    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    filler = "x" * 200 + "\n"
+    with open(tmp_path / "godot-mcp-launcher-T.log", "w", encoding="utf-8") as fh:
+        fh.write(filler * 11000)   # ~2.2MB 历史填充
+        fh.write(f"{today_str}T10:00:00Z exec "
+                 + _kol() + "/addons/godot_mcp/launch/godot-mcp-proxy.mjs\n")
+    monkeypatch.setattr(tdc, "_iter_live_cmdlines", lambda: iter([]))
+    monkeypatch.setattr(tdc, "launcher_log_sources",
+                        lambda: [("T", str(tmp_path),
+                                  str(tmp_path / "godot-mcp-launcher-T.log"))])
+    checker = tdc.DailyCheck(argparse.Namespace(report_dir=str(tmp_path)))
+    checker.dim_h()
+    codes = {f["code"] for f in checker.findings}
+    assert "h3_launcher_logs" in codes, ">2MB 日志尾部当日行必须仍被扫描"
