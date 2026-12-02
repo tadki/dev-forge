@@ -509,7 +509,7 @@ _COMMON_ENV_SRC = Path(__file__).resolve().parents[2] / "autopilots" / "lib" / "
 
 
 def _seed_plain_repo(path):
-    """Minimal git repo satisfying sweep_materialize: repo_name dir present,
+    """Minimal plain git repo for a wrapper run: repo_name dir present,
     `git submodule update --init --recursive` trivially succeeds (no
     gitmodules), redline dir committed and non-empty."""
     path.mkdir(parents=True)
