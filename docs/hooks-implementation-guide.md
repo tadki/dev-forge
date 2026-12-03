@@ -347,7 +347,7 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 - skill-check 拦截/提醒语义现由 rules-v2.json 配置化承载（§6 为 v2 when 树说明）；原 `pre-comment-skill-check.sh` 脚本与 `skill-check-rules.json` 已退役（S22 终审裁定物理删除，见迁移清单 §7.2）。
 - `atlas-taskflow-*` 三个钩子仅对 `MULTICA_AGENT_NAME=Atlas` 生效（规则 agents 顶层限定），配合 /taskflow 编排闭环使用。
 - `gdformat-gdlint` 的 SEE-1142 mcp-mouse-lint 追加规则实现在 `.dev/scripts/mcp-mouse-lint.sh`，通过 `PROJECT_ROOT` 定位。
-- 非 hook 挂载脚本：`mcp-tool-presence.sh`（被 repo-checkout.sh 从属调用，godot-mcp 工具审计）、`godot-mcp-launch-path.lib.sh`（source 库）——均保留原位；`reconcile-working-branch.sh`（Leader 手动调用，处理 shared working branch auto-rebase 冲突）位于本仓 `scripts/reconcile-working-branch.sh`（非 hook 工具，不进 hooks 部署清单）。
+- 非 hook 挂载脚本：`mcp-tool-presence.sh`（被 repo-checkout.sh 从属调用，godot-mcp 工具审计）、`godot-mcp-launch-path.lib.sh` 与 `gitlink-probe.sh`（source 库）保留原位；`gitlink-sync-hint.sh` 已随 SEE-1694 退役，`repo-checkout.sh` 不再调用。push-guard 的 gitlink 检查与 auto-pr-on-stop 的 gitlink 剥离仅服务旧基线与回退形态，在 vendored 切片形态下自动不触发，不承担二期 addon 内容红线判定；`reconcile-working-branch.sh`（Leader 手动调用，处理 shared working branch auto-rebase 冲突）位于本仓 `scripts/reconcile-working-branch.sh`（非 hook 工具，不进 hooks 部署清单）。
 
 #### push-guard 非 push 契约与防复发（SEE-1642）
 
@@ -359,7 +359,7 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 - **触发与数据源**：`repo-checkout-mount` 在 SessionStart 调用 `repo-checkout.sh`；脚本读取任务目录的 `.multica/project/resources.json`（运行时按 issue 的单选 `project_id` 写入项目资源）。任务没有 project——文件缺失、`resources` 为空、没有 `github_repo` 资源、JSON 无法解析，或 python 不可用——时脚本早退：**不检出、不建分支、不写 metadata、不改动已有目录**，只输出一条中性提示；需要仓库时由 agent 手动执行 `multica repo checkout <仓库 URL>`。
 - **有 project 的检出**：保留逐仓检出行为。首个 run 检出项目的全部 `github_repo` 资源；stale worktree 注册导致检出失败时，对该仓重试一次；目标仓首轮仍不完整时进入 Step 3，对全部资源再检出一次。
 - **目标仓判定**：单一函数 `resolve_target_repo_dir` 依据 `project_title` 与 `github_repo` 资源名判定，顺序为「仓库名与 `project_title` 相等 → 仓库名以 `project_title` 为前缀 → 列表首位 `github_repo`」；多重命中取列表顺序首个，只有一个 `github_repo` 时即该仓。工作分支创建、对齐与 cd 提示三处共用这一判定；Step 1/3 的检出循环不再重写目标仓变量。现网四个 project 的列表首位均为项目自己的仓：dev-forge → `dev-forge`、godot-qa-toolkit → `godot-qa-toolkit`、godot-mcp → `godot-mcp`、KingOfLikes → `KingOfLikes-Godot`。
-- **连带影响**：无 project 的任务（含 KOL 聊天会话）不再自动检出；这类任务手动 checkout 后，钩子不会代跑 submodule 物化与 KOL `project.godot` 生成，需要时自行执行 `git submodule update --init --recursive` 及其他项目内准备步骤。
+- **连带影响**：无 project 的任务（含 KOL 聊天会话）不再自动检出；这类任务手动 checkout 后，钩子不会代跑项目内准备（旧基线或回退形态的 submodule 物化，以及 KOL `project.godot` 生成），需要时自行完成。二期 vendored 切片随普通文件检出直接到位，不再执行 `git submodule update --init --recursive`。
 - **部署与现场验证**：PR 合入不等于部署；变更生产钩子层（`~/tools/dev-forge`）须 Owner 明确授权。部署后在第一个多仓 issue run 验证：三远端 `git ls-remote --heads origin 'shared/SEE-*'` 无新增误建分支，cd 提示指向项目自己的仓；另以无 project 的任务确认不检出。
 - **历史口径**：历史评审台账与 `docs/archive/` 中「写死 KOL 回退」「resources 末位仓选仓」「将使用默认仓库配置」等描述均为修复前事实，已被本节取代；dated 记录按原样保留，不作为当前行为依据。
 

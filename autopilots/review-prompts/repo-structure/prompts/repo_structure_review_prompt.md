@@ -1,6 +1,6 @@
 # 仓库结构周检 Agent 检查 Prompt 模板
 
-> 版本：v1.0（2026-11-25，SEE-1634：指引入仓。此前指引只存在于平台 description，台账路径多写一层、占位符未被替换、收尾置 done；入仓时逐项订正，并补上「台账落 main」与「请合账」）
+> 版本：v1.1（2026-12-03，SEE-1694 流 D：仓库结构检查的 addon 排除项改为 KOL 树内 vendored 切片与清单，明确不再按子模块处理；v1.0 指引入仓并补上台账落 main 与请合账）
 > 调度方：Multica autopilot `4669e3e9-f85a-4294-844f-91fcbc8ca51f`（每周六 05:00 Asia/Hong_Kong）
 > 执行方：具备仓库只读访问权限的检查 agent（平台当前派 Refacty；可按需轮换或固定）
 > 性质：模板（prompt 文本），非可执行脚本。**没有拼装脚本**：本文件全文即当期完整检查指引，执行 agent 直接读本文件；平台 description 只做薄壳（检出 → 读本文件 → 收尾），不复述实质条款。
@@ -57,7 +57,7 @@
 - 除 §2.1「台账落 main」里的那一句「请合账」外，不 @ 任何人；不设 assignee、不催办；
 - 不重复提报台账中已存在且状态未变化的条目（去重规则见 §3.3）；
 - 不深入代码内部（只看文件与目录层面）；
-- 不触碰 `addons/godot_mcp/`（vendored 只读红线，其内部结构不在检查范围）；
+- 不修改 `addons/godot_mcp/` 的 vendored 文件或 `addons/godot_mcp.vendor.json`；它们是 KOL 树内的普通跟踪文件，不是子模块，其内部结构与来源校验由 vendor PR 及 `verify` 负责，不在本检查范围；
 - 除 dev-forge 的台账文件外不写任何仓库文件；不给 KOL 开 PR、不向 KOL 推送。
 
 ---
@@ -112,6 +112,7 @@ multica issue comment add <本执行IssueID> \
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v1.1 | 2026-12-03 | SEE-1694 流 D：§2.2 的 addon 排除项改为 KOL 树内 vendored 文件与 `addons/godot_mcp.vendor.json`，明确不再是子模块，其内部结构与来源校验不纳入仓库结构检查 |
 | v1.0 | 2026-11-25 | SEE-1634（Owner 2026-11-25 定案）：指引入仓，取代平台 description 里的完整指引。相对原 description：台账路径订正为 `docs/ledger/repo-structure/YYYY-MM.md`（原多写一层 `ledger/`），去掉不会被替换的占位符，收尾由置 done 改为置 backlog；新增「台账落 main」与「请合账」（§2.1、§3）、台账条目体例与指纹口径（§3.2、§3.3）；两仓默认分支写清（KOL `master`、dev-forge `main`） |
 
 后续修订原则：

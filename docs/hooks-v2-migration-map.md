@@ -663,8 +663,9 @@ Owner 指令：「自定义脚本要归集到 hooks/scripts 下面」。业务�
 1. `unified/rules.d/p1-runscript-mounts.json`：8 条挂载 `${HOOKS_DIR}/<script>.sh` → `${HOOKS_DIR}/scripts/<script>.sh`
 2. `hooks-registration.json` runtime_artifacts：8 脚本条目加 `scripts/` 前缀
 3. `install-hooks.sh`：无需改动（按 manifest artifact 相对路径部署，`mkdir -p $(dirname $dest)` 已覆盖 scripts/ 子目录）
+4. `scripts/repo-checkout.sh` 内部：mcp-tool-presence.sh 引用更新；launch-path lib 经 BASH_SOURCE 相对定位自解析
 5. `scripts/push-guard.sh` / `scripts/auto-pr-on-stop.sh`：gitlink-probe.sh source 路径更新
-6. 48 个测试套件脚本路径 + v2 挂载/引擎套件 fixture 布局（`$HOOKSROOT/scripts/`）+ gitlink 两套件 lib symlink 挂点 + see1008 历史 ref 路径保留旧值（git-show 历史路径不可改）
+6. 48 个测试套件脚本路径 + v2 挂载/引擎套件 fixture 布局（`$HOOKSROOT/scripts/`）+ 保留的 gitlink-probe 相关套件 lib symlink 挂点 + see1008 历史 ref 路径保留旧值（git-show 历史路径不可改）
 7. `hooks-implementation-guide.md` 与本清单路径引用更新
 
 实机部署同步（`~/.claude/hooks/scripts/` 布局）由 Atlas 在本批 QA 后执行；S25 挂载证据将在终态布局复核。

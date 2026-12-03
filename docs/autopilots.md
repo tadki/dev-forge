@@ -29,7 +29,7 @@
 - **Autopilot ID**: `5a40f7e4-2d76-46e8-821f-a3c0d7544235`
 - **Assignee**: Chekky（agent `b2384294-919a-4a91-9f35-2c45848577aa`）
 - **调度**: cron `0 4 * * *` Asia/Hong_Kong（trigger id `72c55517-7362-4a91-b396-6e0aad2e56e1`）
-- **脚本路径**: `autopilots/architecture_sweep.sh`（wrapper，**唯一执行入口**：调用 Python 前对 KOL worktree 物化 submodule，L1 轮次另先自产全量 GUT junit；内部委托 `autopilots/architecture_sweep.py` 执行巡检）
+- **脚本路径**: `autopilots/architecture_sweep.sh`（wrapper，**唯一执行入口**：按 KOL 当前树原样调用 Python，L1 轮次另先自产全量 GUT junit；内部委托 `autopilots/architecture_sweep.py` 执行巡检，不物化 submodule）
 - **执行方式**（一律经 wrapper，不直调 `.py`）:
 
 ```bash
@@ -49,18 +49,14 @@ bash autopilots/architecture_sweep.sh \
 ### 执行步骤
 
 1. 检出 `master`：`multica repo checkout https://github.com/tadki/KingOfLikes-Godot.git --ref master`
-2. 经 wrapper 执行只读静态巡检（命令见「执行方式」）。wrapper 在调用 Python 脚本前，按巡逻 config（默认 `autopilots/configs/kol.json` 的 `repo_name`，`ARCH_SWEEP_CONFIG` 可覆盖）定位 KOL worktree，自动执行 `git submodule update --init --recursive` 物化红线 gitlink 并后置校验非空；物化失败（config 缺失 / repo_name 缺失 / worktree 定位失败 / update 失败 / 物化后红线目录仍空）一律非零退出 + 显式 JSON 错误，严禁静默降级（SEE-1460）。直连 GitHub 失败时 wrapper 自动回退平台镜像缓存重试一次（见「物化取件依赖」）；直连与回退均失败才整体非零退出（SEE-1482）
+2. 经 wrapper 执行只读静态巡检（命令见「执行方式」）。wrapper 按 KOL 当前树原样调用 Python，不执行 `git submodule update --init --recursive`，也没有镜像回退或空目录后置校验。只有 L1 轮次会在 Python 前先自产全量 GUT junit；巡逻 config 用于定位被检 worktree 与读取 GUT 配置，不触发红线物化
 
-### 物化取件依赖（SEE-1482）
+### 红线校验与证据
 
-agent shell 的直连 git-over-HTTPS 可能被 egress 层 TLS 中断拦截（TCP 正常、ServerHello 前被掐断），物化依赖的 GitHub 取件路径不可达。wrapper 对此的持久化处置：
-
-- 直连 `git submodule update --init --recursive` 失败时，按 `.gitmodules` 中红线 submodule 的 URL 推导平台镜像目录名（`https://github.com/tadki/godot-mcp.git` → `github.com+tadki+godot-mcp.git`），在平台镜像缓存 `<root>/<workspace-id>/<镜像名>` 定位 bare 镜像重试一次。
-- 镜像 root 依次解析：`ARCH_SWEEP_MIRROR_ROOT`（显式覆盖，测试/运维用）→ `$MULTICA_TASK_WORKSPACES_ROOT/.repos`（daemon 实际布局）→ `~/.multica/workspaces/.repos`（文档备选布局）。
-- 重试仅以**单次 git 调用作用域**的 `-c url.<镜像>.insteadOf=<URL>` 重写（另加 `-c protocol.file.allow=always`：镜像为本地 bare 仓，git ≥ 2.38.1 默认拒绝间接 submodule clone 走 file 传输）；**不写全局 git 配置、不改 `.gitmodules`**。
-- checkout 仍由 pinned gitlink 内容寻址校验：镜像缺 pinned commit 时 `git submodule update` 自身失败，内容不符不可能判成功；「红线目录非空」后置校验对直连与回退两条路径同样生效。
-- 直连与回退均无法物化时整体显式非零退出，Python 巡检层不感知此回退（保持只读，SEE-1460 契约不变）。
-- 物化成功后 submodule gitdir 保留在本地（或 mirror worktree 存储），后续重跑无需再走网络。
+- `architecture_sweep.py` 在被检 KOL 根目录调用 `.dev/scripts/vendor_godot_mcp.py verify`，超时上限 300 秒。dev-forge 不再维护基线 manifest、指针或 gitlink 分类逻辑，也不通过 wrapper 物化 addon。
+- `verify` exit 0 表示切片与清单及上游一致，不产生 finding；exit 2 表示不一致，输出点名的每个 `addons/godot_mcp/<路径>` 各产生一条 `REDLINE_INCONSISTENT`（critical），未点名时也至少产生一条目录级 critical。
+- KOL 仍为 gitlink 形态、脚本缺席、上游不可达（含 exit 3）、其他异常退出、超时或无法执行，均只产生一条 `REDLINE_NO_EVIDENCE`（warn）：证据缺失不当作通过，但不作为 wrapper 的物化失败，也不单独造成非零退出。
+- warn 形态在 heartbeat 的 `summary` 中带 `redline=no_evidence`；一致形态不带该标记。
 
 ### 参数说明
 
@@ -70,18 +66,18 @@ agent shell 的直连 git-over-HTTPS 可能被 egress 层 TLS 中断拦截（TCP
 |------|--------|------|
 | `--workspace-root` | 当前 workspace 根 | Multica workspace 根目录（包含所有 worktree） |
 | `--current-hash` | 自动检测 | 当前 worktree hash（脚本以 `workdir/KingOfLikes-Godot` 拼接） |
-| `--dry-run` | 无 | 仅打印报告；不写 baseline/heartbeat/manifest/report 文件 |
+| `--dry-run` | 无 | 仅打印报告；不写 baseline/heartbeat/report 文件 |
 | `--fast` | 无 | 跳过 gdlint 与 L1，仅跑 L0 快速项 |
 | `--l1` | 无 | 强制开启 L1 周检（默认周一 UTC，脚本内部判定基准，自动开启） |
 | `--execution-issue-id` | 空 | 本执行 Issue ID |
 
-环境变量： `DRY_RUN=true`、`ARCH_SWEEP_L1=true`、`MULTICA_WORKTREE_HASH=<hash>`（wrapper 用）；`ARCH_SWEEP_CONFIG=<path>`（wrapper 物化步用的巡逻 config 覆盖）；`ARCH_SWEEP_MIRROR_ROOT=<path>`（wrapper 物化回退的平台镜像根覆盖，默认按 daemon 布局解析，见「物化取件依赖」）；`GODOT=<bin>`（L1 自产 junit 使用的 Godot 二进制，默认 `godot`）；`ARCH_SWEEP_GUT_IMPORT_TIMEOUT_SECONDS`（默认 900）、`ARCH_SWEEP_GUT_TIMEOUT_SECONDS`（默认 3600）（L1 GUT 导入/跑批超时护栏，见「检查维度」L1）。
+环境变量： `DRY_RUN=true`、`ARCH_SWEEP_L1=true`、`MULTICA_WORKTREE_HASH=<hash>`（wrapper 用）；`ARCH_SWEEP_CONFIG=<path>`（巡逻 config 覆盖；wrapper 在 L1 用它定位被检 worktree 与读取 GUT 配置，Python 应用其中的巡检参数，不再用于 submodule 物化）；`GODOT=<bin>`（L1 自产 junit 使用的 Godot 二进制，默认 `godot`）；`ARCH_SWEEP_GUT_IMPORT_TIMEOUT_SECONDS`（默认 900）、`ARCH_SWEEP_GUT_TIMEOUT_SECONDS`（默认 3600）（L1 GUT 导入/跑批超时护栏，见「检查维度」L1）。
 
 ### 检查维度
 
 **L0 每日**（每次执行都跑）：
-- `REDLINE_INIT/DELETED/MODIFIED/NEW` — `addons/godot_mcp/` SHA256 manifest 校验；仅豁免 pinned gitlink 树中未版本化的 Godot `*.import` / `.godot/` 导入副产物，且这些副产物不写入或重祝福 manifest；已版本化的同形文件仍按新增/修改/删除检出，pinned tree 无法读取时不豁免（fail-closed）
-- `REDLINE_SKIPPED_UNINITIALIZED`（warn）— `addons/godot_mcp` gitlink 未物化时（`git submodule update --init` 未执行或失败）跳过整段红线比对，仅产出一条显式降级告警；此告警入 baseline，增量机制不会重复捕获，恢复覆盖需先物化 submodule（SEE-1460）
+- `REDLINE_INCONSISTENT`（critical）— KOL `verify` 证明 vendored 切片与清单或上游不一致；逐文件点名，未点名时降级为目录级 finding
+- `REDLINE_NO_EVIDENCE`（warn）— 无法取得 `verify` 证据，包括 gitlink 形态、脚本缺席、上游不可达、异常退出或超时；不计为通过，heartbeat 带 `redline=no_evidence`
 - `DEPRECATED_BRIDGE` — `@deprecated` 兼容桥存量
 - `SEE_COMMENT` — `SEE-\d+` 注释存量
 - `FILE_TOO_LONG` — 文件 > 800 行
@@ -92,7 +88,7 @@ agent shell 的直连 git-over-HTTPS 可能被 egress 层 TLS 中断拦截（TCP
 - `GDLINT_NEW` — gdlint 警告增量（baseline diff；`--fast` 时跳过）
 
 **L1 每周一（或 `--l1`）追加**：
-- **自产 junit（SEE-1593）**：L1 轮次（非 `--dry-run`/`--fast`、kill switch 关闭）由 wrapper 先在本次被检检出内执行 `godot --headless --import` 与 `tests/run_tests.sh --all`，产出 junit 供现有 local 取源分支消费；junit 路径取自被检检出的 `.gutconfig.json` 的 `junit_xml_file`（去除 `res://` 前缀），该配置缺失、不可读或 `junit_xml_file` 为空时回退 `tests/reports/junit_report.xml`，不因缺失此配置中止 L1；输入与巡逻同一 HEAD，不依赖会被平台回收的 sibling slot。跑批前按解析后的路径清除本地 junit 及其时间戳变体，Python 层 local 候选同样只接受 7 天内的报告——上一轮残留不得被当作本轮输入（§SPEC-010）。跑批带超时护栏（`ARCH_SWEEP_GUT_IMPORT_TIMEOUT_SECONDS` 默认 900s、`ARCH_SWEEP_GUT_TIMEOUT_SECONDS` 默认 3600s）；import/跑批失败、超时或未产出 junit 均显式记录到 stderr 且**不阻断**后续静态巡检（输入缺失由下方规则表达）。此处对 `.gutconfig.json` 的空值回退仅决定 GUT junit 路径，不改变「执行步骤」中巡逻 config 缺失、`repo_name` 缺失及物化失败的显式非零退出契约
+- **自产 junit（SEE-1593）**：L1 轮次（非 `--dry-run`/`--fast`、kill switch 关闭）由 wrapper 先在本次被检检出内执行 `godot --headless --import` 与 `tests/run_tests.sh --all`，产出 junit 供现有 local 取源分支消费；junit 路径取自被检检出的 `.gutconfig.json` 的 `junit_xml_file`（去除 `res://` 前缀），该配置缺失、不可读或 `junit_xml_file` 为空时回退 `tests/reports/junit_report.xml`，不因缺失此配置中止 L1；输入与巡逻同一 HEAD，不依赖会被平台回收的 sibling slot。跑批前按解析后的路径清除本地 junit 及其时间戳变体，Python 层 local 候选同样只接受 7 天内的报告——上一轮残留不得被当作本轮输入（§SPEC-010）。跑批带超时护栏（`ARCH_SWEEP_GUT_IMPORT_TIMEOUT_SECONDS` 默认 900s、`ARCH_SWEEP_GUT_TIMEOUT_SECONDS` 默认 3600s）；import/跑批失败、超时或未产出 junit 均显式记录到 stderr 且**不阻断**后续静态巡检（输入缺失由下方规则表达）。此处对 `.gutconfig.json` 的空值回退仅决定 GUT junit 路径，不改变「执行步骤」的只读巡检与红线缺证据降级契约
 - `GUT_UNVERIFIED`（warn；连续 ≥2 个 L1 轮次无有效输入时升级为 error）— 「无有效输入」= 未解析到 junit、junit 零执行（`actual_tests==0`）或 stable 源 miss/stale，三类都推进 `gut_unverified_streak`，本轮 `actual_tests>0` 则归零。规则本身只在完全没有 junit 输入且未配置 stable 源时产出，属「未验证」而非产品信号（`gut_verified=false`）；junit 存在但零执行仍为下方 `GUT_SILENT_SKIP:error`，stable miss/stale 亦维持 error。连续次数写 `gut_unverified_streak`；状态来源为上一 L1 轮（`last_report.json`；若被工作日 L0 覆盖则回退 `baseline.jsonl` 中最近含 `gut_verified` 的记录）
 - `GUT_SILENT_SKIP`（error）— 有 junit 但执行异常：全局实际执行数为 0、全局低于 95% 容差，或任一配置目录整体缺失/低于目录容差（D1 语义与 dedup 键不变）；已配置 stable 源却 miss/stale 仍为 error 并非零退出（SEE-1499 契约不放宽）
 - 度量：`junit_source` 在命中本地/槽位/稳定源时为 `local`/`slot:<slot>`/`stable:<path>`，未解析到任何 junit 时为 `none`；`gut_verified` 仅在 L1 轮次写入（有 junit 且 `actual_tests>0` 为 true）
@@ -102,26 +98,25 @@ agent shell 的直连 git-over-HTTPS 可能被 egress 层 TLS 中断拦截（TCP
 ### 状态文件（不写入共享分支）
 
 - `~/.multica/arch-patrol/baseline.jsonl` — 每日一行： `{ts, metrics, findings_keys}`
-- `~/.multica/arch-patrol/heartbeat.jsonl` — 心跳： `{ts, status, summary}`
-- `~/.multica/arch-patrol/redline.manifest` — `addons/godot_mcp/` SHA256 manifest
+- `~/.multica/arch-patrol/heartbeat.jsonl` — 心跳： `{ts, status, summary}`；红线缺证据时 `summary` 含 `redline=no_evidence`
 - `~/.multica/arch-patrol/last_report.json` — 最近一次执行的结构化报告
 - `~/.multica/arch-patrol/gut-last-run.log` — L1 自产 junit 的 import/跑批完整输出（每次 L1 覆盖）
 
 ### 防疲劳
 
-- dedup key 基础为 `file:line + rule_id + severity`；`REDLINE_NEW/MODIFIED/DELETED` 另追加 `content_id` 内容哈希，同路径但内容不同的信号仍进入 `new_findings`，内容相同的重复信号继续去重。已在 baseline 中的 finding 不重复出现在 `new_findings`；`content_id` 仅用于 baseline 去重，不写入对外 report 的 `findings` / `new_findings`，report schema 不变，其他 finding 沿用原 key
-- 心跳独立追加，无论是否有新告警
+- dedup key 基础为 `file:line + rule_id + severity`；需要内容区分的 finding 可另追加 `content_id`。当前 `REDLINE_INCONSISTENT` 与 `REDLINE_NO_EVIDENCE` 不设置 `content_id`，按基础键去重；`content_id` 仅用于 baseline 去重，不写入对外 report 的 `findings` / `new_findings`，report schema 不变
+- 已在 baseline 中的 finding 不重复出现在 `new_findings`；心跳独立追加，无论是否有新告警
 - 异常升级为滚动台账 issue 草稿由 Chekky 上游层消费（本脚本不自动 @）
 
 ### 严禁行为（脚本内部保证）
 
 - 不修改 `project.godot`、不改 `addons/godot_mcp/`、不杀进程、不开 PR、不 @ 任何成员
-- 所有写操作仅落在 `~/.multica/arch-patrol/`（例外：① wrapper 层 `git submodule update --init --recursive` 物化——按 gitlink pinned commit 恢复 `addons/godot_mcp/` 内容，属覆盖性恢复而非改动；② L1 自产 junit——写入被检检出内未版本化的 `tests/reports/`、`.godot/` 导入缓存及 `*.import` 副产物，不触碰受版本控制文件、不写共享分支）
+- dev-forge wrapper 与 Python 的写操作仅落在 `~/.multica/arch-patrol/`（唯一例外：L1 自产 junit——写入被检检出内未版本化的 `tests/reports/`、`.godot/` 导入缓存及 `*.import` 副产物，不触碰受版本控制文件、不写共享分支）；wrapper 不执行 submodule 物化
 
 ### 退出码
 
-- `0` — 全部检查通过
-- `1` — 致命错误（锁冲突、repo 不存在；wrapper 层 submodule 物化失败，见「执行步骤」第 2 步）
+- `0` — 各检查阶段执行完成且无阶段失败；允许存在 warn。`REDLINE_NO_EVIDENCE` 表示 addon 未得到 `verify` 验证，不等于 addon 校验通过
+- `1` — 致命错误（锁冲突、repo 不存在）
 - `2` — 至少一个检查阶段失败（SEE-1109：严禁静默 exit 0）
 
 ---
@@ -151,7 +146,7 @@ agent shell 的直连 git-over-HTTPS 可能被 egress 层 TLS 中断拦截（TCP
 
 ### 严禁行为
 
-- 不修改 `project.godot`、不改 `addons/godot_mcp/`、不杀进程；除台账 PR 外不开其他 PR；除「请合账」与退出码 4 时的「请求排查」两句外不 @ 任何成员
+- 不修改 `project.godot`、`addons/godot_mcp/` 的 vendored 文件或 `addons/godot_mcp.vendor.json`、不杀进程；除台账 PR 外不开其他 PR；除「请合账」与退出码 4 时的「请求排查」两句外不 @ 任何成员
 - 不 spawn 子代理、不持有 godot-mcp bridge
 - 评审对象全程只读：KOL 仓库零写入、零推送；dev-forge 侧只写台账与期号计数器两个文件，且只推到本执行 issue 的共享分支
 - 不自行合并台账 PR
@@ -185,7 +180,7 @@ agent shell 的直连 git-over-HTTPS 可能被 egress 层 TLS 中断拦截（TCP
 
 - 不修复、不重构、不删文件、不挪文件（只检查提建议，清理决策归 Owner）
 - 不深入代码内部（只看文件与目录层面）
-- 不触碰 `addons/godot_mcp/`（vendored 只读红线）
+- 不修改 `addons/godot_mcp/` 的 vendored 文件或 `addons/godot_mcp.vendor.json`（KOL 树内普通跟踪文件，不是子模块；其内部结构与来源校验不在本检查范围）
 - 除 dev-forge 的台账文件外不写任何仓库文件；KOL 仓库零写入、零推送
 - 不自行合并台账 PR
 - 不新开任何 issue（检查汇报直接发到本次创建的执行 issue 下）
