@@ -1,6 +1,6 @@
 # 架构半周检 Agent 评审 Prompt 模板
 
-> 版本：v2.5（2026-11-25，SEE-1634 续轮：写明拼装器以退出码 4 结束时的处置；v2.4 补上台账落 main 条款——台账与期号计数器推到本执行 issue 共享分支、开台账 PR、报告末尾 @Atlas 请合账，订正过期路径；v2.3 补 refactor 覆盖缺口；v2.1 结构重组——拼装产物连续编号为 §1 评审任务（当期主题与对标参考注入 §1.1）/ §2 指引和规则（要做的事 + 禁止做的事）/ §3 产出；禁止行为全篇归一；删除防疲劳独立节与解释性缀语；与 toolchain v2.1 同步）
+> 版本：v2.6（2026-12-03，SEE-1694 流 D：addon 红线对象改为 KOL 树内 vendored 切片与清单，不再按子模块表述；v2.5 写明拼装器退出码 4 的处置；v2.4 补上台账落 main 条款；v2.1 结构重组与禁止行为归一）
 > 调度方：Multica autopilot `a08b4ae1-737f-4c63-bc6f-fa0943b965f1`（每周二 / 周五 03:00 Asia/Hong_Kong）
 > 执行方：具备仓库只读访问权限的评审 agent（默认 Refacty；可按主题轮换或固定）
 > 性质：模板（prompt 文本），非可执行脚本。**拼装已脚本化**：执行 agent 每期运行 `dev-forge/autopilots/review-prompts/architecture/build_review_prompt.py`，脚本输出即当期完整评审 prompt（期号派生、四主题轮换、当期对标参考随主题注入、占位符替换、Kill Switch 检查均已内置）。本文件是脚本的拼装素材与设计规格。
@@ -74,7 +74,7 @@ python3 dev-forge/autopilots/review-prompts/architecture/build_review_prompt.py 
 - 不重复提报台账中已存在且状态未变化的条目（去重规则见 §3.3）；
 - 不评审工具链（dev-forge 仓库 hooks / autopilots / toolchain 等，属工具链半周检范围）；
 - 不评审 skills / Multica 平台配置；
-- 不触碰 `addons/godot_mcp/`（vendored 只读红线）。
+- 不修改 `addons/godot_mcp/` 的 vendored 文件或 `addons/godot_mcp.vendor.json`；它们是 KOL 树内的普通跟踪文件，不是子模块，内容与来源由 vendor PR 及 `verify` 维护。
 
 ---
 
@@ -185,6 +185,7 @@ multica issue comment add <本执行IssueID> \
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v2.6 | 2026-12-03 | SEE-1694 流 D：§2.2 的 addon 排除项改为 KOL 树内 vendored 文件与 `addons/godot_mcp.vendor.json`，明确不再是子模块，内容与来源由 vendor PR 及 `verify` 维护 |
 | v2.5 | 2026-11-25 | Leader 裁定第 12 条（SEE-1634）：写明拼装器以退出码 4 结束时的处置——不派生期号、不写台账、不重试、不用 `--nth` 强行补跑，把拼装器输出的那行错误原样发到本执行 issue 并 @Atlas 请求排查，这是除「请合账」外唯一允许的 @（§0 失败处理与拼装说明、§2.1 新增一条、§2.2 放行这一处；与 toolchain v2.7 同步） |
 | v2.4 | 2026-11-25 | Owner 定案（SEE-1634，合账触发方式 A）：§2.1 新增「台账落 main」条款（与 toolchain v2.6 同构）——台账与期号计数器推到本执行 issue 的共享分支、开台账 PR、不自行合并，汇报评论末尾 @Atlas 说「请合账」且这是唯一允许的 @；更早一期台账 PR 未合入时先原样承接再追加；KOL 全程只读，本条只动 dev-forge 的台账与期号计数器；§2.2 与 §3 同步（产出改为四步、骨架加「台账 PR」一节、台账只追加、红线通道注明「请合账」照常）；订正过期路径（拼装脚本路径与台账路径补 `autopilots/`）；§0 拼装说明改为期号派生（与合并解耦，探测不到不派生） |
 | v2.3 | 2026-08-28 | Owner 指令（SEE-1191 第八轮）：补 refactor 覆盖缺口——架构侧主题 C 加「重复实现提取共用模块」、主题 D 反模式枚举加「无人调用的函数/过期实现」；工具链侧主题 B（autopilots 编排）加同向关切（双份脚本）（与 toolchain v2.3 同步） |

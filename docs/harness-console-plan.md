@@ -240,7 +240,7 @@ workspaces:
     name: Jerry's Forge
     projects:                       # 成员 project（路径）
       - <KingOfLikes 主检出根目录>
-      - /home/jerry/tools/godot-mcp    # 拆库一期 S4 起 control-plane 的独立规范检出（跟踪 release）；KOL 内 addons/godot_mcp 子模块保留但不再执行
+      - /home/jerry/tools/godot-mcp    # launch/server 控制面的独立规范检出（跟踪 release）；KOL 的 addons/godot_mcp 为 vendored 切片，不是控制面落点
       - /home/jerry/tools/dev-forge
       - /home/jerry/tools/grepai
       - /home/jerry/tools/godot-qa-toolkit
@@ -248,7 +248,7 @@ workspaces:
     services: [grepai-watch]        # 健康上卷分组
 ```
 
-**godot-mcp 项目路径（拆库一期 S4 后）**：控制面（launcher / 端口表）从 KOL 树内的 `addons/godot_mcp` 子模块改锚独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）；子模块保留、不删除，但不再是执行落点。日检 H 维三项（规范检出、钩子解析、在役进程与日志）监控这层迁移：D3 部署（PR-d3 进入生产检出）前「钩子解析」为预期告警，生产切换 S6（平台 MCP 条目改指规范检出）前「在役进程与日志」为预期告警，看到告警不等于故障。
+**godot-mcp 项目路径（拆库二期后）**：控制面（launcher / 端口表 / server）继续从独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）执行。KOL 的 `addons/godot_mcp/` 是树内普通跟踪文件构成的 vendored 切片，来源提交与逐文件哈希由 `addons/godot_mcp.vendor.json` 记录；它不再是子模块，也不是控制面执行落点。addon 内容红线由架构日检委托 `.dev/scripts/vendor_godot_mcp.py verify` 判定，证据缺失只降级为 warn。日检 H 维三项继续监控控制面锚点与历史子模块 launch 路径不得回流，不替代 addon 的 `verify`。
 
 自动建议规则：git remote 同源 / worktree 亲缘 → 聚为一族；repo-sync `repos.d` 与 grepai `--workspace` 作为既有信号。M2 起 UI 内确认归属并回写 config。
 

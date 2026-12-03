@@ -1,6 +1,6 @@
 # 工具链半周检 Agent 评审 Prompt 模板
 
-> 版本：v2.9（2026-12-02，SEE-1686 S4：控制面改锚独立规范检出 `~/tools/godot-mcp`（跟踪 `release`），`addons/godot_mcp` 子模块保留但不再是执行落点；§2.1 日检产物补充 H 维三项与过渡期两类预期告警；v2.8 2026-12-02 SEE-1688：§7 主题素材 D 的 CRAP 判高标准改为 Uncle Bob 的 `unclebob/crap4java` 阈值 `score > 8.0`；v2.3 起结构与粒度约定不变）
+> 版本：v2.10（2026-12-03，SEE-1694 流 D：控制面继续锚定独立规范检出，KOL addon 改为 vendored 切片与清单；巡检红线委托 KOL `verify`，缺证据降级为 warn 并在 heartbeat 标记；v2.9 为拆库一期控制面迁移，v2.8 为 CRAP 阈值修订）
 > 调度方：Multica autopilot（由 SEE-1183 任务 2b 配置，每周两次）
 > 执行方：具备仓库只读访问权限的评审 agent（默认 Archi；可按主题轮换或固定）
 > 性质：模板（prompt 文本），非可执行脚本。**拼装已脚本化**：执行 agent 每期运行 `dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py`，脚本输出即当期完整评审 prompt（期号派生、四主题轮换、当期对标参考随主题注入、占位符替换、Kill Switch 检查均已内置）。本文件是脚本的拼装素材与设计规格。
@@ -54,8 +54,8 @@ python3 dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py --o
 ### 2.1 要做的事
 
 - 评审前先了解以下背景，不要凭空假设：
-  - 两仓默认分支（只读）：`KingOfLikes-Godot` 的 `master`、dev-forge 的 `main`。工具链域：dev-forge 仓库（`claude-hooks/`、`autopilots/`、`toolchain/`、`adapters/`、`launch/`、`bootstrap/`、`tests/` 等为主域；`addons/godot_mcp/`（KOL submodule，只读；拆库一期 S4 起控制面不再从这里执行）与 `.github/workflows/` 为 KOL 侧残留检查点）、`~/.claude/settings.json` 注册链、godot-mcp 规范检出 `~/tools/godot-mcp`（跟踪 `release`，拆库一期 S4 起 launch 控制面的唯一生效落点，经 repo-sync 自动同步），以及两库独立仓 `tadki/godot-mcp`、`tadki/godot-qa-toolkit`，按主题自行决定探索范围；
-  - 最近 7 天日检产物：`{{daily_report_dir}}`（`latest.json` 当日全量 + `history.json` 30 天窗口）。其中 H 维（godot-mcp 拆库机检）三项：**规范检出**（`~/tools/godot-mcp` 存在且 HEAD 等于远端 `release` 头，缺失为红线）、**钩子解析**（钩子经 `godot-mcp-launch-path.lib.sh` 同源解析到规范检出）、**在役进程与日志**（在役进程命令行与 launcher 日志当日窗口不出现生产子模块 launch 路径）。过渡期两类告警是预期、不是故障：D3 部署（PR-d3 进入生产检出）之前「钩子解析」会告警；生产切换 S6（平台 MCP 条目改指规范检出）之前「在役进程与日志」会告警；
+  - 两仓默认分支（只读）：`KingOfLikes-Godot` 的 `master`、dev-forge 的 `main`。工具链域：dev-forge 仓库（`claude-hooks/`、`autopilots/`、`toolchain/`、`adapters/`、`launch/`、`bootstrap/`、`tests/` 等为主域；KOL 树内的 `addons/godot_mcp/` vendored 切片与 `addons/godot_mcp.vendor.json` 清单为只读检查点，不再是子模块；`.github/workflows/` 为 KOL 侧残留检查点）、`~/.claude/settings.json` 注册链、godot-mcp 规范检出 `~/tools/godot-mcp`（跟踪 `release`，launch/server 控制面的唯一生效落点，经 repo-sync 自动同步），以及两库独立仓 `tadki/godot-mcp`、`tadki/godot-qa-toolkit`，按主题自行决定探索范围；
+  - 最近 7 天日检产物：`{{daily_report_dir}}`（`latest.json` 当日全量 + `history.json` 30 天窗口）。其中 H 维（godot-mcp 拆库机检）三项：**规范检出**（`~/tools/godot-mcp` 存在且 HEAD 等于远端 `release` 头，缺失为红线）、**钩子解析**（钩子经 `godot-mcp-launch-path.lib.sh` 同源解析到规范检出）、**在役进程与日志**（在役进程命令行与 launcher 日志当日窗口不出现历史子模块 launch 路径）。它们只监控控制面锚点；addon 内容红线由架构日检委托 KOL `.dev/scripts/vendor_godot_mcp.py verify` 判定，缺证据为 warn，heartbeat 带 `redline=no_evidence`；
   - 上一期半周检台账：`{{ledger_path}}`（用于趋势线比对与条目去重）；
   - 按主题用 hindsight recall 检索过往工具链决策与教训。
 - 评审完成后把本期条目追加到台账 `{{ledger_path}}`，供下期去重与趋势比对。
@@ -74,7 +74,7 @@ python3 dev-forge/autopilots/review-prompts/toolchain/build_review_prompt.py --o
 - 不重复提报台账中已存在且状态未变化的条目（去重规则见 §3.3）；
 - 不评审游戏业务代码（属架构半周检范围）；
 - 不评审 skills 版本健康（Owner 明确从巡检范围中移除）；
-- 不触碰 `addons/godot_mcp/`（vendored 只读红线；拆库一期 S4 起控制面已迁至规范检出 `~/tools/godot-mcp`，该子模块保留但不再执行）。
+- 不修改 `addons/godot_mcp/` 的 vendored 文件或 `addons/godot_mcp.vendor.json`；它们是 KOL 树内的普通跟踪文件，不是子模块。launch/server 控制面只从规范检出 `~/tools/godot-mcp` 执行，addon 内容与来源由 vendor PR 及 `verify` 维护。
 
 ---
 
@@ -159,9 +159,9 @@ multica issue comment add <本执行IssueID> \
 
 ## 5. 主题素材 B · godot-mcp 链路架构（第 2 / 6 / 10 ... 期注入）
 
-关注 godot-mcp 启动 / 桥接链路（控制面在 fork `tadki/godot-mcp`；拆库一期 S4 起由独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）执行，KOL 树内的 `addons/godot_mcp/` 子模块保留但不再是执行落点）的架构健康。核心方向——单 WS slot 独占硬约束是否仍是唯一守门；状态机闭环（COLD → WARMING → WARM/FAILED/RECOVERING）每条边可观测、FAILED 退出不留残留；每类故障有独立失败码与恢复路径且 runbook 覆盖；冷启动与竞态路径（并发启动、多 runtime 接管、PID 复用、schema 漂移）的现状与设计是否一致；规范检出（`release`）与消费侧（hooks、KOL `.mcp.json` 经 shim）的版本对齐与升级路径，以及平台 MCP 条目切换前后的过渡一致性。
+关注 godot-mcp 启动 / 桥接链路的架构健康。launch/server 控制面在 fork `tadki/godot-mcp`，由独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）执行；KOL 树内的 `addons/godot_mcp/` 是普通跟踪文件构成的 vendored 切片，`addons/godot_mcp.vendor.json` 记录来源提交与逐文件哈希，不再是子模块。核心方向——单 WS slot 独占硬约束是否仍是唯一守门；状态机闭环（COLD → WARMING → WARM/FAILED/RECOVERING）每条边可观测、FAILED 退出不留残留；每类故障有独立失败码与恢复路径且 runbook 覆盖；冷启动与竞态路径（并发启动、多 runtime 接管、PID 复用、schema 漂移）的现状与设计是否一致；控制面 `release` 放行与 KOL vendor PR 两条更新通路是否独立且版本对齐；红线是否正确委托 `.dev/scripts/vendor_godot_mcp.py verify`，不一致逐文件点名、缺证据降级为 warn 并在 heartbeat 标记 `redline=no_evidence`。
 
-本期对标参考（按需引用，不要硬套）：Language Server Protocol 单会话模型、VS Code Remote Server 的 launcher + lease + reaper 三段式、JetBrains IDE protocol 的单连接约束、Kubernetes lease 对象的 holderIdentity + renewTime 字段语义、git submodule / vendored 依赖的版本锁定与升级范式。
+本期对标参考（按需引用，不要硬套）：Language Server Protocol 单会话模型、VS Code Remote Server 的 launcher + lease + reaper 三段式、JetBrains IDE protocol 的单连接约束、Kubernetes lease 对象的 holderIdentity + renewTime 字段语义、vendored 依赖的版本锁定、清单与来源校验范式。
 
 ---
 
@@ -185,6 +185,7 @@ multica issue comment add <本执行IssueID> \
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v2.10 | 2026-12-03 | SEE-1694 流 D：§2.1 工具链域清单与 H 维说明、§2.2 addon 排除项、§5 主题 B 改为二期终态——控制面继续锚定独立规范检出，KOL addon 为树内 vendored 切片与清单；红线委托 `.dev/scripts/vendor_godot_mcp.py verify`，不一致逐文件 critical，缺证据 warn 并在 heartbeat 标记 `redline=no_evidence`，不再保留 wrapper 物化或基线红线语义 |
 | v2.9 | 2026-12-02 | SEE-1686 S4（拆库一期）：控制面从 KOL 树内 `addons/godot_mcp` 子模块改锚独立规范检出 `~/tools/godot-mcp`（跟踪 `release`，经 repo-sync 自动同步）；子模块保留但不再是执行落点。§2.1 工具链域清单与 §5 主题 B 表述随之更新；§2.1 日检产物补充 H 维三项与过渡期两类预期告警（D3 前「钩子解析」、S6 前「在役进程与日志」）。历史版本 v2.4 的 submodule 挂载口径仅作历史 |
 | v2.8 | 2026-12-02 | Owner 指令（SEE-1688）：§7 主题素材 D 的 CRAP 判高标准由 30/15 双条件改为 Uncle Bob 的 `unclebob/crap4java` 阈值 `score > 8.0` |
 | v2.7 | 2026-11-25 | Leader 裁定第 12 条（SEE-1634）：写明拼装器以退出码 4 结束时的处置——不派生期号、不写台账、不重试、不用 `--nth` 强行补跑，把拼装器输出的那行错误原样发到本执行 issue 并 @Atlas 请求排查，这是除「请合账」外唯一允许的 @（§0 失败处理与拼装说明、§2.1 新增一条、§2.2 放行这一处）；§1 与 §2.1 把 dev-forge 的分支由 `master` 改为两仓默认分支（KOL `master`、dev-forge `main`） |
