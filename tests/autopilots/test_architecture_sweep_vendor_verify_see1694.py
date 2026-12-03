@@ -255,3 +255,46 @@ def test_unexpected_verify_exit_is_warn(tmp_path):
     assert len(findings) == 1
     assert findings[0]["severity"] == "warn"
     assert "exit 9" in findings[0]["message"]
+
+
+def _heartbeat_summary_for(root: Path) -> str:
+    """Drive the production path behind the heartbeat line: the redline findings
+    flow through `_run_l0_checks` (which derives the no-evidence flag) into
+    `build_heartbeat_summary` (which renders it)."""
+    all_findings: list = []
+    metrics: dict = {}
+    redline_no_evidence, _ = sweep._run_l0_checks(
+        str(root), [], fast_mode=True, dry_run=True,
+        all_findings=all_findings, metrics=metrics,
+    )
+    return sweep.build_heartbeat_summary(len(all_findings), 0, redline_no_evidence)
+
+
+def test_heartbeat_summary_surfaces_no_evidence_on_warn_forms(tmp_path):
+    """§SPEC-120: a redline that could not obtain evidence must stay visible in
+    the heartbeat summary — all three warn forms carry redline=no_evidence."""
+    missing_script = _build_kol_tree(tmp_path / "missing", with_script=False)
+    unreachable = _build_kol_tree(tmp_path / "unreachable", upstream_commit=False)
+    gitlink = _build_kol_tree(tmp_path / "gitlink")
+    git = ["git", "-C", str(gitlink)]
+    subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["config", "user.email", "t@t"], check=True)
+    subprocess.run(git + ["config", "user.name", "T"], check=True)
+    subprocess.run(
+        git + ["update-index", "--add", "--cacheinfo",
+               "160000,%s,addons/godot_mcp" % ("a" * 40)],
+        check=True,
+    )
+
+    for root in (missing_script, unreachable, gitlink):
+        summary = _heartbeat_summary_for(root)
+        assert "redline=no_evidence" in summary, summary
+
+
+def test_heartbeat_summary_omits_no_evidence_when_redline_consistent(tmp_path):
+    """§SPEC-120: a clean redline run must not be labelled as missing evidence."""
+    root = _build_kol_tree(tmp_path)
+
+    summary = _heartbeat_summary_for(root)
+
+    assert "redline=no_evidence" not in summary
