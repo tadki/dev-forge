@@ -318,7 +318,7 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 
 | 规则 / 挂载名 | 时点 | 触发（when） | 脚本/载体 | 是否阻断 | Owner |
 |-------|------|---------|------|----------|-------|
-| `push-guard-mount` | PreToolUse | tool Bash（push 深语义在脚本内；master/force 双段已退役，Check 3-8：祖先/NO_REFSPEC/master 直推/shared-branch/draft/sidecar/gitlink） | `push-guard.sh` | **是**（deny_exit_codes[2] → 引擎转 deny JSON；v1 为 exit 2+stderr，语义等价迁移） | Atlas（工作流规范，SEE-1035 系） |
+| `push-guard-mount` | PreToolUse | tool Bash（push 深语义在脚本内；master/force 双段已退役，Check 3 祖先门已随 SEE-1725 删除，Check 4-8：NO_REFSPEC/master 直推/shared-branch/draft/sidecar/gitlink） | `push-guard.sh` | **是**（deny_exit_codes[2] → 引擎转 deny JSON；v1 为 exit 2+stderr，语义等价迁移） | Atlas（工作流规范，SEE-1035 系） |
 | `push-guard-master-gate`（rules.d/push-guard-gates.json，SEE-1516 §SPEC-018 补登） | PreToolUse | tool Bash × git push（`push_refspec` 结构化 op，remote 侧整词 master/main）× repo kol/gqt（排除 `--delete`；belt 豁免 = push 目标仓 URL ∈ devforge 注册项（SEE-1527）；仅本地 gates 放行，远端 main 仍须经 PR） | 配置化（deny 文案内置，非 checkout→PR 流程即拦） | **是**（permissionDecision=deny） | Atlas（声明式 push-guard，SEE-1430b；E1 单轨唯一防线） |
 | `push-guard-force-push-gate`（rules.d/push-guard-gates.json，SEE-1516 §SPEC-018 补登） | PreToolUse | tool Bash × git push（`push_refspec` 结构化 op，force 判定含短簇全簇/加号 refspec/`--no-force` 豁免）× repo kol/gqt（排除 `--delete`；belt 豁免 = push 目标仓 URL ∈ devforge 注册项（SEE-1527）；仅本地 gates 放行，远端 main 仍须经 PR） | 配置化（deny 文案内置） | **是**（permissionDecision=deny） | Atlas（声明式 push-guard，SEE-1430b；E1 单轨唯一防线） |
 | `tscn-tres-guard`（rules-v2） | PreToolUse | tool Write\|Edit × file *.tscn/*.tres | 配置化（context 文案内置） | 否（additionalContext 提醒） | Bachi（场景文件安全） |
@@ -339,7 +339,7 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 | `taskstop-sidecar-finished-sync`（rules.d/taskstop-sidecar-sync.json，SEE-1624 §SPEC-018） | PostToolUse | tool TaskStop；仅明确成功且响应与请求 id 一致才写，失败/not found/非法或穿越 id 不写 | `taskstop-sidecar-sync.sh` | 否（仅将既有 sidecar meta `agent-<key>.meta.json` 的 `finished` 原子置为 `true`，保留其余字段且幂等；全程 fail-open、异常 exit 0；live 且缺 `finished` 仍由 stop-guard exit 2） | Bachi（§SPEC-018 停止事件与 meta 生命周期同步根修） |
 | `stop-guard-live-subagents`（rules.d/stop-guard-subagents.json，SEE-1559 §SPEC-005） | Stop | 脚本扫描 session `subagents/*.meta.json`，存在 `finished != true` 的 sub-agent 即阻断；`stop_hook_active=true` 自守放行；载荷/目录缺失 fail-open | `stop-guard-subagents.sh` | **是**（`deny_exit_codes[2]` → 引擎 exit2 通道直通，exit 2 + stderr 阻止 Stop；脚本失败 fail-open） | Archi（SEE-1559 根因防线） |
 | `stop-guard-background-tasks`（rules.d/stop-guard-background-tasks.json，SEE-1636） | Stop | 仅托管运行（`MULTICA_TASK_ID` 非空）；脚本按 Stop 载荷 `background_tasks` 判定，`type` 不含 agent 且 `status` 不在终态词表（completed/failed/killed/stopped/cancelled/exited/done/timed_out，缺失/未知按活任务计）即阻断；`stop_hook_active=true` 自守放行；载荷级 fail-open；与 sub-agent 守卫同命中时代送其指引（引擎 exitChannel 首条胜出） | `stop-guard-background-tasks.sh` | **是**（`deny_exit_codes[2]` → 引擎 exit2 通道直通，exit 2 + stderr 阻止 Stop） | Bachi（SEE-1636 本地止血防线） |
-| `repo-checkout-mount` | SessionStart | payload hook_event_name equals SessionStart | `repo-checkout.sh` | 否（有 project 时自动 checkout 项目仓库并把工作分支落到目标仓；无 project 不检出，只输出手动 checkout 提示） | Bachi（SEE-1117 活跃维护） |
+| `repo-checkout-mount` | SessionStart | payload hook_event_name equals SessionStart | `repo-checkout.sh` | 否（有 project 时自动 checkout 项目仓库并把工作分支落到目标仓，不自动 rebase、merge 或 force 共享分支；无 project 不检出，只输出手动 checkout 提示） | Bachi（SEE-1117 活跃维护） |
 | `plan-mode-permission-allow`（rules.d/plan-mode-auto-allow.json） | PermissionRequest | payload permission_mode equals "plan"（字符串精确等值） | `plan-mode-allow.sh` | 否（allow 放行；非 plan 输出为空 → 透传原审批流；脚本失败 fail-open 降级手动审批） | Owner（jerry，Mac 原始裁定 2026-10-29，2026-11-03 迁入） |
 
 说明：
@@ -347,7 +347,7 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 - skill-check 拦截/提醒语义现由 rules-v2.json 配置化承载（§6 为 v2 when 树说明）；原 `pre-comment-skill-check.sh` 脚本与 `skill-check-rules.json` 已退役（S22 终审裁定物理删除，见迁移清单 §7.2）。
 - `atlas-taskflow-*` 三个钩子仅对 `MULTICA_AGENT_NAME=Atlas` 生效（规则 agents 顶层限定），配合 /taskflow 编排闭环使用。
 - `gdformat-gdlint` 的 SEE-1142 mcp-mouse-lint 追加规则实现在 `.dev/scripts/mcp-mouse-lint.sh`，通过 `PROJECT_ROOT` 定位。
-- 非 hook 挂载脚本：`mcp-tool-presence.sh`（被 repo-checkout.sh 从属调用，godot-mcp 工具审计）、`godot-mcp-launch-path.lib.sh` 与 `gitlink-probe.sh`（source 库）保留原位；`gitlink-sync-hint.sh` 已随 SEE-1694 退役，`repo-checkout.sh` 不再调用。push-guard 的 gitlink 检查与 auto-pr-on-stop 的 gitlink 剥离仅服务旧基线与回退形态，在 vendored 切片形态下自动不触发，不承担二期 addon 内容红线判定；`reconcile-working-branch.sh`（Leader 手动调用，处理 shared working branch auto-rebase 冲突）位于本仓 `scripts/reconcile-working-branch.sh`（非 hook 工具，不进 hooks 部署清单）。
+- 非 hook 挂载脚本：`mcp-tool-presence.sh`（被 repo-checkout.sh 从属调用，godot-mcp 工具审计）、`godot-mcp-launch-path.lib.sh` 与 `gitlink-probe.sh`（source 库）保留原位；`gitlink-sync-hint.sh` 已随 SEE-1694 退役，`repo-checkout.sh` 不再调用。push-guard 的 gitlink 检查与 auto-pr-on-stop 的 gitlink 剥离仅服务旧基线与回退形态，在 vendored 切片形态下自动不触发，不承担二期 addon 内容红线判定；`reconcile-working-branch.sh`（Leader 手动调用，收尾时把默认分支 merge 进 shared working branch 并普通推送，冲突时人工解决后 `--continue`）位于本仓 `scripts/reconcile-working-branch.sh`（非 hook 工具，不进 hooks 部署清单）。
 
 #### push-guard 非 push 契约与防复发（SEE-1642）
 
@@ -362,6 +362,17 @@ v2 单轨下「注册项」与「脚本」解耦：settings 共 11 条 unified-h
 - **连带影响**：无 project 的任务（含 KOL 聊天会话）不再自动检出；这类任务手动 checkout 后，钩子不会代跑项目内准备（旧基线或回退形态的 submodule 物化，以及 KOL `project.godot` 生成），需要时自行完成。二期 vendored 切片随普通文件检出直接到位，不再执行 `git submodule update --init --recursive`。
 - **部署与现场验证**：PR 合入不等于部署；变更生产钩子层（`~/tools/dev-forge`）须 Owner 明确授权。部署后在第一个多仓 issue run 验证：三远端 `git ls-remote --heads origin 'shared/SEE-*'` 无新增误建分支，cd 提示指向项目自己的仓；另以无 project 的任务确认不检出。
 - **历史口径**：历史评审台账与 `docs/archive/` 中「写死 KOL 回退」「resources 末位仓选仓」「将使用默认仓库配置」等描述均为修复前事实，已被本节取代；dated 记录按原样保留，不作为当前行为依据。
+
+#### merge-commit 收尾模型（SEE-1725）
+
+- **开发与收尾的分工**：开发期间共享分支不自动跟随默认分支，只基于分支自己的 base 演进，默认分支在收尾时整合一次。收尾时分支落后默认分支或有冲突，先把默认分支 merge 进共享分支并普通推送，等新 head 的 PR CI 全绿且 base、head 未再变化后以 merge commit 合入。PR 必需检查的 strict 语义与禁止 force-push、禁止直接推送默认分支的规则不变。
+- **push-guard**：不再检查当前分支是否包含最新默认分支，原 Check 3 删除，落后默认分支的分支可以普通推送。保留的检查：裸 push 直推 master/main（Check 4）、共享分支目标（Check 5）与其远端抢先预检（SC4）、sidecar lease（Check 6）、agent draft（Check 7）、dangling gitlink（Check 8），以及 `rules.d/push-guard-gates.json` 的 master 直推门与 force 门。
+- **恢复提示**：命中 SC4（远端共享分支被其他 agent 抢先）时提示 `git fetch origin && git merge origin/<working_branch>`，有冲突先解决，然后重新推送；本地无未推送 commit 时另提示可以 `git reset --hard origin/<working_branch>`。force 门的 deny 文案同样改为先 merge `origin/<working_branch>` 再普通推送。两处提示都不再出现 rebase。
+- **repo-checkout**：SessionStart 只把 agent 分支对齐到当前 `origin/<working_branch>` 并设置 upstream，不再 rebase、merge 或 force-push 共享分支，也不再写 `blocked_reason` 与 `waiting_on`。未推送提交保护、dirty 工作区 stash/pop、detached HEAD 守卫与 `.cc-aligned-*` marker 不变。
+- **auto-pr-on-stop**：推送被远端抢先拒绝后，重试由 rebase 改为 `git merge --no-edit origin/<working_branch>`；merge 冲突则 `git merge --abort` 并报告推送失败。
+- **收尾脚本**：`scripts/reconcile-working-branch.sh <working_branch>` 由 Leader 在合并 PR 前手动调用：fetch → 从 `origin/<working_branch>` 建 `reconcile/<working_branch>` 分支 → `git merge origin/<默认分支>` → 普通推送。默认分支按仓解析（SEE-1525），不写死。退出码：`0` 成功；`1` merge 冲突或分支已有中间态，保留 `reconcile/<working_branch>`，在该分支上解决冲突并完成 merge 提交后运行 `--continue <working_branch>`；`2` 推送被拒（non-FF），普通模式已清理分支、重跑脚本即可，`--continue` 模式保留分支与人工解冲突提交、重跑 `--continue` 追赶；`3` 其他错误。`--continue` 遇远端抢先时先 merge 最新 `origin/<working_branch>` 再重推，人工解冲突提交不丢。
+- **测试**：`tests/test_see1725_push_guard.sh` 覆盖 push-guard 与 gates 文案，`tests/test_see1725_deferred_merge.sh` 覆盖 repo-checkout 停用、收尾脚本与 auto-pr-on-stop 重试。
+- **历史口径**：历史评审台账、`docs/archive/` 与 `hooks-v2-migration-map.md` 中的 auto-rebase、`--force-with-lease` 与 rebase 恢复提示均为 SEE-1725 前的事实，已被本节取代；dated 记录按原样保留，不作为当前行为依据。
 
 #### Stop 后台任务守卫使用说明
 
@@ -522,7 +533,8 @@ INPUT="${INPUT%$'\n'}"
 
 ---
 
-*文档版本：2026-12-01（SEE-1676 §SPEC-011 项目驱动检出与目标仓判定）*
+*文档版本：2026-12-10（SEE-1725 §SPEC-105 merge-commit 收尾模型文档同步）*
+*更新记录：SEE-1725 §SPEC-105 文档同步（2026-12-10，Archi 实施，随 PR #123 同分支交付）—— §5.1 `push-guard-mount` 行改为「Check 3 祖先门已删除，Check 4-8 保留」，`repo-checkout-mount` 行与说明补写「不自动 rebase、merge 或 force 共享分支」，收尾脚本说明改为 merge 默认分支并普通推送、冲突时 `--continue`；新增「merge-commit 收尾模型」小节，记开发与收尾分工、保留的检查、恢复提示、收尾脚本退出码、测试与历史口径。同批同步 `CLAUDE.md` 合并约定、`docs/autopilots.md` 台账合账步骤、`push-guard-gates.json` 与 `repos.json` 的政策说明文字，`docs/ci-setup-report.md` 只补注不改写。零行为：仅文档与说明文字，未改判定条件、作用域、正则、退出码或测试断言。*
 *更新记录：SEE-1676 §SPEC-011 文档更新（2026-12-01，Archi 实施，随 PR #112 同分支交付）—— §5.1 补写 repo-checkout 的项目驱动检出、无 project 早退、目标仓判定（相等 → 前缀 → 首位）、工作分支三处共用、Step 1/3 不复写目标仓、连带影响与 Owner 授权部署后的现场验证；同步更新 `repo-checkout-mount` 登记行，并注明历史台账/归档中的旧回退、末位仓与旧提示均已被取代。零行为：仅文档说明，未改脚本、规则、注册或测试。*
 *更新记录：SEE-1650 §SPEC-015 说明文字对齐（2026-11-28，Archi 实施）—— push-guard 脚本注释、gates 说明与 deny 文案、repos notes、CI 报告与豁免测试注释统一为“本地钩子豁免；远端 main 须经 PR、保持线性且只开 rebase merge”。零行为：仅说明文字，未改判定条件、作用域、正则、退出码或测试断言。*
 *更新记录：SEE-1642 §SPEC-006 文档闭环（2026-11-27，Archi 实施）—— §5.1 增补非 push 载荷 exit 0、原样透传且不改变远端 ref 的行为契约，以及 lint job 的 SC2006 静态门；行为回归与静态门职责互补。零行为：仅文档说明补齐，未改 workflow、脚本、规则或测试。*

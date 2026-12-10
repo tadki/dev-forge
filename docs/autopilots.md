@@ -211,7 +211,7 @@ bash autopilots/architecture_sweep.sh \
 2. **承接不丢行**：逐行核对 `main` 上该台账文件的每一行都仍按原顺序留在 PR 版本里——只允许追加，不允许改写或删除既有行，历史期次条目一行不动。
 3. **期号同步**（工具链、架构）：PR 内台账最大期号等于期号计数器的 `nth`，合入后 `main` 上这个等式仍成立（日检 F6 对工具链的核对口径）。仓库结构周检无期号，跳过。
 4. **CI**：台账 PR 的 lint、engine-tests、console 三项检查全部通过。
-5. **rebase 合入**：用 rebase 方式合入 `main`（本仓只允许 rebase，不产生 merge commit、不 squash）；合入后关闭被本期承接、取代的旧台账 PR，在旧 PR 上注明由哪个 PR 承接。
+5. **merge commit 合入**：用 merge commit 方式合入 `main`（本仓只允许 merge commit，不 rebase、不 squash）；台账分支落后 `main` 或有冲突时，先在台账分支上 `git merge origin/main` 并普通推送，再回到上一步等新 head 的三项检查全部通过；合入后关闭被本期承接、取代的旧台账 PR，在旧 PR 上注明由哪个 PR 承接。
 6. **归档前人工核对**：要归档（置 cancelled）或收起一期报告 issue 之前，先确认该期条目已经在 `main` 的台账里；没落账的不归档。
 
 以上任一项不成立就不合入，缺什么在该台账 PR 上写明。

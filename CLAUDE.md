@@ -1,7 +1,7 @@
 # dev-forge 工作流与编码规则（Owner 指令）
 
 - **本地改动直接 commit 到当前分支（包括本地 main），不必先建分支或提 PR**。
-- **远端（GitHub）main 须经 PR 合入**：本地提交要进远端 main 时，推到共享分支并开 PR；远端 main 保持线性历史，只使用 rebase merge，`lint`、`engine-tests` 必需检查通过，禁止 force-push 与删除；合并须 Owner 批准，agent 不自行合并。
+- **远端（GitHub）main 须经 PR 合入**：本地提交要进远端 main 时，推到共享分支并开 PR；只使用 merge commit，不要求线性历史，开发中不自动跟 main，`lint`、`engine-tests` 必需检查通过，禁止 force-push 与删除；合并须 Owner 批准，agent 不自行合并。分支落后或有冲突时的收尾同步步骤见 `docs/hooks-implementation-guide.md` §5.1。
 - 提交消息用约定式格式（feat/fix/refactor/docs/test/chore/perf/ci），无归属行。
 
 ## 编码规范
