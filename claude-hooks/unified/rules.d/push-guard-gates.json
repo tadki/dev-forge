@@ -100,7 +100,7 @@
       "action": [
         {
           "op": "deny",
-          "message": "[push-guard] 错误：禁止 force-push（--force / --force-with-lease / -f）。\n[push-guard] 多 agent 共享分支场景下 force-push 会覆盖他人 commit。\n[push-guard] 请改用：git fetch origin && git rebase origin/<working_branch>，然后普通推送。"
+          "message": "[push-guard] 错误：禁止 force-push（--force / --force-with-lease / -f）。\n[push-guard] 多 agent 共享分支场景下 force-push 会覆盖他人 commit。\n[push-guard] 请改用：git fetch origin && git merge origin/<working_branch>（有冲突先解决），然后普通推送。"
         }
       ]
     }

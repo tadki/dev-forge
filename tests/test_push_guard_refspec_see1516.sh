@@ -96,36 +96,33 @@ echo "--- gates 层: --no-force 显式豁免 ---"
 gate_expect_allow "NF1 --no-force 不触发 force 门"             "git push --no-force origin feature/x"
 
 # --- 脚本层（push-guard.sh Phase 1 判定） ---------------------------------------
+# SEE-1725 §SPEC-101：Check 3 祖先门删除后，fixture（无 upstream、无 fetched
+# refs）不再被祖先门拦——脚本层对 FORCE/MASTER 回归单轨契约本色：分类透传
+# （rc=0），deny 归 gates 层（上方 R1-R5 已钉）。旧断言 rc=2 系 Check 3 副产物。
 guard_expect() { # <label> <cmd> <expected-verdict>
   local label="$1" cmd="$2" want="$3"
   local input; input=$(printf '{"tool_input":{"command":"%s"}}' "$cmd")
   local out rc
   out=$(cd "$FIX/kol" && printf '%s' "$input" | bash "$GUARD" 2>/dev/null); rc=$?
-  # 脚本层在 kol 检出：MASTER_PUSH→exit2；SAFE_PUSH 走后续 checks
   case "$want" in
-    FORCE)
-      # 走到 force 段被拦 exit2（多 agent 提示）
-      [ "$rc" -eq 2 ] && ok "$1" || bad "$1 — rc=$rc want=2"
-      ;;
-    MASTER_BLOCK)
-      [ "$rc" -eq 2 ] && ok "$1" || bad "$1 — rc=$rc want=2"
+    FORCE|MASTER_BLOCK)
+      # 单轨契约：脚本层透传（exit 0 + passthrough stdout），deny 在 gates 层
+      [ "$rc" -eq 0 ] && ok "$1" || bad "$1 — rc=$rc want=0（脚本层透传）"
       ;;
     NOT_MASTER)
-      # 非 master：Phase2 不拦；Phase3 ancestry 可能拦（fixture 无 upstream）——
-      # 只判 stderr 不含 master 直推文案
+      # 非 master：Phase2 不拦——只判 stderr 不含 master 直推文案
       if printf '%s' "$out" | grep -qF "禁止直接推送到 master"; then bad "$1 — 误拦"; else ok "$1"; fi
       ;;
   esac
 }
 
 echo "--- 脚本层: FP/FN 用例 ---"
-# 注意：脚本层在无 whitelist agent 的环境下 FORCE_PUSH/MASTER_PUSH 均 exit2
 guard_expect "S-FP1 main-branch 不判 MASTER"    "git push origin main-branch"        NOT_MASTER
-guard_expect "S-FN1 句尾 -f 判 FORCE"           "git push origin feature/x -f"       FORCE
-guard_expect "S-FN2 -nf 短簇判 FORCE"           "git push -nf origin feature/x"      FORCE
-guard_expect "S-FN3 +refspec 判 FORCE"          "git push origin +feature/x"         FORCE
-guard_expect "S-R1 直推 master 判 MASTER"       "git push origin master"             MASTER_BLOCK
-guard_expect "S-FN4 HEAD:master 判 MASTER"      "git push origin HEAD:master"        MASTER_BLOCK
+guard_expect "S-FN1 句尾 -f 判 FORCE（透传）"   "git push origin feature/x -f"       FORCE
+guard_expect "S-FN2 -nf 短簇判 FORCE（透传）"   "git push -nf origin feature/x"      FORCE
+guard_expect "S-FN3 +refspec 判 FORCE（透传）"  "git push origin +feature/x"         FORCE
+guard_expect "S-R1 直推 master 判 MASTER（透传，deny 归 gates）" "git push origin master"      MASTER_BLOCK
+guard_expect "S-FN4 HEAD:master 判 MASTER（透传，deny 归 gates）" "git push origin HEAD:master" MASTER_BLOCK
 guard_expect "S-NF1 --no-force 豁免"            "git push --no-force origin feature/x" NOT_MASTER
 
 echo ""

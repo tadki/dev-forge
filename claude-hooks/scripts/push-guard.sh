@@ -3,10 +3,11 @@ set -e
 
 # PreToolUse hook: guards git push commands
 # Trigger: Bash(git push*)
-# - Checks current branch contains latest origin/master
 # - master/main 直推与 force 门禁已退役至声明式 gates（SEE-1516 §SPEC-021 单轨，
-#   rules.d/push-guard-gates.json 唯一防线）；脚本侧保留祖先/裸 push/shared-branch/
-#   draft/sidecar/gitlink 通用检查
+#   rules.d/push-guard-gates.json 唯一防线）
+# - SEE-1725：Check 3 祖先门（当前分支必须包含最新默认分支）删除——merge-commit
+#   收尾模型下开发中不跟 master，祖先校验由合并阶段的 strict/CI 承接；
+#   脚本侧保留裸 push/shared-branch/draft/sidecar/gitlink 通用检查
 # - Success: pass stdin through (echo INPUT)
 # - Failure: exit 2 + stderr message
 
@@ -109,8 +110,8 @@ PHASE1_OUTPUT=$(printf '%s' "$INPUT" | node -e "
 
       // Detect force push (C3/SC5): scanned on RAW tokens so it wins over the
       // NO_REFSPEC early-return below. Agents must never force-push on a shared
-      // branch; only the §B auto-rebase (repo-checkout, SessionStart) uses
-      // --force-with-lease and it does not pass through push-guard.
+      // branch; FORCE_PUSH here is classification only — deny lives in the
+      // declarative gates (SEE-1516 single-track).
       // SEE-954 LOW-1: also catch combined short clusters (-fn, -uf, -fo) and
       // --force=<v>. --no-force is an explicit opt-out and must NOT be blocked.
       // SEE-1516 §SPEC-022 (fingerprint 7501c09c15a4): +refspec 加号 force 形态
@@ -263,8 +264,8 @@ resolve_git_root() {
 
 # --- Phase 1b: dev-forge 仓库本地钩子豁免（Owner 指令 2026-11-03）---
 # dev-forge 的本地 push-guard 检查（master 门禁 / force 拦截 /
-# 祖先检查 / NO_REFSPEC 门禁 / 共享分支语义）全部豁免；这只是本地钩子放行，
-# 远端 main 仍须按 GitHub ruleset 经 PR、保持线性且只开 rebase merge。与 rules.d/
+# NO_REFSPEC 门禁 / 共享分支语义）全部豁免；这只是本地钩子放行，
+# 远端 main 仍须按 GitHub ruleset 经 PR 合入。与 rules.d/
 # push-guard-gates.json 两条声明式门禁的 dev-forge 豁免同口径；本脚本侧锚定
 # 「push 目标仓库」，覆盖命令串不含路径的场景。锚点二选一命中即豁免：
 #   1. 目标仓库根 == 本脚本部署仓库根（hooks 部署位自身 = canonical 检出）；
@@ -287,8 +288,9 @@ fi
 # （rules.d/push-guard-gates.json 两条 deny，无一例外含 Atlas）承接为唯一防线；
 # 于此删除脚本侧 force 拦截（含 SEE-1069 Atlas 白名单 + push-guard-force-audit.log
 # 审计链——审计链随白名单一并退役）与 master/main 门禁段（含 Atlas/Archi 白名单 +
-# run_sidecar_guard）。Check 3-8（祖先/NO_REFSPEC/shared-branch/draft/sidecar/
-# gitlink）保留不动；dev-forge 豁免（上方 Phase 1b）口径不变。FORCE_PUSH 结果
+# run_sidecar_guard）。Check 4-8（NO_REFSPEC/shared-branch/draft/sidecar/
+# gitlink）保留；Check 3 祖先门随 SEE-1725（merge-commit 收尾模型，开发中不跟
+# master）删除；dev-forge 豁免（上方 Phase 1b）口径不变。FORCE_PUSH 结果
 # 仅用于日志，不再作拦截决策。
 
 # SEE-1117 Direction 3 + SEE-1240 WS-8 retirement note: the per-worktree MCP
@@ -406,11 +408,11 @@ resolve_git_root || {
   exit 2
 }
 
-# Fetch latest remote refs to ensure accurate ancestry check
+# Fetch latest remote refs so SC4 sees the current origin/<working_branch> state
 git -C "$GIT_ROOT" fetch origin >/dev/null 2>&1 || true
 
 # Resolve shared working branch + current upstream once for all checks (SEE-954),
-# so Check 3 (master ancestry) and Check 5 (shared-branch target) share them.
+# so Check 5 (shared-branch target) and SC4 share them.
 WORKING_BRANCH=""
 CURRENT_UPSTREAM=$(git -C "$GIT_ROOT" rev-parse --abbrev-ref "@{upstream}" 2>/dev/null || true)
 if [ -n "${MULTICA_TASK_ID:-}" ]; then
@@ -440,36 +442,9 @@ if [ -n "${MULTICA_TASK_ID:-}" ]; then
   fi
 fi
 
-# Check 3: current branch must contain latest origin/<default> — UNLESS it tracks
-# origin/<working_branch>, in which case master is picked up transitively via the
-# §B auto-rebase (repo-checkout), so ancestry is satisfied through the shared
-# branch and we must not block (SC1).
-# SEE-1268: the default-branch ref is repo-specific. KOL uses master; companion
-# libraries (godot-qa-toolkit, godot-mcp fork) default to master/main per their
-# own HEAD. Use origin/HEAD when set, falling back to origin/master; a repo with
-# neither ref gets no ancestry check (nothing to verify against) rather than a
-# false "未包含最新的 master" block.
-if [ "$CURRENT_UPSTREAM" != "origin/${WORKING_BRANCH}" ]; then
-  # SEE-1430b: default-branch ref resolution order fixed — prefer origin/HEAD
-  # (authoritative), then origin/main (dev-forge default), then origin/master
-  # (KOL legacy). Old order tried origin/master first; repos whose default is
-  # main (dev-forge) have no origin/master remote ref, so the ancestry check
-  # always failed ("当前分支未包含最新的 origin/master") on every push.
-  DEFAULT_REMOTE_REF=$(git -C "$GIT_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo "")
-  if [ -z "$DEFAULT_REMOTE_REF" ]; then
-    if git -C "$GIT_ROOT" rev-parse --verify --quiet "origin/main" >/dev/null 2>&1; then
-      DEFAULT_REMOTE_REF="origin/main"
-    else
-      DEFAULT_REMOTE_REF="origin/master"
-    fi
-  fi
-  if [ -n "$DEFAULT_REMOTE_REF" ] \
-     && ! git -C "$GIT_ROOT" merge-base --is-ancestor "$DEFAULT_REMOTE_REF" HEAD 2>/dev/null; then
-    echo "[push-guard] 错误：当前分支未包含最新的 ${DEFAULT_REMOTE_REF}" >&2
-    echo "[push-guard] 请先执行 git fetch && git rebase ${DEFAULT_REMOTE_REF}" >&2
-    exit 2
-  fi
-fi
+# Check 3 (master ancestry) retired by SEE-1725: the merge-commit wrap-up model
+# does not follow the default branch during development — ancestry is enforced
+# at merge time (试验合并 CI / merge gate) instead of at every push.
 
 # Check 4: NO_REFSPEC + current branch is master/main — block everyone.
 # SEE-1516 §SPEC-021（Owner「方案一 + B」）：原 Atlas/Archi 白名单属 master 直推
@@ -507,9 +482,8 @@ elif [ -n "$GIT_ROOT" ] && resolve_gqt_host_root && [ "$GIT_ROOT" = "$GQT_HOST_R
   IS_HOST_REPO=true
 fi
 
-# The §B auto-rebase in repo-checkout (SessionStart) pushes origin/<working_branch>
-# with --force-with-lease but does not pass through push-guard; check A/5 only run
-# for host pushes. Guard the whole Check-5 block behind IS_HOST_REPO.
+# Check A/5 only run for host pushes (companion-library pushes are not part of
+# the shared-branch workflow). Guard the whole Check-5 block behind IS_HOST_REPO.
 if [ "$IS_HOST_REPO" = "true" ] && [ -n "$WORKING_BRANCH" ]; then
   if [ "$PUSH_RESULT" = "NO_REFSPEC" ]; then
     if [ "$CURRENT_UPSTREAM" != "origin/${WORKING_BRANCH}" ]; then
@@ -576,11 +550,12 @@ if [ "$IS_HOST_REPO" = "true" ] && [ -n "$WORKING_BRANCH" ]; then
   fi
 
   # SC4: pre-detect non-FF. If origin/<working_branch> has commits not in HEAD,
-  # a push would be rejected. Block with a recoverable hint (rebase preserves
-  # local commits; reset --hard only when there are none to lose).
+  # a push would be rejected. Block with a recoverable hint: merge the shared
+  # branch (merge-commit model, SEE-1725 — no rebase), resolve conflicts if any,
+  # then push normally. reset --hard only when there are no local commits.
   if [ -n "$(git -C "$GIT_ROOT" rev-list "HEAD..origin/${WORKING_BRANCH}" 2>/dev/null)" ]; then
     echo "[push-guard] 远端共享分支 ${WORKING_BRANCH} 已推进（其他 agent 抢先），本次推送会被 non-FF 拒绝。" >&2
-    echo "[push-guard] 恢复方法：git fetch origin && git rebase origin/${WORKING_BRANCH}，然后重新推送。" >&2
+    echo "[push-guard] 恢复方法：git fetch origin && git merge origin/${WORKING_BRANCH}（有冲突先解决），然后重新推送。" >&2
     echo "[push-guard]（若本地无未推送 commit，也可：git reset --hard origin/${WORKING_BRANCH}）" >&2
     exit 2
   fi
