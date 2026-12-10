@@ -145,16 +145,16 @@ assert_json() {
 # --- S0: 静态 timeout 覆盖 ----------------------------------------------------
 s0_static_timeout_coverage() {
     echo "S0  静态: 阻塞网络 op 是否全部被 timeout 包裹"
-    local n_fetch n_lsremote n_push n_rebase n_multica n_checkout
+    local n_fetch n_lsremote n_push n_multica n_checkout
     n_fetch=$(grep -cE 'timeout "\$GIT_FETCH_TIMEOUT" git fetch' "$SCRIPT")
     n_lsremote=$(grep -cE 'timeout "\$GIT_FETCH_TIMEOUT" git ls-remote' "$SCRIPT")
     n_push=$(grep -cE 'timeout "\$GIT_PUSH_TIMEOUT" git .*push' "$SCRIPT")
-    n_rebase=$(grep -cE 'timeout "\$GIT_REBASE_TIMEOUT" git' "$SCRIPT")
     n_multica=$(grep -cE 'timeout "\$MULTICA_CLI_TIMEOUT" multica' "$SCRIPT")
     n_checkout=$(grep -cE 'timeout "\$REPO_CHECKOUT_TIMEOUT" multica repo checkout' "$SCRIPT")
-    info "git fetch=$n_fetch ls-remote=$n_lsremote push=$n_push rebase/wt=$n_rebase multica=$n_multica repo-checkout=$n_checkout"
+    # SEE-1725：§B 退役，GIT_REBASE_TIMEOUT 与其包裹的 rebase/worktree add 一并删除
+    info "git fetch=$n_fetch ls-remote=$n_lsremote push=$n_push multica=$n_multica repo-checkout=$n_checkout"
     if [ "$n_fetch" -ge 1 ] && [ "$n_lsremote" -ge 1 ] && [ "$n_push" -ge 1 ] \
-       && [ "$n_rebase" -ge 1 ] && [ "$n_multica" -ge 4 ] && [ "$n_checkout" -ge 1 ]; then
+       && [ "$n_multica" -ge 4 ] && [ "$n_checkout" -ge 1 ]; then
         pass "S0 所有阻塞 op 族均有 timeout 包裹"
     else
         fail "S0 timeout 覆盖不全 (见上计数)"

@@ -3,15 +3,16 @@
 #
 # SEE-954 rewrote the coordination model:
 #   - rebase-before-work.sh was DELETED (per-tool-call rebase removed).
-#   - repo-checkout.sh now owns SessionStart alignment: it calls
-#     align_agent_branch_to_working_branch, which sets upstream, runs an
-#     idempotent §B auto-rebase of master onto origin/<working_branch> in an
-#     isolated worktree (first-agent-wins via --force-with-lease), touches the
-#     .cc-aligned-<dir> marker on success, and emits caller-supplied
-#     success_msg / conflict_msg hints.
+#   - repo-checkout.sh now owns SessionStart alignment via
+#     align_agent_branch_to_working_branch, and writes the .cc-aligned-<dir>
+#     marker on success.
 #   - The old .cc-rebase-* marker is renamed to .cc-aligned-*; a one-shot
 #     `rm -f .cc-rebase-*` sweep runs at SessionStart entry to garbage-collect
 #     stale markers from the deleted hook.
+#
+# SEE-1725 (merge-commit 收尾模型) further RETIRED the §B auto-rebase: the
+# session hook no longer rebases/merges/force-pushes the shared branch. This
+# suite's section 3 now asserts the retirement (absence assertions).
 #
 # This file was rewritten under SEE-954 to assert the NEW model with grep-based
 # (not line-frozen) checks. The previous version's sections that asserted
@@ -87,19 +88,16 @@ else
 fi
 
 # ============================================================
-section "3. repo-checkout.sh — §B auto-rebase master (new SEE-954 model)"
+section "3. repo-checkout.sh — §B retired (SEE-1725): no auto rebase/merge/force of the shared branch"
 # ============================================================
-# The §B block rebases master onto origin/<wb> in an ISOLATED worktree so the
-# agent's (possibly dirty) worktree is never touched, then pushes with an
-# explicit lease (first-agent-wins). On conflict it aborts and emits conflict_msg.
-assert_contains "git worktree add"              "§B rebases master in an isolated worktree"
-assert_contains "force-with-lease"              "§B push uses --force-with-lease (first-agent-wins)"
-assert_contains "rebase origin/master"          "§B rebases onto origin/master"
-assert_contains "git -C \"\$rebase_wt\" rebase --abort" "§B aborts rebase on conflict"
-assert_contains 'output_hint "${conflict_msg}"' "§B emits conflict_msg on rebase conflict"
-
-# Idempotency guard: §B only fires when master is NOT already an ancestor.
-assert_contains "merge-base --is-ancestor origin/master" "§B guarded by merge-base ancestor check"
+# The §B block (isolated-worktree rebase + --force-with-lease push + conflict
+# metadata pinning) is removed: 开发中不跟 master，共享分支只能由普通推送推进。
+assert_absent 'rebase_tmp_branch'          "no §B rebase worktree plumbing"
+assert_absent 'cc-rebase-wt'               "no isolated §B rebase worktree path"
+assert_absent 'force-with-lease'           "no --force-with-lease push of the shared branch"
+assert_absent 'auto-rebase-conflict'       "no auto-rebase conflict metadata pinning"
+assert_absent 'conflict_msg'               "no §B conflict_msg parameter/path"
+assert_contains '§B auto-rebase is RETIRED' "retirement note in place"
 
 # ============================================================
 section "4. repo-checkout.sh — Checkout failure message (Chinese)"
@@ -110,10 +108,12 @@ assert_contains "Repo 自动检出失败" "checkout-failure message is in Chines
 section "5. _DIR marker encoding (within repo-checkout.sh)"
 # ============================================================
 # rebase-before-work.sh is gone, so cross-script _DIR parity is N/A; we verify
-# repo-checkout.sh's own 3-transform encoding is intact (produces a filesystem-
-# safe marker name from the repo path).
+# repo-checkout.sh's own encoding is intact (produces a filesystem-safe marker
+# name from the repo path). Current contract is the 2-transform form (/ and
+# space only); the third "strip leading underscore" transform asserted here
+# historically no longer exists in the script (pre-SEE-1725 drift, assertion
+# aligned to the live encoding).
 assert_contains '_DIR="${_DIR////_}"' "_DIR: replace / with _"
-assert_contains '_DIR="${_DIR//\/_}"'  "_DIR: strip leading underscore"
 assert_contains '_DIR="${_DIR// /_}"'  "_DIR: replace spaces with _"
 
 # ============================================================

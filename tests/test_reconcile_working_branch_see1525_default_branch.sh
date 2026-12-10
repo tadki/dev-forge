@@ -124,7 +124,7 @@ run_reconcile() {
 
 # --- Scenario A: main-default normal reconcile ---
 test_main_repo_reconcile() {
-    echo "[A] main-default repo: reconcile rebases onto origin/main"
+    echo "[A] main-default repo: reconcile merges origin/main (SEE-1725 merge 模型)"
     local work
     work=$(build_fixture "$TMPDIR/a" "DevForge" "main")
     ensure_shared_branch "$work" "shared/SEE-1525" "main" "m2"
@@ -144,9 +144,9 @@ test_main_repo_reconcile() {
         fail "expected exit 0, got $rc; output: $out"
     fi
     if (cd "$work" && git merge-base --is-ancestor "origin/main" "origin/shared/SEE-1525"); then
-        pass "origin/shared/SEE-1525 now contains origin/main (rebased on resolved default)"
+        pass "origin/shared/SEE-1525 now contains origin/main (merged on resolved default)"
     else
-        fail "reconcile did not rebase shared branch onto origin/main"
+        fail "reconcile did not merge shared branch onto origin/main"
     fi
     if echo "$out" | grep -q 'origin/main'; then
         pass "completion message names the resolved default branch (origin/main)"
@@ -210,7 +210,7 @@ test_unresolvable_hard_error() {
     local wb_after
     wb_after=$(cd "$work" && git rev-parse "origin/shared/SEE-1525")
     if [ "$wb_before" = "$wb_after" ]; then
-        pass "origin/shared/SEE-1525 untouched (no rebase against a guessed base)"
+        pass "origin/shared/SEE-1525 untouched (no merge against a guessed base)"
     else
         fail "shared branch was rewritten: $wb_before -> $wb_after"
     fi
@@ -223,7 +223,7 @@ test_unresolvable_hard_error() {
 
 # --- Scenario C: master-default repo unchanged ---
 test_master_repo_unchanged() {
-    echo "[C] master-default repo: legacy reconcile onto origin/master preserved"
+    echo "[C] master-default repo: reconcile merges onto origin/master preserved"
     local work
     work=$(build_fixture "$TMPDIR/c" "KingOfLikes-Godot" "master")
     ensure_shared_branch "$work" "shared/SEE-1008" "master" "m1"   # behind master (m2)
@@ -238,21 +238,21 @@ test_master_repo_unchanged() {
         fail "expected exit 0, got $rc; output: $out"
     fi
     if (cd "$work" && git merge-base --is-ancestor "origin/master" "origin/shared/SEE-1008"); then
-        pass "origin/shared/SEE-1008 still rebased onto origin/master"
+        pass "origin/shared/SEE-1008 still merged onto origin/master"
     else
         fail "master-default reconcile behavior regressed"
     fi
 }
 
-# --- Static: no executable hardcoded rebase base remains ---
+# --- Static: no executable hardcoded rebase/merge base remains ---
 test_no_hardcoded_rebase_base() {
-    echo "[STATIC] reconcile rebase base resolves per-repo (no origin/master hardcode)"
+    echo "[STATIC] reconcile merge base resolves per-repo (no origin/master hardcode)"
     local code_lines
-    code_lines=$(grep -vE '^\s*(#.*)?$' "$SCRIPT" | grep -n 'rebase origin/master')
+    code_lines=$(grep -vE '^\s*(#.*)?$' "$SCRIPT" | grep -nE 'rebase origin/master|merge origin/master')
     if [ -n "$code_lines" ]; then
-        fail "hardcoded origin/master rebase base still present in executable lines: $code_lines"
+        fail "hardcoded origin/master base still present in executable lines: $code_lines"
     else
-        pass "no hardcoded origin/master rebase in executable lines"
+        pass "no hardcoded origin/master rebase/merge in executable lines"
     fi
     if bash -n "$SCRIPT"; then
         pass "bash -n clean"

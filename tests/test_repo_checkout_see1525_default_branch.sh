@@ -1,23 +1,24 @@
 #!/bin/bash
-# QA Test for SEE-1525 (dev-forge): repo-checkout.sh §B auto-rebase base must be
-# resolved per-repo (origin default branch), never hardcoded to origin/master.
+# QA Test for SEE-1525 (dev-forge): repo-checkout.sh must resolve the origin
+# default branch per-repo (never hardcoded to origin/master) — consumed by the
+# unpushed-commit guard's exclusion. SEE-1725 later RETIRED §B entirely: the
+# align helper no longer rebases/merges/force-pushes the shared branch, so the
+# per-repo resolution can no longer produce phantom conflict pins either.
 #
-# Root cause fixed here: on a main-default repo (dev-forge itself), the old §B
-# `git merge-base --is-ancestor origin/master <wb>` failed with 128 (ref absent)
-# and was misread as "shared branch behind" → rebase origin/master failed →
-# phantom blocked_reason=auto-rebase-conflict-* + waiting_on=leader-reconcile
-# pinned on the issue (8 false alarms during SEE-1525 on the gqt repo alone).
+# Root cause fixed by SEE-1525: on a main-default repo (dev-forge itself), the
+# old §B `git merge-base --is-ancestor origin/master <wb>` failed with 128
+# (ref absent) and was misread as "shared branch behind" → rebase origin/master
+# failed → phantom blocked_reason=auto-rebase-conflict-* + waiting_on=
+# leader-reconcile pinned on the issue (8 false alarms on gqt alone).
 #
 # Scenarios:
-#   A. main-default repo, shared branch == origin/main → plain reset, NO §B
-#      attempt, NO metadata pinning, NO conflict hint (phantom regression).
-#   B. main-default repo, shared branch behind origin/main → real rebase onto
-#      origin/main, first-agent-wins push, HEAD aligned.
+#   A. main-default repo, shared branch == origin/main → plain reset, NO
+#      metadata pinning, NO conflict hint (phantom regression).
+#   B. main-default repo, shared branch behind origin/main → §B retired: wb
+#      untouched, no pinning, HEAD aligned.
 #   C. default branch unresolvable (origin/HEAD absent + ls-remote failing) →
-#      explicit safe degrade: §B skipped with readable hint, NO rebase, NO
-#      metadata pinning, HEAD still aligned to origin/<wb>.
-#   D. master-default repo, shared branch behind origin/master → unchanged
-#      legacy behavior (rebase onto origin/master succeeds).
+#      align succeeds (guard excludes nothing), NO pinning, wb untouched.
+#   D. master-default repo, shared branch behind origin/master → wb untouched.
 #
 # Run: bash tests/test_repo_checkout_see1525_default_branch.sh
 
@@ -57,9 +58,9 @@ extract_helper_lib() {
     sed -n "8,$((end_line - 1))p" "$HOOK" > "$out_file"
 }
 
-# Mock multica: resolve_issue_id Path 0 succeeds (so the §B conflict path WOULD
-# pin metadata if reached — makes the zero-pinning assertions meaningful), and
-# every `issue metadata set` is logged to $META_LOG.
+# Mock multica: resolve_issue_id Path 0 succeeds (so a residual §B conflict
+# path WOULD pin metadata if ever reached — makes the zero-pinning assertions
+# meaningful), and every `issue metadata set` is logged to $META_LOG.
 make_mock_multica() {
     local bin_dir="$1" meta_log="$2"
     mkdir -p "$bin_dir"
@@ -159,16 +160,19 @@ ensure_shared_branch() {
 # Invoke align_agent_branch_to_working_branch in a subshell from inside the
 # fixture repo. Extra argv: mock_bin (mock multica on PATH), optional shim_bin
 # (git ls-remote killer). Captured stdout; rc via $?.
+# SEE-1725: the align helper takes 3 args (success_msg only) — §B conflict
+# wording and metadata pinning were retired.
 run_align() {
-    local helper_lib="$1" work="$2" wb="$3" success_msg="$4" conflict_msg="$5"
-    local mock_bin="$6" shim_bin="${7:-}"
+    local helper_lib="$1" work="$2" wb="$3" success_msg="$4"
+    local mock_bin="$5" shim_bin="${6:-}"
     (
+        set +u
         export PATH="$mock_bin${shim_bin:+:$shim_bin}:$PATH"
         export MULTICA_TASK_ID="task-see1525-fix"
         export MULTICA_AGENT_ID="agent-bachi-see1525"
         source "$helper_lib"
         cd "$work"
-        align_agent_branch_to_working_branch "$work" "$wb" "$success_msg" "$conflict_msg"
+        align_agent_branch_to_working_branch "$work" "$wb" "$success_msg"
     )
 }
 
@@ -186,7 +190,7 @@ test_main_repo_no_phantom_pin() {
     (cd "$work" && git checkout -q agent/revy && git reset --hard HEAD~1)  # agent behind wb
 
     local out rc hint
-    out=$(run_align "$lib" "$work" "shared/SEE-1525" "A_SUCCESS" "A_REBASE_FAIL" "$mock_bin")
+    out=$(run_align "$lib" "$work" "shared/SEE-1525" "A_SUCCESS" "$mock_bin")
     rc=$?
     hint=$(jq_context "$out")
 
@@ -215,15 +219,15 @@ test_main_repo_no_phantom_pin() {
     fi
 }
 
-# --- Scenario B: shared branch behind origin/main is rebased onto origin/main ---
-test_main_repo_real_rebase() {
-    echo "[B] main-default repo, shared behind main: real rebase onto origin/main"
+# --- Scenario B: shared branch behind origin/main stays untouched (§B retired) ---
+test_main_repo_shared_behind_untouched() {
+    echo "[B] main-default repo, shared behind main: §B retired -> wb 不被自动改写"
     local meta_log="$TMPDIR/meta_b.log" mock_bin="$TMPDIR/mock_b"
     : > "$meta_log"
     make_mock_multica "$mock_bin" "$meta_log"
     local lib="$TMPDIR/helper_lib.sh"
     extract_helper_lib "$lib"
-    local work
+    local work wb_before
     work=$(build_fixture "$TMPDIR/b" "DevForge" "main")
     ensure_shared_branch "$work" "shared/SEE-1525" "main" "m2"
     # Advance origin/main to m3 (shared branch now behind the default branch).
@@ -232,9 +236,10 @@ test_main_repo_real_rebase() {
         && echo "main_line3" >> f.txt && git add f.txt && git commit -qm "m3" \
         && git push -q origin main \
         && git checkout -q agent/revy)
+    wb_before=$(cd "$work" && git rev-parse "origin/shared/SEE-1525")
 
     local out rc hint
-    out=$(run_align "$lib" "$work" "shared/SEE-1525" "B_SUCCESS" "B_REBASE_FAIL" "$mock_bin")
+    out=$(run_align "$lib" "$work" "shared/SEE-1525" "B_SUCCESS" "$mock_bin")
     rc=$?
     hint=$(jq_context "$out")
 
@@ -243,27 +248,27 @@ test_main_repo_real_rebase() {
     else
         fail "expected exit 0 + B_SUCCESS; rc=$rc hint='$hint'"
     fi
-    if (cd "$work" && git merge-base --is-ancestor "origin/main" "origin/shared/SEE-1525"); then
-        pass "origin/shared/SEE-1525 now contains origin/main (rebased on resolved default)"
+    if [ "$(cd "$work" && git rev-parse "origin/shared/SEE-1525")" = "$wb_before" ]; then
+        pass "origin/shared/SEE-1525 未被改写（§B 停用：开发中不跟默认分支）"
     else
-        fail "§B did not rebase shared branch onto origin/main"
+        fail "§B 残留：align 自动改写了 origin/shared/SEE-1525"
     fi
     if [ -s "$meta_log" ]; then
-        fail "metadata pinned on a successful rebase: $(cat "$meta_log")"
+        fail "metadata pinned on a successful align: $(cat "$meta_log")"
     fi
     local head_sha upstream_sha
     head_sha=$(cd "$work" && git rev-parse HEAD)
     upstream_sha=$(cd "$work" && git rev-parse "origin/shared/SEE-1525")
     if [ "$head_sha" = "$upstream_sha" ]; then
-        pass "HEAD aligned to rebased origin/shared/SEE-1525"
+        pass "HEAD aligned to origin/shared/SEE-1525"
     else
-        fail "HEAD not aligned after rebase"
+        fail "HEAD not aligned"
     fi
 }
 
-# --- Scenario C: unresolvable default branch → explicit safe degrade ---
+# --- Scenario C: unresolvable default branch → align succeeds, wb untouched ---
 test_unresolvable_default_degrades_safely() {
-    echo "[C] unresolvable default: §B skipped with hint, no rebase, no pin"
+    echo "[C] unresolvable default: §B 已退役 -> align 不依赖默认分支解析，wb 不动"
     local meta_log="$TMPDIR/meta_c.log" mock_bin="$TMPDIR/mock_c" shim_bin="$TMPDIR/shim_c"
     : > "$meta_log"
     make_mock_multica "$mock_bin" "$meta_log"
@@ -283,24 +288,14 @@ test_unresolvable_default_degrades_safely() {
     wb_sha_before=$(cd "$work" && git rev-parse "origin/shared/SEE-1525")
 
     local out rc hint
-    out=$(run_align "$lib" "$work" "shared/SEE-1525" "C_SUCCESS" "C_REBASE_FAIL" "$mock_bin" "$shim_bin")
+    out=$(run_align "$lib" "$work" "shared/SEE-1525" "C_SUCCESS" "$mock_bin" "$shim_bin")
     rc=$?
     hint=$(jq_context "$out")
 
-    if [ "$rc" -eq 0 ]; then
-        pass "exit 0 (recoverable degrade)"
+    if [ "$rc" -eq 0 ] && echo "$hint" | grep -q "C_SUCCESS"; then
+        pass "exit 0 with success hint"
     else
-        fail "expected exit 0; rc=$rc hint='$hint'"
-    fi
-    if echo "$out" | grep -q "无法解析 origin 默认分支"; then
-        pass "readable skip hint emitted"
-    else
-        fail "expected 无法解析 origin 默认分支 hint; hint='$hint' out='$out'"
-    fi
-    if echo "$out" | grep -q "C_REBASE_FAIL"; then
-        fail "conflict hint emitted despite unresolvable default (misread as conflict)"
-    else
-        pass "no conflict hint"
+        fail "expected exit 0 + C_SUCCESS; rc=$rc hint='$hint'"
     fi
     if [ -s "$meta_log" ]; then
         fail "metadata pinned despite unresolvable default: $(cat "$meta_log")"
@@ -311,7 +306,7 @@ test_unresolvable_default_degrades_safely() {
     wb_sha_after=$(cd "$work" && git rev-parse "origin/shared/SEE-1525")
     head_sha=$(cd "$work" && git rev-parse HEAD)
     if [ "$wb_sha_before" = "$wb_sha_after" ]; then
-        pass "origin/shared/SEE-1525 untouched (no rebase against a guessed base)"
+        pass "origin/shared/SEE-1525 untouched"
     else
         fail "shared branch was rewritten: $wb_sha_before -> $wb_sha_after"
     fi
@@ -322,20 +317,21 @@ test_unresolvable_default_degrades_safely() {
     fi
 }
 
-# --- Scenario D: master-default repo unchanged (legacy regression pin) ---
+# --- Scenario D: master-default repo, shared behind master stays untouched ---
 test_master_repo_unchanged() {
-    echo "[D] master-default repo, shared behind master: legacy rebase preserved"
+    echo "[D] master-default repo, shared behind master: §B retired -> wb 不被自动改写"
     local meta_log="$TMPDIR/meta_d.log" mock_bin="$TMPDIR/mock_d"
     : > "$meta_log"
     make_mock_multica "$mock_bin" "$meta_log"
     local lib="$TMPDIR/helper_lib.sh"
     extract_helper_lib "$lib"
-    local work
+    local work wb_before
     work=$(build_fixture "$TMPDIR/d" "KingOfLikes-Godot" "master")
     ensure_shared_branch "$work" "shared/SEE-1008" "master" "m1"   # behind master (m2)
+    wb_before=$(cd "$work" && git rev-parse "origin/shared/SEE-1008")
 
     local out rc hint
-    out=$(run_align "$lib" "$work" "shared/SEE-1008" "D_SUCCESS" "D_REBASE_FAIL" "$mock_bin")
+    out=$(run_align "$lib" "$work" "shared/SEE-1008" "D_SUCCESS" "$mock_bin")
     rc=$?
     hint=$(jq_context "$out")
 
@@ -344,10 +340,10 @@ test_master_repo_unchanged() {
     else
         fail "expected exit 0 + D_SUCCESS; rc=$rc hint='$hint'"
     fi
-    if (cd "$work" && git merge-base --is-ancestor "origin/master" "origin/shared/SEE-1008"); then
-        pass "origin/shared/SEE-1008 still rebased onto origin/master"
+    if [ "$(cd "$work" && git rev-parse "origin/shared/SEE-1008")" = "$wb_before" ]; then
+        pass "origin/shared/SEE-1008 未被改写（master-default 同样不自动 rebase/merge/force）"
     else
-        fail "master-default §B behavior regressed"
+        fail "§B 残留：master-default 仓 align 自动改写了共享分支"
     fi
 }
 
@@ -378,7 +374,7 @@ echo "============================================="
 
 test_no_hardcoded_rebase_base
 test_main_repo_no_phantom_pin
-test_main_repo_real_rebase
+test_main_repo_shared_behind_untouched
 test_unresolvable_default_degrades_safely
 test_master_repo_unchanged
 

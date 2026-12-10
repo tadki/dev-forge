@@ -1,6 +1,8 @@
 # dev-forge CI 建立排查与配置报告
 
 > 任务：SEE-1445 · 2026-10-21 · 以 GitHub API 实证为准
+>
+> 补注（2026-12-10，SEE-1725）：本文为 2026-10-21 的配置快照，下文原文保留。其后合并约定改为仅 merge commit：仓库级 `allow_merge_commit=true`、`allow_rebase_merge=false`、squash 继续关闭，main ruleset 去掉 `required_linear_history`、`allowed_merge_methods` 仅留 `merge`，必需检查的 strict 保持开启；随 SEE-1725 四仓规则切换生效。现行约定以 `CLAUDE.md` 与远端 ruleset 为准。
 
 ## 1. 排查实证
 

@@ -255,6 +255,8 @@
 | 输出协议 | 终端输出 |
 | env 依赖 | git 凭证、origin 访问 |
 
+> 补注（2026-12-10，SEE-1725）：本节为迁移时基线，表格原文保留。reconcile 脚本现行语义为「merge 默认分支 + 普通推送」，repo-checkout 不再自动 rebase、merge 或 force 共享分支，见 `hooks-implementation-guide.md` §5.1「merge-commit 收尾模型」。
+
 ### 2.11 godot-mcp-launch-path.lib.sh（lib 非注册）
 
 | 维度 | 迁移前基线 |

@@ -108,17 +108,18 @@ ensure_shared_branch() {
 # Invoke align_agent_branch_to_working_branch in a subshell from inside the
 # fixture repo.  Captures exit code and stdout.  The helper function exits 0 on
 # success/hint, so a subshell is mandatory.
+# SEE-1725: the align helper takes 3 args (no §B conflict_msg anymore).
 run_align() {
     local helper_lib="$1"
     local work="$2"
     local repo_arg="$3"
     local wb="$4"
     local success_msg="${5:-SUCCESS}"
-    local rebase_fail_msg="${6:-REBASE_FAIL}"
     (
+        set +u
         source "$helper_lib"
         cd "$work"
-        align_agent_branch_to_working_branch "$repo_arg" "$wb" "$success_msg" "$rebase_fail_msg"
+        align_agent_branch_to_working_branch "$repo_arg" "$wb" "$success_msg"
     )
 }
 
@@ -363,9 +364,9 @@ test_regression_unpushed() {
     pass "unpushed commit protection aborted reset and preserved HEAD"
 }
 
-# --- Regression: shared branch behind master is auto-rebased ---
+# --- Regression: shared branch behind master is NOT auto-rewritten (SEE-1725) ---
 test_regression_behind_master() {
-    echo "[REGRESSION] shared branch behind master is auto-rebased onto master"
+    echo "[REGRESSION] shared branch behind master: §B retired, align leaves wb untouched"
     local new_lib="$TMPDIR/helper_lib.sh"
     extract_helper_lib "$new_lib"
 
@@ -374,8 +375,11 @@ test_regression_behind_master() {
     # shared at m1, master at m2 -> shared is behind master
     ensure_shared_branch "$work" "shared/SEE-1008" "m1"
 
+    local wb_before
+    wb_before=$(cd "$work" && git rev-parse "origin/shared/SEE-1008")
+
     local out rc
-    out=$(run_align "$new_lib" "$work" "$work" "shared/SEE-1008" "RBEHIND_SUCCESS" "RBEHIND_REBASE_FAIL")
+    out=$(run_align "$new_lib" "$work" "$work" "shared/SEE-1008" "RBEHIND_SUCCESS")
     rc=$?
 
     if [ "$rc" -ne 0 ]; then
@@ -384,16 +388,16 @@ test_regression_behind_master() {
     if ! echo "$out" | grep -q "RBEHIND_SUCCESS"; then
         fail "success hint missing; out=$(jq_context "$out")"; return
     fi
-    if (cd "$work" && git merge-base --is-ancestor origin/master "origin/shared/SEE-1008"); then
-        pass "origin/shared/SEE-1008 now contains origin/master"
+    if [ "$(cd "$work" && git rev-parse "origin/shared/SEE-1008")" = "$wb_before" ]; then
+        pass "origin/shared/SEE-1008 untouched (开发中不跟 master，无自动 rebase/merge/force)"
     else
-        fail "auto-rebase did not advance shared branch to contain master"
+        fail "auto rebase/merge/force 残留：共享分支被自动改写"
     fi
     local head_sha upstream_sha
     head_sha=$(cd "$work" && git rev-parse HEAD)
     upstream_sha=$(cd "$work" && git rev-parse "origin/shared/SEE-1008")
     if [ "$head_sha" = "$upstream_sha" ]; then
-        pass "HEAD aligned to rebased origin/shared/SEE-1008"
+        pass "HEAD aligned to origin/shared/SEE-1008"
     else
         fail "HEAD not aligned: HEAD=$head_sha origin/shared/SEE-1008=$upstream_sha"
     fi
