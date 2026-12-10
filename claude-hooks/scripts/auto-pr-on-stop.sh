@@ -349,14 +349,16 @@ if [ "$NEEDS_PUSH" = "true" ]; then
   set -e
 
   if [ $PUSH_EXIT -ne 0 ] && [ -n "$WORKING_BRANCH" ]; then
-    # Retry with rebase for shared branch
+    # Retry by merging the shared branch (SEE-1725 merge-commit model — the
+    # push was rejected non-FF because another agent advanced it; never rebase
+    # a shared branch). On merge conflict: abort and report the failure.
     set +e
     git fetch origin >/dev/null 2>&1
-    if git rebase "origin/${WORKING_BRANCH}" >/dev/null 2>&1; then
+    if git merge --no-edit "origin/${WORKING_BRANCH}" >/dev/null 2>&1; then
       git push origin "$PUSH_TARGET" >/dev/null 2>&1
       PUSH_EXIT=$?
     else
-      git rebase --abort >/dev/null 2>&1 || true
+      git merge --abort >/dev/null 2>&1 || true
       PUSH_EXIT=1
     fi
     set -e
