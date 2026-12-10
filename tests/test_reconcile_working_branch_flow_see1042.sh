@@ -1,7 +1,8 @@
 #!/bin/bash
 # test_reconcile_working_branch_flow_see1042.sh
 # QA test for SEE-1042: verify reconcile-working-branch.sh behavior on
-# happy path, rebase conflict, and lease-race scenarios.
+# happy path, merge conflict, and push-race scenarios.
+# SEE-1725: reconcile 改为 merge + 普通推送（无 rebase、无 force/lease）。
 #
 # This test creates a temporary local bare "origin" plus clones to simulate the
 # shared working-branch environment without touching the real remote.
@@ -119,9 +120,9 @@ fi
 
 rm -rf "$TMP_DIR"
 
-# --- Conflict path: rebase conflict → exit 1, branch retained, --continue recovers ---
+# --- Conflict path: merge conflict → exit 1, branch retained, --continue recovers ---
 echo ""
-echo "--- Rebase conflict + --continue recovery ---"
+echo "--- Merge conflict + --continue recovery ---"
 TMP_DIR=$(mktemp -d /tmp/reconcile-see1042.XXXXXX)
 prepare_origin "$TMP_DIR"
 clone_wt "$TMP_DIR/origin.git" "$TMP_DIR/clone-a"
@@ -139,10 +140,10 @@ clone_wt "$TMP_DIR/origin.git" "$TMP_DIR/clone-a"
     git push origin HEAD:refs/heads/"$WORKING_BRANCH" >/dev/null 2>&1
 )
 
-# Normal run hits the conflict → must exit 1 (rebase conflict, branch retained).
+# Normal run hits the conflict → must exit 1 (merge conflict, branch retained).
 run_reconcile "$TMP_DIR/clone-a" >/dev/null 2>&1; code=$?
 if [ "$code" -eq 1 ]; then
-    pass "conflict: reconcile exits 1 on rebase conflict"
+    pass "conflict: reconcile exits 1 on merge conflict"
 else
     fail "conflict: expected exit 1 (got $code)"
 fi
@@ -156,17 +157,18 @@ else
     fail "conflict: reconcile branch missing"
 fi
 
-# Resolve the conflict on the reconcile branch, then drive --continue to finish.
+# Resolve the conflict on the reconcile branch (complete the merge), then drive
+# --continue to finish with a plain push.
 (
     cd "$TMP_DIR/clone-a" || exit 1
     git checkout "$RECONCILE_BRANCH" >/dev/null 2>&1
     printf "line one\nline two\n" > conflict.txt
     git add conflict.txt
-    GIT_EDITOR=true git rebase --continue >/dev/null 2>&1
+    GIT_EDITOR=true git merge --continue >/dev/null 2>&1
 )
 run_reconcile_with "$TMP_DIR/clone-a" --continue "$WORKING_BRANCH" >/dev/null 2>&1; code=$?
 if [ "$code" -eq 0 ]; then
-    pass "--continue: exits 0 after conflict resolution + lease push"
+    pass "--continue: exits 0 after conflict resolution + plain push"
 else
     fail "--continue: expected exit 0 (got $code)"
 fi
@@ -192,9 +194,9 @@ fi
 
 rm -rf "$TMP_DIR"
 
-# --- Rerun safety: re-running normal mode during an in-progress rebase does not clobber ---
+# --- Rerun safety: re-running normal mode during an in-progress merge does not clobber ---
 echo ""
-echo "--- Reentry safety (in-progress rebase) ---"
+echo "--- Reentry safety (in-progress merge) ---"
 TMP_DIR=$(mktemp -d /tmp/reconcile-see1042.XXXXXX)
 prepare_origin "$TMP_DIR"
 clone_wt "$TMP_DIR/origin.git" "$TMP_DIR/clone-a"
@@ -211,15 +213,15 @@ clone_wt "$TMP_DIR/origin.git" "$TMP_DIR/clone-a"
     git commit -m "wb adds conflict.txt" >/dev/null 2>&1
     git push origin HEAD:refs/heads/"$WORKING_BRANCH" >/dev/null 2>&1
 )
-# First run leaves reconcile/<wb> mid-rebase.
+# First run leaves reconcile/<wb> mid-merge.
 run_reconcile "$TMP_DIR/clone-a" >/dev/null 2>&1 || true
 # A second normal run must NOT branch -D the in-progress branch — it exits 1
 # (still in conflict) and keeps the branch so human resolution is preserved.
 run_reconcile "$TMP_DIR/clone-a" >/dev/null 2>&1; code=$?
 if [ "$code" -eq 1 ]; then
-    pass "reentry: second normal run exits 1 (does not clobber in-progress rebase)"
+    pass "reentry: second normal run exits 1 (does not clobber in-progress merge)"
 else
-    fail "reentry: expected exit 1 on rerun during rebase (got $code)"
+    fail "reentry: expected exit 1 on rerun during merge (got $code)"
 fi
 if (
     cd "$TMP_DIR/clone-a" || exit 1
@@ -232,10 +234,10 @@ fi
 
 rm -rf "$TMP_DIR"
 
-# --- Lease-race path: first reconciler fails lease when another commit lands during reconcile ---
-# This triggers exit 2 (lease lost), not exit 1 (conflict), and is rerunnable.
+# --- Push-race path: another commit lands on <wb> while reconciling; the plain
+# push is rejected non-FF (exit 2), and the script is rerunnable (SEE-1725). ---
 echo ""
-echo "--- Lease race ---"
+echo "--- Push race (non-FF rejection) ---"
 TMP_DIR=$(mktemp -d /tmp/reconcile-see1042.XXXXXX)
 prepare_origin "$TMP_DIR"
 clone_wt "$TMP_DIR/origin.git" "$TMP_DIR/clone-a"
@@ -275,9 +277,9 @@ EOF
 
 run_reconcile "$TMP_DIR/clone-a" >/dev/null 2>&1; code=$?
 if [ "$code" -eq 2 ]; then
-    pass "lease race: reconcile exits 2 (lease lost)"
+    pass "push race: reconcile exits 2 (plain push rejected non-FF)"
 else
-    fail "lease race: expected exit 2 (got $code)"
+    fail "push race: expected exit 2 (got $code)"
 fi
 
 rm -rf "$TMP_DIR"
