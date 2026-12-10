@@ -18,10 +18,11 @@ HELPER_LIB=""
 
 WB="shared/SEE-948"
 
-# --- Extract the helper library from the feature/SEE-954 hook script ---
-# SEE-954 moved the per-tool-call rebase into align_agent_branch_to_working_branch
-# (the §B auto-rebase block), so the function body grew past the old SEE-948
-# line range. We now capture from `output_hint()` through the end of
+# --- Extract the helper library from the live hook script ---
+# SEE-954 moved the per-tool-call rebase into align_agent_branch_to_working_branch;
+# SEE-1725 then RETIRED §B entirely — the align helper no longer rebases, merges,
+# or force-pushes the shared branch. The function body still spans past the old
+# SEE-948 line range, so we capture from `output_hint()` through the end of
 # `align_agent_branch_to_working_branch` (i.e. up to — but not including —
 # `try_auto_create_shared_branch`) by locating that boundary dynamically,
 # instead of hard-coding line numbers.
@@ -128,11 +129,11 @@ build_fixture() {
 run_align() {
     local work="$1"
     local success_msg="${2:-SUCCESS}"
-    local rebase_fail_msg="${3:-REBASE_FAIL}"
     (
+        set +u
         source "$HELPER_LIB"
         cd "$work"
-        align_agent_branch_to_working_branch "$work" "$WB" "$success_msg" "$rebase_fail_msg"
+        align_agent_branch_to_working_branch "$work" "$WB" "$success_msg"
     )
 }
 
@@ -145,7 +146,7 @@ git_state() {
 # --- Test Cases ---
 
 test_t01_fresh_clean_success() {
-    echo "[T01] fresh checkout, clean tree, wb on remote -> upstream set + rebase success"
+    echo "[T01] fresh checkout, clean tree, wb on remote -> upstream set + align success"
     local work
     work=$(build_fixture "$TMPDIR/t01")
     local out rc
@@ -196,7 +197,7 @@ test_t03_upstream_origin_master_switches() {
 }
 
 test_t04_dirty_no_unpushed() {
-    echo "[T04] dirty tree, no unpushed commits -> stash/reset/rebase/pop success"
+    echo "[T04] dirty tree, no unpushed commits -> stash/reset/pop success"
     local work
     work=$(build_fixture "$TMPDIR/t04")
     # dirty change, but no commit
@@ -210,7 +211,7 @@ test_t04_dirty_no_unpushed() {
     if ! grep -q "agent_uncommitted" "$work/f.txt"; then
         fail "uncommitted change was not restored"; return
     fi
-    pass "dirty change stashed, restored after rebase"
+    pass "dirty change stashed, restored after reset"
 }
 
 test_t05_dirty_with_unpushed() {
@@ -236,8 +237,10 @@ test_t05_dirty_with_unpushed() {
     if (cd "$work" && git diff-index --quiet HEAD --); then
         fail "dirty tree was stashed despite protection firing"; return
     fi
-    # commit preserved
-    if ! (cd "$work" && git log --oneline | grep -q "agent_wip"); then
+    # commit preserved（先捕获再匹配：pipefail 下 grep -q 早退会以 SIGPIPE 假红）
+    local log_t05
+    log_t05=$(cd "$work" && git log --oneline)
+    if ! printf '%s' "$log_t05" | grep -q "agent_wip"; then
         fail "agent commit lost"; return
     fi
     pass "protection fired and dirty tree + commit preserved"
@@ -253,7 +256,7 @@ test_t06_clean_with_unpushed_and_ab() {
     git commit -qm "agent_wip"
 
     local out rc
-    out=$(run_align "$work" "OK" "FAIL"); rc=$?
+    out=$(run_align "$work" "OK"); rc=$?
 
     if [ "$rc" -ne 0 ]; then fail "expected exit 0, got $rc"; return; fi
     local ctx
@@ -261,7 +264,9 @@ test_t06_clean_with_unpushed_and_ab() {
     if ! echo "$ctx" | grep -q "本地未推送 commit 保护"; then
         fail "expected unpushed protection hint, got: $ctx"; return
     fi
-    if ! (cd "$work" && git log --oneline | grep -q "agent_wip"); then
+    local log_t06
+    log_t06=$(cd "$work" && git log --oneline)
+    if ! printf '%s' "$log_t06" | grep -q "agent_wip"; then
         fail "agent commit lost despite protection"; return
     fi
 
@@ -273,8 +278,9 @@ test_t06_clean_with_unpushed_and_ab() {
     git add agent_file.txt
     git commit -qm "agent_wip"
     git reset --hard "origin/${WB}" >/dev/null 2>&1 || true
-    git rebase origin/master >/dev/null 2>&1 || true
-    if (cd "$work_old" && git log --oneline | grep -q "agent_wip"); then
+    local log_old
+    log_old=$(git log --oneline)
+    if printf '%s' "$log_old" | grep -q "agent_wip"; then
         warn "old behavior unexpectedly preserved the commit; A/B contrast weakened"
     fi
 
@@ -288,8 +294,8 @@ test_t07_stash_pop_conflict() {
     # Advance master to m3 with a conflicting f.txt line2 (line2 differs from
     # the agent's pending change). agent/revy stays at m2 (build_fixture left it
     # there), so the agent's dirty change is stashed relative to m2; after
-    # reset-to-wb(m1) + rebase onto m3, popping that stash 3-way-merges against
-    # a different line2 => conflict.
+    # reset-to-wb(m1), popping that stash 3-way-merges a delete-vs-modify on
+    # line2 against wb's content => conflict (no §B involved, SEE-1725).
     git -C "$work" checkout -q master
     printf 'line1\nmaster_line2_m3\n' > "$work/f.txt"
     git -C "$work" add f.txt
@@ -314,12 +320,12 @@ test_t07_stash_pop_conflict() {
     pass "stash pop conflict detected and hinted"
 }
 
-test_t08_rebase_conflict() {
-    echo "[T08] rebase origin/master conflict -> rebase-fail hint, abort restores state"
+test_t08_divergent_history_untouched() {
+    echo "[T08] wb/master 分叉 -> §B 已退役：align 不在 wb 上做 rebase/merge/force"
     local work
     work=$(build_fixture "$TMPDIR/t08")
     cd "$work"
-    # master and wb diverge on the same line -> rebase conflict
+    # wb 与 master 在同一行分叉（原 §B 会 rebase 冲突的形态）
     git checkout -q "$WB"
     echo "wb_line2" > f.txt
     git add f.txt
@@ -332,20 +338,29 @@ test_t08_rebase_conflict() {
     git push -q origin master
     git checkout -q agent/revy
 
+    local wb_sha_before
+    wb_sha_before=$(git rev-parse "origin/$WB")
+
     local out rc
-    out=$(run_align "$work" "OK" "REBASE_CONFLICT"); rc=$?
+    out=$(run_align "$work" "OK"); rc=$?
 
     if [ "$rc" -ne 0 ]; then fail "expected exit 0, got $rc"; return; fi
     local ctx
     ctx=$(jq_context "$out")
-    if ! echo "$ctx" | grep -q "REBASE_CONFLICT"; then
-        fail "expected rebase-fail message, got: $ctx"; return
+    if ! echo "$ctx" | grep -q "OK"; then
+        fail "expected success hint (no conflict path), got: $ctx"; return
     fi
-    # rebase must have been aborted: no rebase state dir remains
-    if [ -d "$work/.git/rebase-merge" ] || [ -d "$work/.git/rebase-apply" ]; then
-        fail "rebase still in progress"; return
+    if [ "$(git rev-parse "origin/$WB")" != "$wb_sha_before" ]; then
+        fail "origin/$WB 被自动改写（rebase/merge/force 应已退役）"; return
     fi
-    pass "rebase conflict hinted and aborted"
+    if [ -d "$work/.git/rebase-merge" ] || [ -d "$work/.git/rebase-apply" ] \
+       || [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]; then
+        fail "align 后仍有 rebase/merge 进行中"; return
+    fi
+    if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$WB")" ]; then
+        fail "HEAD 未对齐 origin/$WB"; return
+    fi
+    pass "wb 未被改写，HEAD 对齐 origin/$WB，无 rebase/merge 状态"
 }
 
 test_t09_remote_wb_missing() {
@@ -453,7 +468,7 @@ main() {
     test_t05_dirty_with_unpushed
     test_t06_clean_with_unpushed_and_ab
     test_t07_stash_pop_conflict
-    test_t08_rebase_conflict
+    test_t08_divergent_history_untouched
     test_t09_remote_wb_missing
     test_t14_detached_head
     test_t15_preexisting_stash_untouched

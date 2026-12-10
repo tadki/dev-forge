@@ -103,7 +103,7 @@ run_align() {
         export GIT_CONFIG_VALUE_0=always
         source "$helper_lib"
         cd "$work" || exit 1
-        align_agent_branch_to_working_branch "$work" "$wb" "SUCCESS" "REBASE_FAIL"
+        align_agent_branch_to_working_branch "$work" "$wb" "SUCCESS"
     ) 2>&1
 }
 
@@ -329,7 +329,7 @@ OUT_E=$(
     export PATH="$SHIM_E:$PATH"
     source "$HELPER_LIB"
     cd "$WORK_E" || exit 1
-    align_agent_branch_to_working_branch "$WORK_E" "shared/qa1694" "SUCCESS" "REBASE_FAIL"
+    align_agent_branch_to_working_branch "$WORK_E" "shared/qa1694" "SUCCESS"
 ) 2>&1
 RC_E=$?
 [ "$RC_E" = "0" ] && pass "E: align rc=0 (recoverable stop)" || fail "E: align rc=$RC_E"

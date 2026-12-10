@@ -13,8 +13,7 @@
 #      network or a racing subprocess can never block CC indefinitely. On
 #      timeout the op fails soft and the existing fallback paths take over.
 GIT_FETCH_TIMEOUT=30      # git fetch / ls-remote against origin
-GIT_PUSH_TIMEOUT=45       # git push (force-with-lease, shared-branch create)
-GIT_REBASE_TIMEOUT=60     # §B auto-rebase (worktree add + rebase origin/<default>)
+GIT_PUSH_TIMEOUT=45       # git push (shared-branch create)
 MULTICA_CLI_TIMEOUT=20    # multica issue / agent / metadata CLI calls
 REPO_CHECKOUT_TIMEOUT=120 # multica repo checkout (full clone can be large)
 MARKER_FRESH_SECS=600     # treat .cc-aligned-* marker as valid for 10 min
@@ -229,11 +228,12 @@ is_worktree_dirty() {
 }
 
 # List agent-produced commits that would be lost on reset: between upstream_ref
-# and HEAD, excluding anything already on the origin default branch. In the
-# SEE-954 model origin/<working_branch> already contains the default branch
-# (via the §B auto-rebase below), so `--not origin/<default>` never hides real
-# agent commits and keeps a freshly aligned checkout — whose HEAD is an
-# ancestor of the default branch — from falsely tripping the protection.
+# and HEAD, excluding anything already on the origin default branch. Under the
+# merge-commit wrap-up model (SEE-1725) origin/<working_branch> no longer
+# auto-contains the default branch, but the exclusion is unchanged: a commit
+# already merged into the default branch is safe there and its content returns
+# at wrap-up when the branch merges the default branch — it must not read as
+# "unpushed work about to be lost".
 # default_branch empty (unresolvable, SEE-1525) → exclude nothing: the guard
 # may then over-block on an already-merged commit (safe direction) but never
 # silently under-protects.
@@ -247,14 +247,13 @@ list_unpushed_commits() {
     fi
 }
 
-# Resolve origin's default branch per-repo (SEE-1525 §B fix): §B, the unpushed
-# guard, and recovery hints must never hardcode a branch name (dev-forge
-# defaults to main; master-default repos keep identical behavior). Resolution
-# chain: origin/HEAD symref → ls-remote --symref → empty. Empty (unresolvable —
-# origin/HEAD absent AND ls-remote unreachable/unborn) ⇒ callers degrade
-# safely: §B skips with a readable hint (no rebase against a guessed ref, no
-# phantom blocked_reason pinning), the unpushed guard excludes nothing
-# (over-block beats silent under-protection).
+# Resolve origin's default branch per-repo (SEE-1525): the unpushed guard must
+# never hardcode a branch name (dev-forge defaults to main; master-default
+# repos keep identical behavior). Resolution chain: origin/HEAD symref →
+# ls-remote --symref → empty. Empty (unresolvable — origin/HEAD absent AND
+# ls-remote unreachable/unborn) ⇒ the unpushed guard excludes nothing
+# (over-block beats silent under-protection). §B (which formerly consumed this
+# for its rebase base) was retired by SEE-1725.
 resolve_origin_default_branch() {
     local default_branch=""
     default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
@@ -312,25 +311,21 @@ yield_materialized_gitlinks_for_reset() {
 # source of truth for the A/B/C entry points (Refacty §3, Revy R8), so the
 # race/early-exit path inherits the same protection as the main path (Revy E8).
 #
-# SEE-954: the per-SessionStart rebase against the origin default branch is
-# gone (folded into §B). §B auto-rebase advances origin/<working_branch> to
-# contain the origin default
-# branch (first-agent-wins via --force-with-lease; base resolved per-repo —
-# SEE-1525) before the reset below, so the agent branch picks it up
-# transitively and the per-tool-call rebase hook is no longer needed. On
-# conflict it aborts, pins blocked_reason/waiting_on metadata for Leader,
-# emits conflict_msg, and falls through — the agent keeps working on the
-# (unchanged) origin/<working_branch> until Leader reconciles. When the
-# default branch cannot be resolved, §B skips explicitly (SEE-1525).
+# SEE-1725 (merge-commit wrap-up model): the §B auto-rebase is RETIRED — the
+# session hook never rebases, merges, or force-pushes the shared branch. The
+# developer follows only the branch's own base during development; the default
+# branch is integrated once at wrap-up (merge + normal push, see
+# scripts/reconcile-working-branch.sh). This function therefore only aligns the
+# agent worktree to the current origin/<working_branch> (reset), with the
+# unpushed-commit and dirty-worktree protections unchanged.
 #
 # Internal order:
 #   fetch → remote-exists → detached guard → default-branch resolve → unpushed guard
-#   → §B auto-rebase origin/<default> (first-agent-wins) → dirty stash → reset
-#   → set upstream → stash pop → touch .cc-aligned marker → success → exit 0
+#   → dirty stash → reset → set upstream → stash pop → touch .cc-aligned marker
+#   → success → exit 0
 #
-# success_msg / conflict_msg are supplied by the caller so each entry point
-# keeps its existing user-facing wording (Revy R6). conflict_msg is emitted when
-# the §B auto-rebase hits a merge conflict (Leader reconcile required).
+# success_msg is supplied by the caller so each entry point keeps its existing
+# user-facing wording (Revy R6).
 #
 # Return contract:
 #   - exit 0 on success or any recoverable stop-with-hint state (detached HEAD,
@@ -343,7 +338,6 @@ align_agent_branch_to_working_branch() {
     local repo_dir="$1"
     local working_branch="$2"
     local success_msg="$3"
-    local conflict_msg="$4"
     local desired_upstream="origin/${working_branch}"
     local abs_repo_dir
 
@@ -367,8 +361,8 @@ align_agent_branch_to_working_branch() {
     # can fall back (R9 network-vs-missing distinction is the caller's job).
     timeout "$GIT_FETCH_TIMEOUT" git fetch origin "refs/heads/${working_branch}" >/dev/null 2>&1 || return 1
 
-    # Resolve origin's default branch once per dispatch (SEE-1525) — §B base,
-    # unpushed-guard exclusion, and hints all consume this single resolution.
+    # Resolve origin's default branch once per dispatch (SEE-1525) — the
+    # unpushed-guard exclusion consumes this single resolution.
     local default_branch
     default_branch=$(resolve_origin_default_branch)
 
@@ -401,54 +395,10 @@ ${unpushed}
     # did not create — auto_stashed tracks only our own.
     git stash list >/dev/null 2>&1 || true
 
-    # §B auto-rebase the origin default branch onto the shared working branch
-    # (SEE-954). Advances origin/<working_branch> to contain origin/<default>
-    # BEFORE the reset, so the agent branch picks it up transitively and the
-    # per-tool-call rebase hook is no longer needed. Runs in an isolated
-    # worktree so the agent's worktree (possibly dirty, not yet stashed) is
-    # never touched. Idempotent: skipped when origin/<default> is already an
-    # ancestor of origin/<working_branch>. The base is resolved per-repo
-    # (default_branch above — SEE-1525); when unresolvable, §B skips with a
-    # readable reason: no rebase against a guessed ref and NO blocked_reason
-    # pinning (the old hardcoded default-branch name produced exactly those
-    # phantom pins on main-default repos). On a real conflict: abort, pin
-    # blocked_reason/waiting_on metadata for Leader, emit conflict_msg, and
-    # fall through — the reset below aligns the agent to the (unchanged)
-    # origin/<working_branch> until Leader reconciles.
-    if [ -z "$default_branch" ]; then
-        output_hint "[repo-checkout] §B 跳过：无法解析 origin 默认分支（origin/HEAD 缺失且 ls-remote 不可达或结果未在本地）。不对猜测基准 rebase、不钉 blocked 元数据；本地分支仍对齐 origin/${working_branch}。当前仓库： $repo_dir"
-    elif ! git merge-base --is-ancestor "origin/${default_branch}" "$desired_upstream" 2>/dev/null; then
-        local _issue_id wb_old_sha rebase_tmp_branch rebase_wt
-        wb_old_sha=$(git rev-parse "$desired_upstream" 2>/dev/null || true)
-        rebase_tmp_branch="cc-rebase-${working_branch//\//-}"
-        rebase_wt="${TEMP:-/tmp}/cc-rebase-wt.$$"
-        [ -e "$rebase_wt" ] && rm -rf "$rebase_wt" 2>/dev/null || true
-        if [ -n "$wb_old_sha" ] && timeout "$GIT_REBASE_TIMEOUT" git worktree add -b "$rebase_tmp_branch" "$rebase_wt" "$desired_upstream" >/dev/null 2>&1; then
-            if timeout "$GIT_REBASE_TIMEOUT" git -C "$rebase_wt" rebase "origin/${default_branch}" >/dev/null 2>&1; then
-                # first-agent-wins: the explicit lease is the lock. A losing
-                # agent's push is rejected silently and origin/<wb> still ends
-                # up containing master — safe either way.
-                timeout "$GIT_PUSH_TIMEOUT" git -C "$rebase_wt" push --force-with-lease="${working_branch}:${wb_old_sha}" \
-                    origin "${rebase_tmp_branch}:refs/heads/${working_branch}" >/dev/null 2>&1 || true
-            else
-                git -C "$rebase_wt" rebase --abort >/dev/null 2>&1 || true
-                _issue_id=$(resolve_issue_id)
-                if [ -n "$_issue_id" ]; then
-                    timeout "$MULTICA_CLI_TIMEOUT" multica issue metadata set "$_issue_id" --key blocked_reason \
-                        --value "auto-rebase-conflict-${working_branch}" >/dev/null 2>&1 || true
-                    timeout "$MULTICA_CLI_TIMEOUT" multica issue metadata set "$_issue_id" --key waiting_on \
-                        --value "leader-reconcile" >/dev/null 2>&1 || true
-                fi
-                output_hint "${conflict_msg}"
-            fi
-            git worktree remove --force "$rebase_wt" >/dev/null 2>&1 || true
-            git branch -D "$rebase_tmp_branch" >/dev/null 2>&1 || true
-            # Refresh origin/<working_branch> so the reset below uses the new tip
-            # (no-op when the push lost the lease or the rebase conflicted).
-            timeout "$GIT_FETCH_TIMEOUT" git fetch origin "refs/heads/${working_branch}" >/dev/null 2>&1 || true
-        fi
-    fi
-
+    # §B auto-rebase retired by SEE-1725: the session hook never rebases,
+    # merges, or force-pushes the shared branch. The agent worktree is aligned
+    # to the (unchanged) origin/<working_branch> by the reset below; the default
+    # branch is integrated once at wrap-up (reconcile-working-branch.sh).
     local needs_reset=false auto_stashed=false
     if [ "$(git rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "${desired_upstream}" 2>/dev/null)" ]; then
         needs_reset=true
@@ -492,13 +442,13 @@ ${unpushed}
     fi
 
     # Restore the agent's working-tree changes on top of the aligned HEAD.
-    # (SEE-954: master is already merged into origin/<working_branch> via the
-    # §B auto-rebase above, so no per-SessionStart rebase runs here.)
+    # (SEE-1725: the session hook performs no rebase/merge — master is only
+    # integrated at wrap-up, so no per-SessionStart rebase runs here.)
     if [ "$auto_stashed" = true ]; then
         if ! git stash pop >/dev/null 2>&1; then
             local conflict_files
             conflict_files=$(git diff --name-only --diff-filter=U 2>/dev/null)
-            output_hint "[repo-checkout] stash pop 冲突：恢复本地改动时发生冲突（upstream 已设置，rebase 已完成）。失败命令： git stash pop。冲突文件：
+            output_hint "[repo-checkout] stash pop 冲突：恢复本地改动时发生冲突（upstream 已设置）。失败命令： git stash pop。冲突文件：
 ${conflict_files}
 下一步：
   1) 查看状态： git status
@@ -712,19 +662,14 @@ try_auto_create_shared_branch() {
     # If working_branch already set by another agent, try to reset to it
     working_branch=$(resolve_working_branch_from_metadata "$issue_id")
     if [ -n "$working_branch" ]; then
-        # SEE-1525: recovery hints / conflict wording reference the resolved
-        # default branch, never a hardcoded name.
-        local default_branch
-        default_branch=$(cd "$repo_dir" 2>/dev/null && resolve_origin_default_branch || true)
         align_agent_branch_to_working_branch "$repo_dir" "$working_branch" \
             "已成功将本 issue 的 working branch checkout 到 ${working_branch}。如需进行代码工作或探索，请 cd 到 '$repo_dir'。严禁直接修改本地 main repo，除非有 owner 命令。推送到共享分支：git push origin HEAD:refs/heads/${working_branch}。push-guard 钩子会自动验证 push 目标分支正确性。" \
-            "本 issue 的 working branch ${working_branch} auto-rebase origin 默认分支冲突，已通知 Leader reconcile（脚本：bash .dev/scripts/reconcile-working-branch.sh ${working_branch}）。agent 暂时继续基于旧 origin/${working_branch} 工作。如需进行代码工作或探索，请 cd 到 '$repo_dir'。严禁直接修改本地 main repo，除非有 owner 命令。" \
             || {
                 # helper returned 1: remote branch missing (R10) or reset failed (R9).
                 if ! timeout "$GIT_FETCH_TIMEOUT" git ls-remote --exit-code --heads origin "$working_branch" >/dev/null 2>&1; then
                     output_hint "[repo-checkout] metadata 与远程不一致：issue metadata 的 working_branch 为 ${working_branch}，但远程不存在该分支。请 Owner 确认 metadata，或手动创建：git push origin HEAD:refs/heads/${working_branch}。不要直接 push 到 origin 默认分支。当前仓库： $repo_dir"
                 else
-                    output_hint "本 issue 已设置 working branch ${working_branch}，但本地 reset 失败。请尝试手动执行：git fetch origin && git reset --hard origin/${working_branch} && git rebase origin/${default_branch:-HEAD}"
+                    output_hint "本 issue 已设置 working branch ${working_branch}，但本地 reset 失败。请尝试手动执行：git fetch origin && git reset --hard origin/${working_branch}"
                 fi
                 exit 0
             }
@@ -751,11 +696,10 @@ try_auto_create_shared_branch() {
     # Write metadata (best effort — if another agent wrote first, that's fine)
     timeout "$MULTICA_CLI_TIMEOUT" multica issue metadata set "$issue_id" --key working_branch --value "$working_branch" >/dev/null 2>&1 || true
 
-    # Reset to shared branch and set upstream. A freshly-created branch == master,
-    # so the §B auto-rebase idempotency guard skips it; master is picked up on a
-    # later align only after master itself advances.
+    # Reset to shared branch and set upstream. A freshly-created branch == master;
+    # under the merge-commit model (SEE-1725) the branch no longer auto-follows
+    # master afterwards.
     align_agent_branch_to_working_branch "$repo_dir" "$working_branch" \
-        "已自动创建共享分支 ${working_branch}（基于 master）。本 issue 的所有 Agent 共享此分支。如需进行代码工作或探索，请 cd 到 '$repo_dir'。严禁直接修改本地 main repo，除非有 owner 命令。" \
         "已自动创建共享分支 ${working_branch}（基于 master）。本 issue 的所有 Agent 共享此分支。如需进行代码工作或探索，请 cd 到 '$repo_dir'。严禁直接修改本地 main repo，除非有 owner 命令。" \
         || {
             output_hint "共享分支 ${working_branch} 已在远程创建，但本地 fetch/reset 失败。请尝试手动执行：git fetch origin && git reset --hard origin/${working_branch}"
@@ -779,7 +723,6 @@ try_shared_branch_reset() {
 
     align_agent_branch_to_working_branch "$repo_dir" "$working_branch" \
         "已成功将本 issue 的 working branch checkout 到 ${working_branch}。如需进行代码工作或探索，请 cd 到 '$repo_dir'。严禁直接修改本地 main repo，除非有 owner 命令。推送到共享分支：git push origin HEAD:refs/heads/${working_branch}。push-guard 钩子会自动验证 push 目标分支正确性。" \
-        "本 issue 的 working branch ${working_branch} auto-rebase master 冲突，已通知 Leader reconcile（脚本：bash .dev/scripts/reconcile-working-branch.sh ${working_branch}）。agent 暂时继续基于旧 origin/${working_branch} 工作。如需进行代码工作或探索，请 cd 到 '$repo_dir'。严禁直接修改本地 main repo，除非有 owner 命令。" \
         || return 1
 }
 
@@ -793,7 +736,7 @@ rm -f "${TEMP:-/tmp}"/.cc-rebase-* 2>/dev/null || true
 # spawned for controlled experiments. Once this repo dir was aligned recently
 # (marker fresh + HEAD still on a branch tracking the working branch upstream),
 # skip the whole network-heavy align flow and exit fast — no fetch, no multica
-# CLI, no rebase. Falls through silently when the marker is stale/absent, the
+# CLI. Falls through silently when the marker is stale/absent, the
 # upstream drifted, or HEAD is detached, so the legitimate first-align path and
 # drift-correction path still run unchanged.
 maybe_early_exit_if_aligned() {

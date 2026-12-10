@@ -102,7 +102,7 @@ run_align() {
         export GIT_CONFIG_VALUE_0=always
         source "$helper_lib"
         cd "$work"
-        align_agent_branch_to_working_branch "$work" "$wb" "SUCCESS" "REBASE_FAIL"
+        align_agent_branch_to_working_branch "$work" "$wb" "SUCCESS"
     ) 2>&1
 }
 
