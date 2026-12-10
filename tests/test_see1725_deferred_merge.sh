@@ -6,6 +6,7 @@
 #   冲突可恢复；auto-pr-on-stop 不再用 rebase 修复远端抢先。
 #
 # 判据（issue §SPEC-102）：
+#   M0 负向对照                           —— git sentinel 真实记录 push/merge（零调用断言有效性的前提，M1）
 #   A1 §B 停用·落后默认分支不被自动合并   —— wb 落后 master（非重叠）→ align 后 wb 不变、零 push
 #   A2 §B 停用·冲突形态不自动处理         —— wb 与 master 冲突分叉 → 无 metadata 钉、无 conflict hint、wb 不变
 #   A3 未推送保护不变                     —— 本地未推送 commit → 保护 hint，commit 保留
@@ -158,10 +159,12 @@ build_align_fixture() {
 
 # run_align <work> <success_msg> <shim_dir>
 run_align() {
-  local work="$1" msg="$2" shim_dir="$3"
+  # $3 = PATH 前缀（git sentinel 与 multica shim 都必须在位——M1：只放 multica
+  # 会使「零 push/rebase/merge」断言因 sentinel 未生效而恒真）
+  local work="$1" msg="$2" path_prefix="$3"
   (
     set +u
-    export PATH="$shim_dir:$PATH"
+    export PATH="$path_prefix:$PATH"
     source "$FIX/helper_lib.sh"
     cd "$work"
     align_agent_branch_to_working_branch "$work" "$WB" "$msg"
@@ -177,6 +180,31 @@ bash -n "$FIX/helper_lib.sh" || { fail "helper lib 提取后有语法错误"; ex
 
 # =========================== A 组：repo-checkout §B 停用 ===========================
 
+section "M0 负向对照：git sentinel 确实记录 push/rebase/merge 调用"
+NEG_SHIM="$FIX/m0-shim"; SENTINEL_NEG="$FIX/m0-sentinel.log"; : > "$SENTINEL_NEG"
+make_git_sentinel "$NEG_SHIM" "$SENTINEL_NEG"
+git init -q --bare -b master "$FIX/m0-origin.git"
+git clone -q "$FIX/m0-origin.git" "$FIX/m0-work"
+(
+  cd "$FIX/m0-work" || exit 1
+  git config user.email m0@see1725d.test; git config user.name M0
+  echo base > base.txt && git add base.txt && git commit -qm m1
+)
+PATH="$NEG_SHIM:$PATH" git -C "$FIX/m0-work" push -q origin master 2>/dev/null
+if grep -qE '^push ' "$SENTINEL_NEG"; then
+  pass "M0a sentinel 记录了 push 调用"
+else
+  fail "M0a sentinel 未记录 push（A1c/A2d 零调用断言不可信）"
+fi
+if PATH="$NEG_SHIM:$PATH" git -C "$FIX/m0-work" merge --no-edit nonexistent-ref >/dev/null 2>&1; then
+  :  # 不应成功；记录与否由下一断言判定
+fi
+if grep -qE '^merge ' "$SENTINEL_NEG"; then
+  pass "M0b sentinel 记录了 merge 调用"
+else
+  fail "M0b sentinel 未记录 merge"
+fi
+
 section "A1 §B 停用：wb 落后 master 不被自动合并（非重叠）"
 WORK_A1=$(build_align_fixture "$FIX/a1" behind)
 SENTINEL_A1="$FIX/a1-sentinel.log"; : > "$SENTINEL_A1"
@@ -184,7 +212,7 @@ GIT_SHIM="$FIX/a1-shim"; make_git_sentinel "$GIT_SHIM" "$SENTINEL_A1"
 MULTICA_SHIM="$FIX/a1-multica"; make_multica_shim "$MULTICA_SHIM" "$WB" "$FIX/a1-metas.log"
 : > "$FIX/a1-metas.log"
 WB_SHA_BEFORE=$(git -C "$WORK_A1" rev-parse "origin/$WB")
-OUT_A1=$(run_align "$WORK_A1" "A1_SUCCESS" "$FIX/a1-multica")
+OUT_A1=$(run_align "$WORK_A1" "A1_SUCCESS" "$GIT_SHIM:$MULTICA_SHIM")
 RC_A1=$?
 if [ "$RC_A1" -eq 0 ]; then
   pass "A1a align exit 0"
@@ -226,7 +254,7 @@ GIT_SHIM2="$FIX/a2-shim"; make_git_sentinel "$GIT_SHIM2" "$SENTINEL_A2"
 MULTICA_SHIM2="$FIX/a2-multica"; make_multica_shim "$MULTICA_SHIM2" "$WB" "$FIX/a2-metas.log"
 : > "$FIX/a2-metas.log"
 WB_SHA_BEFORE2=$(git -C "$WORK_A2" rev-parse "origin/$WB")
-OUT_A2=$(run_align "$WORK_A2" "A2_SUCCESS" "$FIX/a2-multica")
+OUT_A2=$(run_align "$WORK_A2" "A2_SUCCESS" "$GIT_SHIM2:$MULTICA_SHIM2")
 RC_A2=$?
 if [ "$RC_A2" -eq 0 ] && printf '%s' "$OUT_A2" | grep -q "A2_SUCCESS"; then
   pass "A2a exit 0 且发出 success hint（无 conflict hint）"
@@ -244,10 +272,10 @@ if [ -s "$FIX/a2-metas.log" ]; then
 else
   pass "A2c 无 blocked metadata 钉"
 fi
-if grep -qE '^(push|rebase) ' "$SENTINEL_A2"; then
-  fail "A2d 冲突形态出现 push/rebase 调用: $(head -3 "$SENTINEL_A2")"
+if grep -qE '^(push|rebase|merge) ' "$SENTINEL_A2"; then
+  fail "A2d 冲突形态出现 push/rebase/merge 调用: $(head -3 "$SENTINEL_A2")"
 else
-  pass "A2d 冲突形态零 push/rebase 调用"
+  pass "A2d 冲突形态零 push/rebase/merge 调用"
 fi
 
 section "A3 未推送保护不变（回归钉）"
