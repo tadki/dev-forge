@@ -15,14 +15,18 @@ set -euo pipefail
 #   重跑本脚本即可在最新 origin/<wb> 上重新 merge）。
 # --continue: resume after a merge conflict — conclude the merge on the
 #   existing reconcile/<wb> branch（merge 尚未提交则 git commit --no-edit 收尾）
-#   and 普通推送。远端在解决冲突期间被推进时，普通推送按 non-FF 拒绝，
-#   重跑 normal 模式重做合并，任何一方的提交都不会被静默丢弃。
+#   and 普通推送。远端在冲突解决期间被推进时：脚本保留 reconcile/<wb>（含人工
+#   解冲突提交），原地 merge 最新 origin/<wb> 后重推；追赶 merge 再冲突则交
+#   人工解决后再次 --continue，推送仍被拒则重跑 --continue 追赶——人工解冲突
+#   结果全程不丢（H1，SEE-1725 review）。
 #
 # Exit codes (runtime; pre-flight arg errors stay exit 1 per SEE-954):
-#   0  success — <wb> now contains the origin default branch
+#   0  success — <wb> now contains the origin default branch（含追赶合并）
 #   1  merge conflict — reconcile/<wb> retained; resolve there then --continue
-#   2  push rejected (non-FF) — a commit landed on <wb>; rerun this script
-#      (normal mode) to re-merge onto the latest origin/<wb>
+#      （normal 模式：与默认分支冲突；--continue 追赶：与最新 origin/<wb> 冲突）
+#   2  push rejected (non-FF) — normal 模式：分支已清理，重跑本脚本在最新
+#      origin/<wb> 上重新 merge；--continue 模式：分支已保留（含人工解冲突
+#      提交），重跑 --continue 追赶
 #   3  other error — not a repo, fetch/parse/checkout failure, unresolvable
 #      origin default branch (SEE-1525: hard error — never merge a guessed base)
 
@@ -126,13 +130,15 @@ clear_blocked_metadata() {
     fi
 }
 
-# Drop the local reconcile branch (after a failed push so a rerun starts
-# clean). Best-effort: never masks the real exit code.
+# Drop the local reconcile branch (after a successful push so the next run
+# starts clean). Best-effort: never masks the real exit code.
 #
-# Safe in the push-failure (exit 2) paths: the reconcile branch holds only the
-# freshly-merged result; no manual work has happened on it yet (manual conflict
-# resolution only exists in the exit-1 conflict state, which never reaches this
-# cleanup). The next normal run rebuilds it from the latest origin/<wb>.
+# Call-site safety: this cleanup only runs AFTER a successful push, and from
+# the NORMAL mode's push-failure path (exit 2) — where the branch holds only
+# the freshly-merged result and no manual work has happened on it yet. The
+# --continue mode NEVER cleans up on push failure (H1, SEE-1725 review): its
+# branch carries the human-resolved merge commit, so a rejected push keeps the
+# branch and recovers in-script (merge latest origin/<wb>, retry) instead.
 cleanup_reconcile_artifacts() {
     git checkout - >/dev/null 2>&1 || true
     git branch -D "$RECONCILE_BRANCH" >/dev/null 2>&1 || true
@@ -191,9 +197,26 @@ if [ "$CONTINUE_MODE" -eq 1 ]; then
 
     echo "[reconcile] --continue: 普通推送..." >&2
     if ! git push origin "${RECONCILE_BRANCH}:refs/heads/${WORKING_BRANCH}"; then
+        # H1（SEE-1725 review）：走到这里的 reconcile/<wb> 已含人工解冲突的
+        # merge 提交，绝不可 branch -D。按 merge-commit 模型原地追赶：merge
+        # 最新 origin/<wb> 后重试普通推送；再被拒则保留分支交 Leader 重跑
+        # --continue，人工解冲突结果全程不丢。
         echo "[reconcile] push 被拒（non-FF：另一 agent 在冲突解决期间向 ${WORKING_BRANCH} 推送了提交）。" >&2
-        echo "[reconcile] 请重新执行本脚本（不带 --continue），以最新 origin/${WORKING_BRANCH} 重新 merge。" >&2
-        cleanup_reconcile_artifacts
+        echo "[reconcile] --continue: 保留 ${RECONCILE_BRANCH}，merge 最新 origin/${WORKING_BRANCH} 后重试..." >&2
+        git fetch origin >/dev/null 2>&1 || { echo "[reconcile] fetch 失败（${RECONCILE_BRANCH} 与人工解冲突提交已保留）" >&2; exit 3; }
+        if ! git merge --no-edit "origin/${WORKING_BRANCH}"; then
+            echo "[reconcile] 与最新 origin/${WORKING_BRANCH} 的 merge 发生冲突。人工解冲突提交仍保留在 ${RECONCILE_BRANCH}，请在该分支解决、完成 merge 后再次运行：" >&2
+            echo "  bash $0 --continue ${WORKING_BRANCH}" >&2
+            exit 1
+        fi
+        if git push origin "${RECONCILE_BRANCH}:refs/heads/${WORKING_BRANCH}"; then
+            cleanup_reconcile_artifacts
+            clear_blocked_metadata
+            echo "[reconcile] 完成 — ${WORKING_BRANCH} 现在已包含 origin/${DEFAULT_BRANCH:-默认分支} 与抢先提交。" >&2
+            exit 0
+        fi
+        echo "[reconcile] push 再次被拒（远端仍在推进）。人工解冲突提交已保留在 ${RECONCILE_BRANCH}，请重新运行：" >&2
+        echo "  bash $0 --continue ${WORKING_BRANCH}" >&2
         exit 2
     fi
 

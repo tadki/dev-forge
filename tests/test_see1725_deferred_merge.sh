@@ -12,7 +12,10 @@
 #   A4 工作区保护不变                     —— dirty + 无未推送 → reset 后 stash pop 还原
 #   B1 reconcile 收尾 = merge + 普通推送  —— exit 0、wb 含 master、wb tip 双 parent、无 rebase/force
 #   B2 reconcile 冲突可恢复               —— exit 1 → 人工解决 merge → --continue → exit 0（推送无 force）
+#   B2b L1：人工仅 git add 未收尾         —— --continue 由脚本 git commit --no-edit 收尾 → exit 0
 #   B3 reconcile 远端抢先可恢复           —— 普通推送被拒 exit 2 → 重跑 → exit 0
+#   B4 H1：冲突解决后远端抢先             —— --continue 原地追赶 origin/<wb>，人工解冲突提交与 racer 均保留
+#   B4b H1：追赶 merge 再冲突             —— exit 1 分支保留、人工解冲突提交可达，解后 --continue 完成
 #   C1 auto-pr 远端抢先修复改 merge       —— push 失败后 merge 重试成功，wb tip 双 parent，零 rebase
 #
 # 自包含：本地 bare origin + 临时 clone + PATH shim（multica/gh/git sentinel）；
@@ -427,6 +430,55 @@ else
   pass "B2f reconcile 分支已清理"
 fi
 
+section "B2b L1：人工仅 git add 未收尾时，--continue 由脚本 git commit --no-edit 收尾"
+WORK_B2B=$(build_recon_fixture "$FIX/b2b")
+(
+  cd "$WORK_B2B" || exit 1
+  git checkout -q master
+  printf 'line one\n' > conflict.txt && git add conflict.txt && git commit -qm "master conflict"
+  git push -q origin master
+  git checkout -q "$WB"
+  printf 'line two\n' > conflict.txt && git add conflict.txt && git commit -qm "wb conflict"
+  git push -q origin "$WB"
+)
+cd "$WORK_B2B" && bash "$RECONCILE" "$WB" >/dev/null 2>&1; RC_B2B=$?
+cd "$ROOT"
+if [ "$RC_B2B" -eq 1 ]; then
+  pass "B2b1 冲突：reconcile exit 1"
+else
+  fail "B2b1 期望 exit 1（got $RC_B2B）"
+fi
+RECON_B2B="reconcile/${WB//\//-}"
+# 人工解决并 git add，但【不】执行 merge --continue —— merge 仍进行中
+(
+  cd "$WORK_B2B" || exit 1
+  git checkout -q "$RECON_B2B"
+  printf 'line one\nline two\n' > conflict.txt
+  git add conflict.txt
+)
+if ( cd "$WORK_B2B" && [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] ); then
+  pass "B2b2 前置：merge 未收尾（MERGE_HEAD 在位）"
+else
+  fail "B2b2 前置失败：MERGE_HEAD 不在位"
+fi
+( cd "$WORK_B2B" && bash "$RECONCILE" --continue "$WB" >/dev/null 2>&1 ); RC_B2BC=$?
+if [ "$RC_B2BC" -eq 0 ]; then
+  pass "B2b3 脚本 git commit --no-edit 收尾 merge 后 --continue exit 0"
+else
+  fail "B2b3 --continue exit=$RC_B2BC"
+fi
+git -C "$WORK_B2B" fetch -q origin 2>/dev/null
+if git -C "$WORK_B2B" merge-base --is-ancestor "origin/master" "origin/$WB"; then
+  pass "B2b4 origin/<wb> 已含 origin/master"
+else
+  fail "B2b4 origin/<wb> 未含 origin/master"
+fi
+if git -C "$WORK_B2B" rev-parse --verify "$RECON_B2B" >/dev/null 2>&1; then
+  fail "B2b5 reconcile 分支未清理"
+else
+  pass "B2b5 reconcile 分支已清理"
+fi
+
 section "B3 收尾 reconcile 远端抢先可恢复（普通推送被拒 → 重跑成功）"
 WORK_B3=$(build_recon_fixture "$FIX/b3")
 RACER_B3="$FIX/b3-racer"
@@ -494,6 +546,159 @@ if grep -E '^push ' "$SENTINEL_B3" | grep -q -- '--force'; then
   fail "B3d 全程出现 force 推送"
 else
   pass "B3d 全程普通推送（无 --force）"
+fi
+
+section "B4 H1：冲突解决后远端抢先（--continue 原地追赶，人工解冲突结果不丢）"
+WORK_B4=$(build_recon_fixture "$FIX/b4")
+(
+  cd "$WORK_B4" || exit 1
+  git checkout -q master
+  printf 'line one\n' > conflict.txt && git add conflict.txt && git commit -qm "master conflict"
+  git push -q origin master
+  git checkout -q "$WB"
+  printf 'line two\n' > conflict.txt && git add conflict.txt && git commit -qm "wb conflict"
+  git push -q origin "$WB"
+)
+cd "$WORK_B4" && bash "$RECONCILE" "$WB" >/dev/null 2>&1; RC_B4N=$?
+cd "$ROOT"
+if [ "$RC_B4N" -eq 1 ]; then
+  pass "B4a 冲突：normal exit 1"
+else
+  fail "B4a 期望 exit 1（got $RC_B4N）"
+fi
+# racer 在 work 的 wb 冲突推完之后 clone/推送（非冲突文件），模拟冲突解决期间抢先
+RACER_B4="$FIX/b4-racer"
+git clone -q "$FIX/b4/origin.git" "$RACER_B4"
+(
+  cd "$RACER_B4" || exit 1
+  git config user.email racer@see1725d.test
+  git config user.name Racer
+  git checkout -q -t "origin/$WB" >/dev/null 2>&1
+  echo racer > racer.txt && git add racer.txt && git commit -qm "racer commit"
+  git push -q origin "$WB"
+) || { fail "B4a-pre racer 推送失败"; }
+RACER_SHA_B4=$(git -C "$RACER_B4" rev-parse HEAD)
+RECON_B4="reconcile/${WB//\//-}"
+# 人工解冲突并完整收尾 merge
+(
+  cd "$WORK_B4" || exit 1
+  git checkout -q "$RECON_B4"
+  printf 'line one\nline two\n' > conflict.txt
+  git add conflict.txt
+  GIT_EDITOR=true git merge --continue >/dev/null 2>&1
+) || { fail "B4a-pre 人工解冲突收尾失败"; }
+RESOLVED_SHA_B4=$(git -C "$WORK_B4" rev-parse "$RECON_B4")
+SENTINEL_B4="$FIX/b4-sentinel.log"; : > "$SENTINEL_B4"
+GIT_SHIM_B4="$FIX/b4-shim"; make_git_sentinel_nolog "$GIT_SHIM_B4" "$SENTINEL_B4"
+( cd "$WORK_B4" && PATH="$GIT_SHIM_B4:$PATH" bash "$RECONCILE" --continue "$WB" >/dev/null 2>&1 ); RC_B4C=$?
+if [ "$RC_B4C" -eq 0 ]; then
+  pass "B4b 远端抢先下 --continue exit 0（原地追赶 merge + 重推）"
+else
+  fail "B4b --continue exit=$RC_B4C"
+fi
+git -C "$WORK_B4" fetch -q origin 2>/dev/null
+if git -C "$WORK_B4" merge-base --is-ancestor "$RESOLVED_SHA_B4" "origin/$WB"; then
+  pass "B4c 人工解冲突提交保留在 origin/<wb>"
+else
+  fail "B4c 人工解冲突提交丢失（H1 回潮）"
+fi
+if git -C "$WORK_B4" log --format=%H "origin/$WB" | grep -qx "$RACER_SHA_B4"; then
+  pass "B4d racer 提交保留在 origin/<wb>"
+else
+  fail "B4d racer 提交丢失"
+fi
+if git -C "$WORK_B4" merge-base --is-ancestor "origin/master" "origin/$WB"; then
+  pass "B4e origin/<wb> 已含 origin/master"
+else
+  fail "B4e origin/<wb> 未含 origin/master"
+fi
+if git -C "$WORK_B4" rev-parse --verify "$RECON_B4" >/dev/null 2>&1; then
+  fail "B4f 成功后 reconcile 分支未清理"
+else
+  pass "B4f 成功后 reconcile 分支已清理"
+fi
+if grep -E '^push ' "$SENTINEL_B4" | grep -q -- '--force'; then
+  fail "B4g 追赶过程出现 force 推送"
+else
+  pass "B4g 追赶全程普通推送（无 --force）"
+fi
+
+section "B4b H1：追赶 merge 再冲突（exit 1 分支保留，人工解冲突提交可达）"
+WORK_B4B=$(build_recon_fixture "$FIX/b4b")
+(
+  cd "$WORK_B4B" || exit 1
+  git checkout -q master
+  printf 'line one\n' > conflict.txt && git add conflict.txt && git commit -qm "master conflict"
+  git push -q origin master
+  git checkout -q "$WB"
+  printf 'line two\n' > conflict.txt && git add conflict.txt && git commit -qm "wb conflict"
+  git push -q origin "$WB"
+)
+cd "$WORK_B4B" && bash "$RECONCILE" "$WB" >/dev/null 2>&1; RC_B4BN=$?
+cd "$ROOT"
+if [ "$RC_B4BN" -eq 1 ]; then
+  pass "B4b1 冲突：normal exit 1"
+else
+  fail "B4b1 期望 exit 1（got $RC_B4BN）"
+fi
+# racer 推同文件冲突改动（基于 wb conflict tip）
+RACER_B4B="$FIX/b4b-racer"
+git clone -q "$FIX/b4b/origin.git" "$RACER_B4B"
+(
+  cd "$RACER_B4B" || exit 1
+  git config user.email racer@see1725d.test
+  git config user.name Racer
+  git checkout -q -t "origin/$WB" >/dev/null 2>&1
+  printf 'racer line\n' > conflict.txt && git add conflict.txt && git commit -qm "racer conflict"
+  git push -q origin "$WB"
+) || { fail "B4b-pre racer 推送失败"; }
+RACER_SHA_B4B=$(git -C "$RACER_B4B" rev-parse HEAD)
+RECON_B4B="reconcile/${WB//\//-}"
+(
+  cd "$WORK_B4B" || exit 1
+  git checkout -q "$RECON_B4B"
+  printf 'line one\nline two\n' > conflict.txt
+  git add conflict.txt
+  GIT_EDITOR=true git merge --continue >/dev/null 2>&1
+) || { fail "B4b-pre 人工解冲突收尾失败"; }
+RESOLVED_SHA_B4B=$(git -C "$WORK_B4B" rev-parse "$RECON_B4B")
+( cd "$WORK_B4B" && bash "$RECONCILE" --continue "$WB" >/dev/null 2>&1 ); RC_B4BC=$?
+if [ "$RC_B4BC" -eq 1 ]; then
+  pass "B4b2 追赶 merge 与 racer 改动冲突：exit 1"
+else
+  fail "B4b2 期望 exit 1（got $RC_B4BC）"
+fi
+if git -C "$WORK_B4B" rev-parse --verify "$RECON_B4B" >/dev/null 2>&1; then
+  pass "B4b3 reconcile 分支保留"
+else
+  fail "B4b3 reconcile 分支被删（人工结果丢失）"
+fi
+if git -C "$WORK_B4B" merge-base --is-ancestor "$RESOLVED_SHA_B4B" "$RECON_B4B"; then
+  pass "B4b4 人工解冲突提交仍可达"
+else
+  fail "B4b4 人工解冲突提交不可达（H1 回潮）"
+fi
+# 人工解追赶冲突（三方合并结果）并收尾，再次 --continue → 成功
+(
+  cd "$WORK_B4B" || exit 1
+  git checkout -q "$RECON_B4B"
+  printf 'line one\nline two\nracer line\n' > conflict.txt
+  git add conflict.txt
+  GIT_EDITOR=true git merge --continue >/dev/null 2>&1
+) || { fail "B4b-pre2 追赶冲突解决失败"; }
+( cd "$WORK_B4B" && bash "$RECONCILE" --continue "$WB" >/dev/null 2>&1 ); RC_B4BC2=$?
+if [ "$RC_B4BC2" -eq 0 ]; then
+  pass "B4b5 追赶冲突解决后 --continue exit 0"
+else
+  fail "B4b5 --continue exit=$RC_B4BC2"
+fi
+git -C "$WORK_B4B" fetch -q origin 2>/dev/null
+if git -C "$WORK_B4B" merge-base --is-ancestor "$RESOLVED_SHA_B4B" "origin/$WB" \
+   && git -C "$WORK_B4B" log --format=%H "origin/$WB" | grep -qx "$RACER_SHA_B4B" \
+   && git -C "$WORK_B4B" merge-base --is-ancestor "origin/master" "origin/$WB"; then
+  pass "B4b6 origin/<wb> 同时保留人工解冲突提交、racer 提交与 master"
+else
+  fail "B4b6 origin/<wb> 丢失人工解冲突/racer/master 之一"
 fi
 
 # =========================== C 组：auto-pr-on-stop ===========================
