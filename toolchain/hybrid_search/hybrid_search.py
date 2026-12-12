@@ -39,6 +39,7 @@ from typing import Any
 
 DEFAULT_WORKSPACE = "Seed"
 DEFAULT_RRF_K = 60
+DEFAULT_DENSE_TIMEOUT = 30  # seconds; default cap for the grepai dense leg
 
 
 # --------------------------------------------------------------------------- #
@@ -228,21 +229,20 @@ def _fts_query(terms: list[str]) -> str:
     return " OR ".join('"' + t.replace('"', '""') + '"' for t in long)
 
 
-def _fts_candidates(dbpath, terms, project, path, limit) -> list[dict]:
+def _fts_candidates(dbpath, terms, projects, path, limit) -> list[dict]:
     match = _fts_query(terms)
     if not match:
         return []
     conn = _open_db(dbpath)
     sql = ("SELECT chunk_key,file_path,start_line,end_line,project,"
            "bm25(chunks_fts) AS s FROM chunks_fts WHERE chunks_fts MATCH ?")
-    params: list[Any] = [match]
-    if project:
-        sql += " AND project = ?"
-        params.append(project)
     sql += " ORDER BY s ASC"
-    rows = conn.execute(sql, params).fetchall()
-    # FTS5 does not honour LIKE on its (virtual) columns, so the path filter is
-    # applied in Python over the bm25-ordered candidate set.
+    rows = conn.execute(sql, [match]).fetchall()
+    # FTS5 does not honour LIKE / efficient IN on its (virtual) columns, so the
+    # project(s) and path filters are applied in Python over the bm25-ordered set.
+    pset = set(projects) if projects else None
+    if pset:
+        rows = [r for r in rows if r[4] in pset]
     if path:
         rows = [r for r in rows if path in r[1]]
     return [{"file_path": r[1], "start_line": r[2], "end_line": r[3],
@@ -279,40 +279,43 @@ def _run_pg_query_psql(dsn: str, sql: str, params: list) -> list[tuple]:
     return out
 
 
-def _pg_like_candidates(dsn, terms, project, path, limit) -> list[dict]:
+def _pg_like_candidates(dsn, terms, projects, path, limit) -> list[dict]:
     """Substring fallback for terms shorter than a trigram (e.g. 2-char CJK).
 
     FTS5 trigram cannot index tokens under 3 chars, so those terms are matched by
-    an ILIKE scan over the same `chunks` corpus and merged into the BM25 leg.
-    Ranked by how many of the short terms a chunk contains, then path.
+    a case-insensitive `position()` substring scan over the same `chunks` corpus
+    (no LIKE wildcards, so a `%`/`_` in a term matches literally) and merged into
+    the BM25 leg. Ranked by how many of the short terms a chunk contains, then path.
     """
     short = [t for t in terms if 0 < len(t) < 3]
     if not short or not dsn:
         return []
-    likes = ["content ILIKE %s"] * len(short)
-    score = " + ".join(["(CASE WHEN content ILIKE %s THEN 1 ELSE 0 END)"] * len(short))
-    where = ["(" + " OR ".join(likes) + ")"]
-    where_params = ["%" + t + "%" for t in short]
-    if project:
-        where.append("split_part(file_path,'/',2) = %s")
-        where_params.append(project)
+    found = ["position(lower(%s) in lower(content)) > 0"] * len(short)
+    score = " + ".join(["(CASE WHEN position(lower(%s) in lower(content)) > 0 "
+                        "THEN 1 ELSE 0 END)"] * len(short))
+    where = ["(" + " OR ".join(found) + ")"]
+    where_params = list(short)  # raw terms; no wildcard wrapping
+    if projects:
+        where.append("split_part(file_path,'/',2) IN ("
+                     + ",".join(["%s"] * len(projects)) + ")")
+        where_params += list(projects)
     if path:
         where.append("file_path LIKE %s")
         where_params.append("%" + path + "%")
     sql = (f"SELECT file_path,start_line,end_line,{score} AS score FROM chunks "
            f"WHERE {' AND '.join(where)} ORDER BY score DESC, file_path LIMIT %s")
-    params = ["%" + t + "%" for t in short] + where_params + [limit]
+    params = list(short) + where_params + [limit]
     rows = _run_pg_query(dsn, sql, params)
     return [{"file_path": r[0], "start_line": r[1], "end_line": r[2],
              "project": _project_of(r[0]), "s": None, "src": "like"} for r in rows]
 
 
-def bm25_candidates(dbpath, dsn, query, project, path, limit) -> list[dict]:
+def bm25_candidates(dbpath, dsn, query, projects, path, limit) -> list[dict]:
     terms = _terms(query)
     if not terms:
         return []
-    cands = _fts_candidates(dbpath, terms, project, path, limit)
-    cands += _pg_like_candidates(dsn, terms, project, path, limit)
+    cands = _fts_candidates(dbpath, terms, projects, path, limit)
+    cands += _pg_like_candidates(dsn, terms, projects, path, limit)
     seen, out = set(), []
     for c in cands:
         key = _key_of(c)
@@ -324,7 +327,8 @@ def bm25_candidates(dbpath, dsn, query, project, path, limit) -> list[dict]:
 
 
 def dense_search(grepai: str, query, workspace, projects, path, limit,
-                 timeout=None) -> list[dict]:
+                 timeout=None) -> tuple[list[dict], bool]:
+    """Run grepai dense search. Returns (results, timed_out)."""
     cmd = [grepai, "search", query, "--workspace", workspace, "--json",
            "--limit", str(limit)]
     for p in projects:
@@ -335,17 +339,17 @@ def dense_search(grepai: str, query, workspace, projects, path, limit,
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         sys.stderr.write(f"warn: grepai dense timed out after {timeout}s\n")
-        return []
+        return [], True
     if proc.returncode != 0:
         sys.stderr.write(f"warn: grepai dense failed rc={proc.returncode}: "
                          f"{proc.stderr.strip()}\n")
-        return []
+        return [], False
     try:
         data = json.loads(proc.stdout or "[]")
     except json.JSONDecodeError:
         sys.stderr.write("warn: grepai dense returned non-JSON\n")
-        return []
-    return data if isinstance(data, list) else data.get("results", [])
+        return [], False
+    return (data if isinstance(data, list) else data.get("results", [])), False
 
 
 def _key_of(r: dict) -> tuple:
@@ -375,19 +379,25 @@ def fuse(dense: list[dict], bm25: list[dict], k: int) -> list[dict]:
 
 def run_search(query, projects=None, path=None, limit=10, rrf_k=DEFAULT_RRF_K,
                dense_only=False, dsn=None, db=None, workspace=DEFAULT_WORKSPACE,
-               grepai_bin=None, dense_timeout=None) -> list[dict]:
+               grepai_bin=None, dense_timeout=DEFAULT_DENSE_TIMEOUT) -> list[dict]:
     """Programmatic entry shared by the CLI and the MCP server."""
     projects = projects or []
+    if dense_timeout is None:
+        dense_timeout = DEFAULT_DENSE_TIMEOUT
     grepai_bin = grepai_bin or (shutil.which("grepai") or "grepai")
     db = db or os.path.expanduser("~/.cache/grepai-hybrid/seed_fts.sqlite")
     if dsn is None:
         dsn = _dsn_from_workspace_yaml()
-    dense = dense_search(grepai_bin, query, workspace, projects, path, limit, dense_timeout)
+    dense, dense_timed_out = dense_search(grepai_bin, query, workspace, projects,
+                                          path, limit, dense_timeout)
     if dense_only:
-        return [{"rank": i, **_pick(r)} for i, r in enumerate(dense, 1)]
-    bm25 = bm25_candidates(db, dsn, query,
-                           projects[0] if len(projects) == 1 else None, path, limit)
-    return fuse(dense, bm25, rrf_k)[:limit]
+        return [{"rank": i, **_pick(r), "dense_timed_out": dense_timed_out}
+                for i, r in enumerate(dense, 1)]
+    bm25 = bm25_candidates(db, dsn, query, projects, path, limit)
+    out = fuse(dense, bm25, rrf_k)[:limit]
+    for r in out:
+        r["dense_timed_out"] = dense_timed_out
+    return out
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -441,8 +451,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=int, default=10)
     s.add_argument("--rrf-k", type=int, default=DEFAULT_RRF_K)
     s.add_argument("--dense-only", action="store_true", help="dense baseline (no fusion)")
-    s.add_argument("--dense-timeout", type=float, default=None,
-                   help="dense leg subprocess timeout in seconds")
+    s.add_argument("--dense-timeout", type=float, default=DEFAULT_DENSE_TIMEOUT,
+                   help=f"dense leg subprocess timeout in seconds (default {DEFAULT_DENSE_TIMEOUT})")
     s.add_argument("--emit", choices=["json", "table"], default="json")
     return p
 
