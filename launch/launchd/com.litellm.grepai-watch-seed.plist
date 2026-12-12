@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Managed template (SEE-1741) for the Mac (192.168.1.210) Seed watcher.
+
+  Watches ONLY the Mac-local project (litellm-gateway). The four Linux projects
+  are watched by systemd/grepai-watch-seed.service on 105; the project sets are
+  disjoint so no project ever has two writers.
+
+  RunAtLoad + KeepAlive keep the watcher self-healing after reboot/crash.
+  RuntimeMaxSec is intentionally absent: it is NOT a launchd key (a residual
+  no-op in the old hand-written plist) and the watcher must outlive the initial
+  full scan.
+
+  Install on the Mac: cp to ~/Library/LaunchAgents/ then
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.litellm.grepai-watch-seed.plist
+  (re-bootstrap: launchctl bootout gui/$(id -u)/com.litellm.grepai-watch-seed first).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.litellm.grepai-watch-seed</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/grepai</string>
+        <string>watch</string>
+        <string>--workspace</string>
+        <string>Seed</string>
+        <string>--project</string>
+        <string>litellm-gateway</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>WorkingDirectory</key>
+    <string>/Users/jerry/projects/litellm-gateway</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/Users/jerry/projects/litellm-gateway/.grepai-watch-seed.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/jerry/projects/litellm-gateway/.grepai-watch-seed.log</string>
+</dict>
+</plist>

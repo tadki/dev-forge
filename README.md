@@ -47,8 +47,8 @@ Design principles:
 | `bootstrap/` | `bootstrap.sh` / `doctor.sh` / `rollback.sh` / `registry-patch.js` + declarative registration manifest |
 | `adapters/` | Small, single-purpose adapters for specific external systems (kept intentionally non-generic) |
 | `autopilots/` | Patrol scripts + shared Python helpers + review-prompt builders/templates (`review-prompts/`); scan targets configured via `configs/` |
-| `launch/` | `toolchain-start.sh` + `systemd/toolchain-start-all.service` |
-| `toolchain/` | Toolchain daily static checker |
+| `launch/` | `toolchain-start.sh` + `systemd/toolchain-start-all.service`; managed grepai watcher templates: `systemd/grepai-watch-seed.service` (Linux) and `launchd/com.litellm.grepai-watch-seed.plist` (Mac) |
+| `toolchain/` | Toolchain daily static checker; `hybrid_search/` = local BM25+RRF sidecar over the grepai index |
 | `scripts/` | Repo working-branch reconciliation helper |
 | `docs/` | Hooks implementation guide, usage rules, migration notes; `docs/archive/` for historical snapshots |
 | `tests/` | Shell suites + rule validator |
@@ -77,6 +77,48 @@ bash bootstrap/bootstrap.sh --write-toolchain-env --target-repo-root /path/to/yo
 cp launch/systemd/toolchain-start-all.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now toolchain-start-all
 ```
+
+### grepai index watcher (managed)
+
+The grepai watcher keeps the shared `Seed` workspace index fresh. It is split by
+machine so a project is never written by two watchers: the Linux workstation
+watches its four local projects, the Mac watches only `litellm-gateway`.
+
+```bash
+# Linux (105): systemd --user, four local projects
+cp launch/systemd/grepai-watch-seed.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now grepai-watch-seed
+# systemctl --user needs XDG_RUNTIME_DIR (e.g. export XDG_RUNTIME_DIR=/run/user/$(id -u))
+
+# Mac (210): launchd, litellm-gateway only
+cp launch/launchd/com.litellm.grepai-watch-seed.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.litellm.grepai-watch-seed.plist
+```
+
+Both templates run `grepai watch` in the foreground (supervised by systemd /
+launchd), so `grepai watch --status` (which tracks the `--background` daemon)
+reports "not running" by design — verify liveness with `systemctl --user
+is-active` / `launchctl list`. Neither unit sets a lifetime cap, so the initial
+full scan is never killed mid-flight.
+
+### Hybrid retrieval: Dense + BM25 + RRF
+
+grepai's built-in hybrid is ignored under `--workspace` (and its text channel is
+only substring matching), so `toolchain/hybrid_search/hybrid_search.py` builds a
+local BM25 index over the same `chunks` corpus and fuses it with grepai's dense
+results via RRF (k=60). It is an on-demand CLI (no resident service); SQLite FTS5
+`trigram` gives Chinese substring matching without a word segmenter.
+
+```bash
+python3 toolchain/hybrid_search/hybrid_search.py index     # full build from chunks
+python3 toolchain/hybrid_search/hybrid_search.py sync      # incremental reconcile
+python3 toolchain/hybrid_search/hybrid_search.py stats     # index vs chunks coverage
+python3 toolchain/hybrid_search/hybrid_search.py search "宿主等待上限 击杀" --project godot-qa-toolkit --limit 10
+python3 toolchain/hybrid_search/hybrid_search.py search "timeout_pinned" --dense-only   # baseline
+```
+
+Requires `psycopg2` (present on 105) or the `psql` binary; the corpus DSN is read
+from `~/.grepai/workspace.yaml` unless `--dsn` is passed.
 
 历史 cutover 记录（一次性迁移已完成，**不要在当前安装重复执行**）：[`docs/dev-forge-cutover.md`](docs/dev-forge-cutover.md)。
 
