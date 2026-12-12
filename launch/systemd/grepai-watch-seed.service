@@ -1,0 +1,28 @@
+[Unit]
+Description=grepai watch daemon (workspace Seed -> king-of-likes/godot-qa-toolkit/dev-forge/godot-mcp -> Mac Postgres 5435)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# Managed template (SEE-1741). Linux workstation (105) only: watches the four
+# locally checked-out Seed projects. The Mac-only project (litellm-gateway) is
+# watched by launchd/com.litellm.grepai-watch-seed.plist on the Mac; the two
+# project sets are disjoint so no project ever has two writers.
+#
+# --project is required (not a full-workspace watch): workspace.yaml also lists
+# the Mac-only /Users/... path, and a full watch fails startup on a missing
+# project path. Explicit --project filters before the path check.
+#
+# No RuntimeMaxSec: a 5-minute lifetime cap kills the initial full scan
+# (godot-mcp alone ~7 min) mid-flight. Restart=always + RestartSec=10 keep the
+# watcher self-healing after a crash; a full scan runs once per start and is
+# then incremental.
+ExecStart=/usr/local/bin/grepai watch --workspace Seed --project king-of-likes --project godot-qa-toolkit --project dev-forge --project godot-mcp
+Restart=always
+RestartSec=10
+StandardOutput=append:/tmp/grepai-watch-seed.log
+StandardError=append:/tmp/grepai-watch-seed.log
+
+[Install]
+WantedBy=default.target
