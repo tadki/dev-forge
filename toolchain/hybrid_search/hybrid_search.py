@@ -9,7 +9,9 @@ dense and lexical channels must be fused outside grepai.
 The BM25 corpus is read straight from grepai's `chunks` table (same Postgres that
 grepai writes), so the lexical index never drifts from the dense index. It is a
 pure on-demand CLI -- no resident service. SQLite FTS5 `trigram` tokenizer makes
-Chinese substring matching work without a word segmenter.
+Chinese substring matching work without a word segmenter. Terms shorter than a
+trigram (e.g. 2-char Chinese like 击杀/超时) fall back to an ILIKE substring channel
+over the same corpus. `hybrid_mcp.py` wraps `run_search()` as an MCP tool.
 
 Requires one of: psycopg2 (present on the 105 workstation) or the `psql` binary.
 
@@ -54,6 +56,15 @@ def load_dsn(args: argparse.Namespace) -> str:
     if not match:
         sys.exit(f"error: no `dsn:` under store in {ws_yaml} (pass --dsn)")
     return match.group(1)
+
+
+def _dsn_from_workspace_yaml(path: str = "~/.grepai/workspace.yaml") -> str | None:
+    try:
+        text = open(os.path.expanduser(path), encoding="utf-8").read()
+    except OSError:
+        return None
+    match = re.search(r"\bdsn:\s*(\S+)", text)
+    return match.group(1) if match else None
 
 
 def _split(dsn: str) -> dict[str, str]:
@@ -202,17 +213,23 @@ def cmd_stats(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- #
 # Search: dense + BM25 + RRF
 # --------------------------------------------------------------------------- #
-def _fts_query(query: str) -> str:
-    terms = [t for t in re.split(r"\s+", query.strip()) if t]
-    if not terms:
+def _terms(query: str) -> list[str]:
+    return [t for t in re.split(r"\s+", query.strip()) if t]
+
+
+def _fts_query(terms: list[str]) -> str:
+    # FTS5 trigram indexes 3+ char tokens; shorter terms (e.g. 2-char CJK like
+    # 击杀/超时) cannot match here and are handled by the LIKE channel below.
+    long = [t for t in terms if len(t) >= 3]
+    if not long:
         return ""
     # Each term as a quoted phrase (trigram => CJK substring); OR for recall,
     # bm25() still ranks the pool. Phrase-quoting neutralises FTS5 operators.
-    return " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
+    return " OR ".join('"' + t.replace('"', '""') + '"' for t in long)
 
 
-def bm25_search(dbpath: str, query: str, project, path, limit: int) -> list[dict]:
-    match = _fts_query(query)
+def _fts_candidates(dbpath, terms, project, path, limit) -> list[dict]:
+    match = _fts_query(terms)
     if not match:
         return []
     conn = _open_db(dbpath)
@@ -228,21 +245,97 @@ def bm25_search(dbpath: str, query: str, project, path, limit: int) -> list[dict
     # applied in Python over the bm25-ordered candidate set.
     if path:
         rows = [r for r in rows if path in r[1]]
+    return [{"file_path": r[1], "start_line": r[2], "end_line": r[3],
+             "project": r[4], "s": r[5], "src": "fts"} for r in rows[:limit]]
+
+
+def _run_pg_query(dsn: str, sql: str, params: list) -> list[tuple]:
+    try:
+        import psycopg2  # type: ignore
+        with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
+    except ImportError:
+        return _run_pg_query_psql(dsn, sql, params)
+
+
+def _run_pg_query_psql(dsn: str, sql: str, params: list) -> list[tuple]:
+    if not shutil.which("psql"):
+        return []
+    s = sql
+    for p in params:
+        lit = "'" + str(p).replace("'", "''") + "'"
+        s = s.replace("%s", lit, 1)
+    proc = subprocess.run(["psql", dsn, "-v", "ON_ERROR_STOP=1", "-c",
+                           f"COPY ({s}) TO STDOUT WITH (FORMAT csv)"],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        return []
     out = []
-    for key, fp, sl, el, proj, s in rows[:limit]:
-        out.append({"file_path": fp, "start_line": sl, "end_line": el,
-                    "project": proj, "s": s})
+    for rec in csv.reader(proc.stdout.splitlines()):
+        if len(rec) < 4:
+            continue
+        out.append((rec[0], int(rec[1]), int(rec[2]), rec[3]))
     return out
 
 
-def dense_search(grepai: str, query, workspace, projects, path, limit) -> list[dict]:
+def _pg_like_candidates(dsn, terms, project, path, limit) -> list[dict]:
+    """Substring fallback for terms shorter than a trigram (e.g. 2-char CJK).
+
+    FTS5 trigram cannot index tokens under 3 chars, so those terms are matched by
+    an ILIKE scan over the same `chunks` corpus and merged into the BM25 leg.
+    Ranked by how many of the short terms a chunk contains, then path.
+    """
+    short = [t for t in terms if 0 < len(t) < 3]
+    if not short or not dsn:
+        return []
+    likes = ["content ILIKE %s"] * len(short)
+    score = " + ".join(["(CASE WHEN content ILIKE %s THEN 1 ELSE 0 END)"] * len(short))
+    where = ["(" + " OR ".join(likes) + ")"]
+    where_params = ["%" + t + "%" for t in short]
+    if project:
+        where.append("split_part(file_path,'/',2) = %s")
+        where_params.append(project)
+    if path:
+        where.append("file_path LIKE %s")
+        where_params.append("%" + path + "%")
+    sql = (f"SELECT file_path,start_line,end_line,{score} AS score FROM chunks "
+           f"WHERE {' AND '.join(where)} ORDER BY score DESC, file_path LIMIT %s")
+    params = ["%" + t + "%" for t in short] + where_params + [limit]
+    rows = _run_pg_query(dsn, sql, params)
+    return [{"file_path": r[0], "start_line": r[1], "end_line": r[2],
+             "project": _project_of(r[0]), "s": None, "src": "like"} for r in rows]
+
+
+def bm25_candidates(dbpath, dsn, query, project, path, limit) -> list[dict]:
+    terms = _terms(query)
+    if not terms:
+        return []
+    cands = _fts_candidates(dbpath, terms, project, path, limit)
+    cands += _pg_like_candidates(dsn, terms, project, path, limit)
+    seen, out = set(), []
+    for c in cands:
+        key = _key_of(c)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(c)
+    return out[:limit]
+
+
+def dense_search(grepai: str, query, workspace, projects, path, limit,
+                 timeout=None) -> list[dict]:
     cmd = [grepai, "search", query, "--workspace", workspace, "--json",
            "--limit", str(limit)]
     for p in projects:
         cmd += ["--project", p]
     if path:
         cmd += ["--path", path]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(f"warn: grepai dense timed out after {timeout}s\n")
+        return []
     if proc.returncode != 0:
         sys.stderr.write(f"warn: grepai dense failed rc={proc.returncode}: "
                          f"{proc.stderr.strip()}\n")
@@ -280,20 +373,29 @@ def fuse(dense: list[dict], bm25: list[dict], k: int) -> list[dict]:
     return sorted(agg.values(), key=lambda e: e["rrf_score"], reverse=True)
 
 
+def run_search(query, projects=None, path=None, limit=10, rrf_k=DEFAULT_RRF_K,
+               dense_only=False, dsn=None, db=None, workspace=DEFAULT_WORKSPACE,
+               grepai_bin=None, dense_timeout=None) -> list[dict]:
+    """Programmatic entry shared by the CLI and the MCP server."""
+    projects = projects or []
+    grepai_bin = grepai_bin or (shutil.which("grepai") or "grepai")
+    db = db or os.path.expanduser("~/.cache/grepai-hybrid/seed_fts.sqlite")
+    if dsn is None:
+        dsn = _dsn_from_workspace_yaml()
+    dense = dense_search(grepai_bin, query, workspace, projects, path, limit, dense_timeout)
+    if dense_only:
+        return [{"rank": i, **_pick(r)} for i, r in enumerate(dense, 1)]
+    bm25 = bm25_candidates(db, dsn, query,
+                           projects[0] if len(projects) == 1 else None, path, limit)
+    return fuse(dense, bm25, rrf_k)[:limit]
+
+
 def cmd_search(args: argparse.Namespace) -> int:
-    projects = args.project or []
-    dense = dense_search(args.grepai_bin, args.query, args.workspace,
-                         projects, args.path, args.limit) if not args.dense_only else []
-    if args.dense_only:
-        dense = dense_search(args.grepai_bin, args.query, args.workspace,
-                             projects, args.path, args.limit)
-        out = [{"rank": i, **_pick(r)} for i, r in enumerate(dense, 1)]
-        _emit(args, out)
-        return 0
-    bm25 = bm25_search(args.db, args.query, projects[0] if len(projects) == 1 else None,
-                       args.path, args.limit)
-    fused = fuse(dense, bm25, args.rrf_k)[: args.limit]
-    _emit(args, fused)
+    out = run_search(args.query, projects=args.project, path=args.path,
+                     limit=args.limit, rrf_k=args.rrf_k, dense_only=args.dense_only,
+                     dsn=args.dsn, db=args.db, workspace=args.workspace,
+                     grepai_bin=args.grepai_bin, dense_timeout=args.dense_timeout)
+    _emit(args, out)
     return 0
 
 
@@ -339,6 +441,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=int, default=10)
     s.add_argument("--rrf-k", type=int, default=DEFAULT_RRF_K)
     s.add_argument("--dense-only", action="store_true", help="dense baseline (no fusion)")
+    s.add_argument("--dense-timeout", type=float, default=None,
+                   help="dense leg subprocess timeout in seconds")
     s.add_argument("--emit", choices=["json", "table"], default="json")
     return p
 
