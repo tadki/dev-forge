@@ -101,13 +101,22 @@ reports "not running" by design — verify liveness with `systemctl --user
 is-active` / `launchctl list`. Neither unit sets a lifetime cap, so the initial
 full scan is never killed mid-flight.
 
-### Hybrid retrieval: Dense + BM25 + RRF
+### Hybrid retrieval: Dense + BM25 + RRF (CLI + MCP)
 
 grepai's built-in hybrid is ignored under `--workspace` (and its text channel is
 only substring matching), so `toolchain/hybrid_search/hybrid_search.py` builds a
 local BM25 index over the same `chunks` corpus and fuses it with grepai's dense
 results via RRF (k=60). It is an on-demand CLI (no resident service); SQLite FTS5
 `trigram` gives Chinese substring matching without a word segmenter.
+
+FTS5 `trigram` cannot index tokens shorter than 3 chars, so 2-char Chinese terms
+(e.g. 击杀 / 超时 / 分片 / 判定 / 缓存) are matched by a case-insensitive
+`position()` substring fallback over the same `chunks` corpus (no LIKE wildcards, so
+a `%`/`_` in a term matches literally) and merged into the BM25 leg before RRF.
+
+All `--project` flags are honored in **both** legs. The dense leg has a 30 s cap by
+default (`--dense-timeout` to override); each result carries `dense_timed_out` so a
+caller can tell when the dense leg was skipped/timed out.
 
 ```bash
 python3 toolchain/hybrid_search/hybrid_search.py index     # full build from chunks
@@ -119,6 +128,23 @@ python3 toolchain/hybrid_search/hybrid_search.py search "timeout_pinned" --dense
 
 Requires `psycopg2` (present on 105) or the `psql` binary; the corpus DSN is read
 from `~/.grepai/workspace.yaml` unless `--dsn` is passed.
+
+Offline smoke test (no DB/Ollama needed): `python3 toolchain/hybrid_search/smoke_test.py`.
+
+#### MCP tool (agent entry)
+
+`toolchain/hybrid_search/hybrid_mcp.py` is a minimal stdio MCP server exposing a
+`hybrid_search` tool (Dense+BM25+RRF; each result carries `dense_rank`, `bm25_rank`,
+`rrf_score`, `dense_timed_out`) alongside the existing `grepai_search`. Register it in `~/.claude.json`
+`mcpServers` — agent runtimes read that at session start and surface the tool as
+`mcp__hybrid__hybrid_search`:
+
+```json
+"hybrid": {
+  "type": "stdio",
+  "command": ["python3", "/home/jerry/tools/dev-forge/toolchain/hybrid_search/hybrid_mcp.py"]
+}
+```
 
 历史 cutover 记录（一次性迁移已完成，**不要在当前安装重复执行**）：[`docs/dev-forge-cutover.md`](docs/dev-forge-cutover.md)。
 
