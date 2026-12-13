@@ -47,7 +47,7 @@ Design principles:
 | `bootstrap/` | `bootstrap.sh` / `doctor.sh` / `rollback.sh` / `registry-patch.js` + declarative registration manifest |
 | `adapters/` | Small, single-purpose adapters for specific external systems (kept intentionally non-generic) |
 | `autopilots/` | Patrol scripts + shared Python helpers + review-prompt builders/templates (`review-prompts/`); scan targets configured via `configs/` |
-| `launch/` | `toolchain-start.sh` + `systemd/toolchain-start-all.service`; managed grepai watcher templates: `systemd/grepai-watch-seed.service` (Linux) and `launchd/com.litellm.grepai-watch-seed.plist` (Mac) |
+| `launch/` | `toolchain-start.sh` + `systemd/toolchain-start-all.service`; managed grepai watcher templates: `systemd/grepai-watch-seed.service` (Linux), `launchd/com.litellm.grepai-watch-seed.plist` (Mac login-time), `macos/` (Mac boot-time system LaunchDaemons + installer) |
 | `toolchain/` | Toolchain daily static checker; `hybrid_search/` = local BM25+RRF sidecar over the grepai index |
 | `scripts/` | Repo working-branch reconciliation helper |
 | `docs/` | Hooks implementation guide, usage rules, migration notes; `docs/archive/` for historical snapshots |
@@ -94,6 +94,12 @@ systemctl --user daemon-reload && systemctl --user enable --now grepai-watch-see
 cp launch/launchd/com.litellm.grepai-watch-seed.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.litellm.grepai-watch-seed.plist
 ```
+
+A *user* LaunchAgent only starts at GUI login, so on a FileVault Mac (no
+auto-login) the watcher would not run after a reboot. To start the Mac stack at
+boot — before any GUI login — use the system LaunchDaemons in
+[`launch/macos/`](launch/macos/README.md) (PostgreSQL@5435 + Ollama + the grepai
+watcher, all running as `jerry`).
 
 Both templates run `grepai watch` in the foreground (supervised by systemd /
 launchd), so `grepai watch --status` (which tracks the `--background` daemon)
