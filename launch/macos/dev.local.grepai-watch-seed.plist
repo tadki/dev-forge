@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- System LaunchDaemon (SEE-1741): grepai watcher, runs as jerry at BOOT, before
+     GUI login. Execs /usr/local/bin/grepai-watch-boot.sh which waits for Postgres:5435
+     + Ollama:11434 to be ready before starting `grepai watch`, so it never fails on
+     dep-not-ready at boot. KeepAlive + ThrottleInterval self-heal. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.local.grepai-watch-seed</string>
+    <key>UserName</key><string>jerry</string>
+    <key>GroupName</key><string>staff</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/usr/local/bin/grepai-watch-boot.sh</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>30</integer>
+    <key>ProcessType</key><string>Background</string>
+    <key>WorkingDirectory</key><string>/Users/jerry/projects/litellm-gateway</string>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+    <key>StandardOutPath</key><string>/Users/jerry/projects/litellm-gateway/.grepai-watch-seed.log</string>
+    <key>StandardErrorPath</key><string>/Users/jerry/projects/litellm-gateway/.grepai-watch-seed.log</string>
+</dict>
+</plist>

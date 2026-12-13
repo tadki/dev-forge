@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- System LaunchDaemon (SEE-1741): PostgreSQL 17 on :5435, runs as jerry at BOOT,
+     before GUI login. Needed so grepai can index after reboot without a manual login.
+     Same binary + data dir + port as the former homebrew.mxcl.postgresql@17 user agent. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.local.postgresql-17</string>
+    <key>UserName</key><string>jerry</string>
+    <key>GroupName</key><string>staff</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/opt/postgresql@17/bin/postgres</string>
+        <string>-D</string>
+        <string>/opt/homebrew/var/postgresql@17</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>EnvironmentVariables</key>
+    <dict><key>LC_ALL</key><string>en_US.UTF-8</string></dict>
+    <key>WorkingDirectory</key><string>/opt/homebrew</string>
+    <key>StandardOutPath</key><string>/opt/homebrew/var/log/postgresql@17.log</string>
+    <key>StandardErrorPath</key><string>/opt/homebrew/var/log/postgresql@17.log</string>
+</dict>
+</plist>
