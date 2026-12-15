@@ -468,7 +468,7 @@
       "action": [
         {
           "op": "context",
-          "message": "[grepai-search-reminder] 提示：检测到你正在使用 grep 类查找工具。必须铭记：代码探索应优先使用 grepai MCP 工具集进行语义搜索，可按意图与语义命中代码，提高搜索精度与token效率。"
+          "message": "[grepai-search-reminder] 提示：检测到你正在使用 grep 类查找工具。必须铭记：语义/概念类代码探索必须使用 /grepai 技能进行语义搜索（默认 Hybrid Search）；grep 仅用于精确字符串与正则定位。"
         }
       ],
       "owner": "Atlas",

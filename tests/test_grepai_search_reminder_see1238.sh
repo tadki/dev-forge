@@ -10,7 +10,8 @@
 #             with UNIFIED_RULES_FILE=rules-v2.json; remind → additionalContext raw message
 #             (no prefix); hook_event_name injected at run_hook (has tool_response → PostToolUse
 #             else PreToolUse); sentinel cleanup covers /tmp/.hook-fired-* + /tmp/skill-check-*.
-# v1↔v2 note: v2 的 reminder 文案不含字面 'grepai_search'（改为 'grepai MCP 工具集'），
+# v1↔v2 note: v2 的 reminder 文案不含字面 'grepai_search'（SEE-1238 起）；
+#             SEE-1749 起文案改为指引 /grepai 技能（见 test_grepai_reminder_skill_ref_see1749.sh），
 #             A2 等消息断言按 v2 文案等价重写；规则结构断言改为 v2 when-op 树形状。
 # Test Type: Unit + Integration + Regression
 
@@ -250,7 +251,8 @@ echo "[D1] Non-grep tool calls on clean task still remind existing rules only"
 #             with UNIFIED_RULES_FILE=rules-v2.json; remind → additionalContext raw message
 #             (no prefix); hook_event_name injected at run_hook (has tool_response → PostToolUse
 #             else PreToolUse); sentinel cleanup covers /tmp/.hook-fired-* + /tmp/skill-check-*.
-# v1↔v2 note: v2 的 reminder 文案不含字面 'grepai_search'（改为 'grepai MCP 工具集'），
+# v1↔v2 note: v2 的 reminder 文案不含字面 'grepai_search'（SEE-1238 起）；
+#             SEE-1749 起文案改为指引 /grepai 技能（见 test_grepai_reminder_skill_ref_see1749.sh），
 #             A2 等消息断言按 v2 文案等价重写；规则结构断言改为 v2 when-op 树形状。
 # Test Type: Unit + Integration + Regression
 
