@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+ASSETS_ROOT = Path(os.environ.get("DEVFORGE_ASSETS_ROOT", str(Path.home() / "tools" / "dev-forge-assets")))
 sys_path_repo_sync = str(REPO_ROOT / "repo-sync")
 if sys_path_repo_sync not in sys.path:
     sys.path.insert(0, sys_path_repo_sync)
@@ -31,10 +32,10 @@ from repo_sync_daemon import load_config as daemon_load_config  # noqa: E402
 
 GODOT_MCP_REG = REPO_ROOT / "repo-sync" / "repos.d" / "godot-mcp.json"
 REGISTRY_DIR = REPO_ROOT / "repo-sync" / "repos.d"
-REPOS_JSON = REPO_ROOT / "claude-hooks" / "unified" / "repos.json"
-GATES_JSON = REPO_ROOT / "claude-hooks" / "unified" / "rules.d" / "push-guard-gates.json"
+REPOS_JSON = ASSETS_ROOT / "hooks" / "repos.json"
+GATES_JSON = ASSETS_ROOT / "hooks" / "rules.d" / "push-guard-gates.json"
 TOOLCHAIN_START = REPO_ROOT / "launch" / "toolchain-start.sh"
-ENGINE = REPO_ROOT / "claude-hooks" / "unified" / "engine.js"
+ENGINE = REPO_ROOT / "packages" / "engine" / "unified" / "engine.js"
 
 GODOT_MCP_GIT = "https://github.com/tadki/godot-mcp.git"
 DEVFORGE_GIT = "https://github.com/tadki/dev-forge.git"

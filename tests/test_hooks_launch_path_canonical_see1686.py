@@ -23,12 +23,12 @@ import pytest
 TOOLCHAIN_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "toolchain")
 REPO_ROOT = os.path.dirname(TOOLCHAIN_DIR)
+ASSETS_ROOT = os.environ.get("DEVFORGE_ASSETS_ROOT", os.path.join(os.path.expanduser("~"), "tools", "dev-forge-assets"))
 sys.path.insert(0, TOOLCHAIN_DIR)
 
 import toolchain_daily_check as tdc  # noqa: E402
 
-REAL_HOOK_LIB = os.path.join(
-    REPO_ROOT, "claude-hooks", "scripts", "godot-mcp-launch-path.lib.sh")
+REAL_HOOK_LIB = os.path.join(ASSETS_ROOT, "hooks", "scripts", "godot-mcp-launch-path.lib.sh")
 
 LAUNCH_TOOL = "godot-mcp-launcher.sh"
 

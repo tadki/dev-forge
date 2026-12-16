@@ -2,6 +2,17 @@
 
 作为 Phase 0–3 全流程的对照基线。每阶段改完后重抓同口径并对比。
 
+## Phase 2 切换后（2026-12-17，钩子拆库 + 引擎迁 packages/engine 完成）
+
+| 指标 | 切换后 | 对比 Phase 0 基线 |
+|---|---|---|
+| `/api/reconcile` summary | `{missing:1, undeclared:0, drift:1, store:45, patch:0, uncovered:5, total:57}` | 63 → 57（清理了 17 条拆库中间态孤儿记录 + 采纳 9 条重注册登记；余 5 条为切换前既有孤儿） |
+| firelog 规则数 | `rules=29`（grepai-search-reminder / push-guard-mount / mention-check-mount 实弹验证正常） | 29（一致） |
+| one_shot 哨兵 | `packages/engine/unified/state/` 7583 个（从 claude-hooks/unified/state 迁移） | 7497（自然增长） |
+| settings 注册 | 11 时点 → `packages/engine/hook-wrapper.sh`（bootstrap 备份 `settings.json.bak-bootstrap-20261216T144520Z`） | 旧 `claude-hooks/` 路径 |
+| 服务 | forge-console / forge-console-dev / grepai-watch-seed / multica-telegram-notifier / toolchain-start-all 全 active；7310 = 200 | 一致 |
+| 资产测试 | dev-forge-assets：GREEN=43 FAIL=0 SKIP=29；dev-forge：p0 199、validator 285、configured-roots 14、doctor 14、run_all ALL GREEN | — |
+
 ## 控制台 API（`http://127.0.0.1:7310`，Bearer token 来自 `~/.config/forge-console/env`）
 
 | 指标 | 基线值 |
