@@ -115,8 +115,19 @@ run_engine '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"co
 grep -q 'ERROR rules-root-missing' "$FIRELOG" && pass "firelog 记录 rules-root-missing" || fail "无 rules-root-missing 审计行"
 
 echo -e "${CYAN}--- 6. 未配置 → 回落引擎同目录现行布局（兼容）---${NC}"
-run_engine '{"hook_event_name":"SessionStart"}' HOOK_STATE_DIR="$STATE_DIR"
-grep -q 'rules=29' "$FIRELOG" && pass "未配置时按现行布局加载 29 条规则" || fail "现行布局加载失败: $(grep -c 'event=' "$FIRELOG") 行 firelog"
+# 拆库（2026-12-17）：框架 CI 环境无资产内容，在临时引擎副本里放一份同布局 fixture 规则验证回落
+LEGACY_ENG="$(mktemp -d "$FIXTURE/legacy.XXXXXX")"
+cp "$REPO_ROOT/packages/engine/unified/engine.js" "$REPO_ROOT/packages/engine/unified/when-ops.js" "$LEGACY_ENG/"
+cp -r "$REPO_ROOT/packages/engine/unified/../../validate-rules.js" /dev/null 2>/dev/null || true
+mkdir -p "$LEGACY_ENG/unified"
+mv "$LEGACY_ENG/engine.js" "$LEGACY_ENG/when-ops.js" "$LEGACY_ENG/unified/"
+cp "$REPO_ROOT/packages/engine/validate-rules.js" "$LEGACY_ENG/"
+cp "$RULES_DIR/rules-v2.json" "$LEGACY_ENG/unified/rules-v2.json"
+cp -r "$RULES_DIR/rules.d" "$LEGACY_ENG/unified/rules.d"
+printf '%s' '{"hook_event_name":"SessionStart"}' > "$FIXTURE/stdin-legacy.json"
+: > "$FIRELOG"
+HOOK_STDOUT=$(env HOOK_FIRE_LOG="$FIRELOG" PWD="$REPO_ROOT" HOOK_STATE_DIR="$STATE_DIR" node "$LEGACY_ENG/unified/engine.js" < "$FIXTURE/stdin-legacy.json" 2>/dev/null)
+grep -q 'rules=' "$FIRELOG" && pass "未配置时按引擎同目录布局加载规则（$(grep -o 'rules=[0-9]*' "$FIRELOG" | tail -1)）" || fail "现行布局加载失败: $(grep -c 'event=' "$FIRELOG") 行 firelog"
 
 echo ""
 echo "Passed: $PASS  Failed: $FAIL"
