@@ -18,7 +18,7 @@ FAIL=0
 pass() { echo "  [PASS] $1"; }
 fail_() { echo "  [FAIL] $1"; FAIL=1; }
 
-UNIFIED_HOOK="$ROOT/claude-hooks/unified/unified-hook.sh"
+UNIFIED_HOOK="$ROOT/packages/engine/unified/unified-hook.sh"
 export UNIFIED_HOOK
 
 PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin main"}}'

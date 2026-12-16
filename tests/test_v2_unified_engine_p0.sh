@@ -16,10 +16,10 @@ skip() { echo -e "  ${YELLOW}[SKIP]${NC} $1"; RESULTS+=("SKIP|$1"); }
 separator() { echo ""; echo -e "${CYAN}--- $1 ---${NC}"; }
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ENTRY="$REPO_ROOT/claude-hooks/unified/unified-hook.sh"
-ENGINE="$REPO_ROOT/claude-hooks/unified/engine.js"
-DISPATCHER_SRC="$REPO_ROOT/claude-hooks/dispatcher.sh"
-VALIDATOR="$REPO_ROOT/claude-hooks/validate-rules.js"
+ENTRY="$REPO_ROOT/packages/engine/unified/unified-hook.sh"
+ENGINE="$REPO_ROOT/packages/engine/unified/engine.js"
+DISPATCHER_SRC="$REPO_ROOT/packages/engine/dispatcher.sh"
+VALIDATOR="$REPO_ROOT/packages/engine/validate-rules.js"
 FIXTURE="$(mktemp -d /tmp/v2engine-p0.XXXXXX)"
 RULES="$FIXTURE/rules-v2.json"
 FIRELOG="$FIXTURE/hook-fire.log"
@@ -162,7 +162,7 @@ separator "Prerequisites"
 [ -f "$ENTRY" ] && pass "unified-hook.sh exists" || { fail "unified-hook.sh MISSING"; exit 1; }
 [ -f "$ENGINE" ] && pass "engine.js exists" || { fail "engine.js MISSING"; exit 1; }
 [ -f "$VALIDATOR" ] && pass "validate-rules.js exists" || { fail "validate-rules.js MISSING"; exit 1; }
-node -e "JSON.parse(require('fs').readFileSync('$REPO_ROOT/claude-hooks/unified/rules-v2.json','utf8'))" 2>/dev/null \
+node -e "JSON.parse(require('fs').readFileSync('$REPO_ROOT/../dev-forge-assets/hooks/rules-v2.json','utf8'))" 2>/dev/null \
     && pass "rules-v2.json valid JSON" || fail "rules-v2.json INVALID"
 LINES=$(wc -l < "$ENGINE")
 [ "$LINES" -lt 800 ] && pass "engine.js $LINES lines < 800" || fail "engine.js $LINES lines >= 800"
@@ -502,8 +502,8 @@ assert_firelog_has "10a: result line action kind" "action=context"
 DISP_FIXTURE="$FIXTURE/disp"
 mkdir -p "$DISP_FIXTURE/unified"
 cp "$DISPATCHER_SRC" "$DISP_FIXTURE/dispatcher.sh"
-cp "$REPO_ROOT/claude-hooks/unified/"unified-hook.sh "$REPO_ROOT/claude-hooks/unified/"engine.js "$REPO_ROOT/claude-hooks/unified/"when-ops.js "$DISP_FIXTURE/unified/"
-cp "$REPO_ROOT/claude-hooks/validate-rules.js" "$DISP_FIXTURE/"
+cp "$REPO_ROOT/packages/engine/unified/"unified-hook.sh "$REPO_ROOT/packages/engine/unified/"engine.js "$REPO_ROOT/packages/engine/unified/"when-ops.js "$DISP_FIXTURE/unified/"
+cp "$REPO_ROOT/packages/engine/validate-rules.js" "$DISP_FIXTURE/"
 mkdir -p "$DISP_FIXTURE/unified/rules.d"
 # probe 规则替代真实 rules-v2.json（真实规则 agents 门控会静默透传，断言需确定性命中）
 printf '{"version":2,"rules":[{"name":"audit-me","on":{"in":["PreToolUse"]},"when":{"op":"tool","in":["Bash"]},"action":[{"op":"context","message":"[audit]"}]}]}' > "$DISP_FIXTURE/unified/rules-v2.json"
@@ -940,7 +940,7 @@ OUTU=$(printf '%s' "$RAW_IN" | CLAUDE_PROJECT_DIR="$REPO_ROOT" HOOK_FIRE_LOG="$F
 scan_run_script_targets() {
 node -e "
 const fs=require('fs'), path=require('path');
-const rd='$REPO_ROOT/claude-hooks/unified/rules.d';
+const rd='$REPO_ROOT/../dev-forge-assets/hooks/rules.d';
 const PREFIX='\${HOOKS_DIR}/';
 const targets=new Set();
 for (const f of fs.readdirSync(rd).sort()) {
@@ -953,7 +953,8 @@ for (const f of fs.readdirSync(rd).sort()) {
   }
 }
 const m=JSON.parse(fs.readFileSync(process.argv[1]));
-const missing=[...targets].filter(t=>!((m.runtime_artifacts||[]).includes(t)));
+const declared=(m.runtime_artifacts||[]).concat(m.asset_artifacts||[]);
+const missing=[...targets].filter(t=>!declared.includes(t));
 process.stdout.write(missing.length===0?'COMPLETE':'INCOMPLETE:'+missing.join(','));" "$1"
 }
 # 判定用精确等值（grep -q COMPLETE 会子串命中 INCOMPLETE — 原 21c 第二层假绿源）
@@ -968,7 +969,7 @@ fi
 node -e "
 const fs=require('fs');
 const m=JSON.parse(fs.readFileSync('$REPO_ROOT/bootstrap/hooks-registration.json'));
-m.runtime_artifacts=(m.runtime_artifacts||[]).filter(t=>t!=='scripts/stop-guard-subagents.sh');
+m.asset_artifacts=(m.asset_artifacts||[]).filter(t=>t!=='scripts/stop-guard-subagents.sh');
 fs.writeFileSync('$FIXTURE/manifest-holed.json', JSON.stringify(m));"
 HOLED_OUT=$(scan_run_script_targets "$FIXTURE/manifest-holed.json")
 if grep -q "INCOMPLETE:scripts/stop-guard-subagents.sh" <<< "$HOLED_OUT"; then

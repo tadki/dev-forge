@@ -6,7 +6,7 @@
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=/dev/null
-. "$REPO_ROOT/claude-hooks/scripts/lib/hook-fire-path.lib.sh"
+. "$REPO_ROOT/packages/engine/scripts/lib/hook-fire-path.lib.sh"
 
 PASS=0
 FAIL=0
@@ -102,7 +102,7 @@ else
 fi
 
 # T8 三入口接线核查（防回退：轮调用从写入路径消失即 FAIL）
-for s in claude-hooks/hook-wrapper.sh claude-hooks/dispatcher.sh claude-hooks/unified/unified-hook.sh; do
+for s in packages/engine/hook-wrapper.sh packages/engine/dispatcher.sh packages/engine/unified/unified-hook.sh; do
   if grep -q 'maybe_rotate_hook_fire_log "$LOG_FILE"' "$REPO_ROOT/$s"; then
     pass "T8 wired: $s"
   else

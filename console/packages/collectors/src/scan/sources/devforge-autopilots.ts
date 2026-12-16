@@ -6,10 +6,10 @@ import { asset, type Collector } from '../../core/types.js';
 export const devforgeAutopilotsCollector: Collector = {
   name: 'devforge-autopilots',
   mode: 'watch',
-  watchPaths: (ctx) => [join(ctx.paths.assetRoot, 'autopilots')],
+  watchPaths: (ctx) => [join(ctx.paths.devforge, 'autopilots')],
   async collect(ctx) {
     const assets: Asset[] = [];
-    const dir = join(ctx.paths.assetRoot, 'autopilots');
+    const dir = join(ctx.paths.devforge, 'autopilots');
 
     for (const f of (await listDir(dir))) {
       if (!/\.(py|sh)$/.test(f)) continue;

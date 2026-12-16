@@ -8,10 +8,10 @@ const ENV_NAME = /\b([A-Z][A-Z0-9_]{4,})\b/g;
 export const devforgeAdaptersCollector: Collector = {
   name: 'devforge-adapters',
   mode: 'watch',
-  watchPaths: (ctx) => [join(ctx.paths.assetRoot, 'adapters')],
+  watchPaths: (ctx) => [join(ctx.paths.devforge, 'adapters')],
   async collect(ctx) {
     const assets: Asset[] = [];
-    const dir = join(ctx.paths.assetRoot, 'adapters');
+    const dir = join(ctx.paths.devforge, 'adapters');
     for (const f of (await listDir(dir)).filter((x) => /\.(sh|py|js)$/.test(x))) {
       const p = join(dir, f);
       const md = (await readText(p)) ?? '';

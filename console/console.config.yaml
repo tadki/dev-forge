@@ -7,9 +7,9 @@ devforge: /home/jerry/tools/dev-forge
 #   machineProfile 机器 profile（跨机器口子：本机检出/服务/平台声明）；缺省 = 本机默认
 #   hooksEngineDir 钩子引擎机制目录；缺省 = <devforge>/claude-hooks
 # 拆库完成时在此改指资产库，例如：
-# assetRoot: /home/jerry/tools/dev-forge-assets
+assetRoot: /home/jerry/tools/dev-forge-assets
 # machineProfile: wsl-105
-# hooksEngineDir: /home/jerry/tools/dev-forge/claude-hooks
+# hooksEngineDir: /home/jerry/tools/dev-forge/packages/engine
 
 # Workspace 注册表（产品域）：multica 平台 workspace_id 为锚点之一，此处为 console 侧权威
 # 语义（Owner 2026-11-05）：所有 harness 同属一个 workspace；kol / godot-mcp / gqt / grepai / dev-forge

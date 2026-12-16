@@ -25,7 +25,7 @@ interface PatchState {
 
 type PatchLiveState = 'applied' | 'drifted' | 'stale' | 'unverified';
 
-const patchesDir = (ctx: CollectContext): string => join(ctx.paths.assetRoot, 'patches');
+const patchesDir = (ctx: CollectContext): string => join(ctx.paths.devforge, 'patches');
 
 /** state 无 runtimeDir 时从 dist 目标路径推导（dist/x.js 的上上级即运行时根） */
 function guessRuntimeDir(state: PatchState): string | undefined {

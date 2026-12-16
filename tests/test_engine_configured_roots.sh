@@ -13,7 +13,7 @@ pass() { echo -e "  ${GREEN}[PASS]${NC} $1"; PASS=$((PASS+1)); }
 fail() { echo -e "  ${RED}[FAIL]${NC} $1"; FAIL=$((FAIL+1)); }
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ENGINE="$REPO_ROOT/claude-hooks/unified/engine.js"
+ENGINE="$REPO_ROOT/packages/engine/unified/engine.js"
 FIXTURE="$(mktemp -d /tmp/engine-roots.XXXXXX)"
 trap 'rm -rf "$FIXTURE"; rm -f /tmp/.hook-fired-roots-* 2>/dev/null' EXIT
 

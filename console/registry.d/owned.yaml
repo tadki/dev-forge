@@ -17,7 +17,8 @@ entries:
   - id: devforge-hooks-engine
     # 平台归属不在此代盖（Owner 2026-11-18）：hook-rule 平台 = 自身 harness 声明；
     # hook-script 平台不自行设置，由使用链继承（derive 框架传递并集）
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/claude-hooks" }
+    # 拆库（2026-12-16）：钩子资产内容在 dev-forge-assets/hooks（匹配资产库根）
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/hooks" }
     meta: { owner: atlas, category: governance, lifecycle: stable, criticality: high, runtime: claude-code, notes: "9 挂载点 → 统一引擎（settings.json hooks）" }
 
   - id: devforge-hook-registrations
@@ -49,6 +50,7 @@ entries:
 
   - id: devforge-autopilots
     # 含 review-prompts 子树（Owner 2026-11-11 目录归集：评审 prompt 只服务 autopilot，归入 autopilots/）
+    # 拆库进行中（2026-12-16）：autopilots 仍在 dev-forge，Phase 3 迁资产库后改指
     match: { pathPrefix: "/home/jerry/tools/dev-forge/autopilots/" }
     platforms: [multica]
     meta: { owner: jerry, category: governance, lifecycle: stable, criticality: medium, runtime: multica }

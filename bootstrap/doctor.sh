@@ -8,6 +8,12 @@ set -uo pipefail
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SELF_DIR/.." && pwd)"
 SETTINGS="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
+# 拆库口子（Owner 2026-12-16）：引擎机制在 packages/engine/；内容根取 engine-paths.json（assets/rules/scripts）
+ENGINE_DIR="$REPO_ROOT/packages/engine"
+ENGINE_PATHS="$ENGINE_DIR/engine-paths.json"
+ASSETS_ROOT="$(node -e "try{const p=require('$ENGINE_PATHS');process.stdout.write(p.scriptsDir||'')}catch(e){}" 2>/dev/null)"
+ASSETS_RULES="$(node -e "try{const p=require('$ENGINE_PATHS');process.stdout.write(p.rulesDir||'')}catch(e){}" 2>/dev/null)"
+RULES_ROOT="${ASSETS_RULES:-$REPO_ROOT/claude-hooks/unified}"
 
 PASS=0; FAIL=0
 ok()  { echo "  [PASS] $1"; PASS=$((PASS+1)); }
@@ -19,23 +25,23 @@ echo "=== dev-forge doctor ==="
 echo "--- 1. runtime artifacts reachable in this checkout"
 while IFS= read -r art; do
   [ -z "$art" ] && continue
-  path="$REPO_ROOT/claude-hooks/${art#\$\{HOOKS_DIR\}/}"
+  path="$ENGINE_DIR/${art#\$\{HOOKS_DIR\}/}"
   if [ -e "$path" ]; then ok "$art"; else bad "$art MISSING"; fi
 done < <(node -e "const m=require('$REPO_ROOT/bootstrap/hooks-registration.json');for(const a of m.runtime_artifacts)console.log(a)")
 
 # ② engine dry-run when evaluation
 echo "--- 2. engine dry-run"
 OUT=$(printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo doctor-probe"}}' | \
-  HOOK_STATE_DIR="$(mktemp -d)" PROJECT_ROOT="$REPO_ROOT" node "$REPO_ROOT/claude-hooks/unified/engine.js" 2>&1)
+  HOOK_STATE_DIR="$(mktemp -d)" PROJECT_ROOT="$REPO_ROOT" node "$ENGINE_DIR/unified/engine.js" 2>&1)
 EC=$?
 [ "$EC" -eq 0 ] && ok "engine exit 0 (dry-run)" || bad "engine exit $EC: $OUT"
 
 # ③ rules schema validation
 echo "--- 3. rules schema"
-if node "$REPO_ROOT/claude-hooks/validate-rules.js" "$REPO_ROOT/claude-hooks/unified/rules-v2.json" >/dev/null 2>&1; then
+if node "$ENGINE_DIR/validate-rules.js" "$RULES_ROOT/rules-v2.json" >/dev/null 2>&1; then
   ok "rules-v2.json VALID"
 else bad "rules-v2.json INVALID"; fi
-if node "$REPO_ROOT/claude-hooks/validate-rules.js" "$REPO_ROOT/claude-hooks/unified/rules.d/runscript-mounts.json" >/dev/null 2>&1; then
+if node "$ENGINE_DIR/validate-rules.js" "$RULES_ROOT/rules.d/runscript-mounts.json" >/dev/null 2>&1; then
   ok "runscript-mounts.json VALID"
 else bad "runscript-mounts.json INVALID"; fi
 
@@ -57,9 +63,9 @@ HITS3=$(grep -rn --exclude=doctor.sh --exclude=dev-forge-migration-plan.md --exc
 
 # ⑤ settings registration consistency (only meaningful post-cutover)
 echo "--- 5. settings registration (post-cutover check)"
-if [ -f "$SETTINGS" ] && grep -q "$REPO_ROOT/claude-hooks/hook-wrapper.sh" "$SETTINGS" 2>/dev/null; then
+if [ -f "$SETTINGS" ] && grep -q "$ENGINE_DIR/hook-wrapper.sh" "$SETTINGS" 2>/dev/null; then
   if node "$SELF_DIR/registry-patch.js" verify --settings "$SETTINGS" \
-    --manifest "$SELF_DIR/hooks-registration.json" --global-hooks "$REPO_ROOT/claude-hooks" >/dev/null 2>&1; then
+    --manifest "$SELF_DIR/hooks-registration.json" --global-hooks "$ENGINE_DIR" >/dev/null 2>&1; then
     ok "settings registered → this checkout"
   else bad "settings registered but inconsistent with manifest"; fi
 else

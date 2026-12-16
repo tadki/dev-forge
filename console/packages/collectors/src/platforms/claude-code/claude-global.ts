@@ -48,7 +48,10 @@ export const claudeGlobalCollector: Collector = {
     const hookManifest = await readJson<{ wrapper?: string; alias?: string }>(
       join(ctx.paths.devforge, 'bootstrap', 'hooks-registration.json')
     );
-    const wrapperToken = hookManifest?.wrapper ? `claude-hooks/${hookManifest.wrapper}` : null;
+    // 拆库（2026-12-16）：引擎在 packages/engine/（机器 profile 可覆写 hooksEngineDir），
+    // 注册命中判据用引擎目录绝对前缀，不再假设旧 claude-hooks/ 布局
+    const engineDir = ctx.config.hooksEngineDir ?? join(ctx.paths.devforge, 'packages', 'engine');
+    const wrapperToken = hookManifest?.wrapper ? join(engineDir, hookManifest.wrapper) : null;
     const hooks = (settings.hooks ?? {}) as SettingsHooks;
     for (const [event, entries] of Object.entries(hooks)) {
       for (let i = 0; i < entries.length; i++) {

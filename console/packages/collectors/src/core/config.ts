@@ -52,7 +52,7 @@ export interface ConsoleConfig {
   assetRoot?: string;
   /** 机器 profile（跨机器口子）：本机的检出/服务/平台声明文件路径或名称。缺省 = 本机默认 */
   machineProfile?: string;
-  /** 钩子引擎机制目录（wrapper/dispatcher/unified-hook/engine.js 所在）；默认 <devforge>/claude-hooks */
+  /** 钩子引擎机制目录（wrapper/dispatcher/unified-hook/engine.js 所在）；默认 <devforge>/packages/engine */
   hooksEngineDir?: string;
 }
 
@@ -63,7 +63,7 @@ export function defaultConfig(root?: { home?: string; devforge?: string }): Cons
     home,
     devforge,
     assetRoot: devforge,
-    hooksEngineDir: join(devforge, 'claude-hooks'),
+    hooksEngineDir: join(devforge, 'packages', 'engine'),
     workspaces: [],
     multica: { cli: 'multica', timeoutMs: 15000, maxTasksPerAgent: 5, enabled: true },
     reports: {
@@ -98,7 +98,7 @@ export async function loadConfig(path: string, overrides?: { home?: string; devf
   // 拆库口子默认值由最终 devforge 派生：未显式声明 assetRoot / hooksEngineDir 时保持旧布局
   cfg.assetRoot = typeof raw.assetRoot === 'string' ? resolveTilde(raw.assetRoot, home) : cfg.devforge;
   cfg.hooksEngineDir =
-    typeof raw.hooksEngineDir === 'string' ? resolveTilde(raw.hooksEngineDir, home) : join(cfg.devforge, 'claude-hooks');
+    typeof raw.hooksEngineDir === 'string' ? resolveTilde(raw.hooksEngineDir, home) : join(cfg.devforge, 'packages', 'engine');
   if (typeof raw.machineProfile === 'string') cfg.machineProfile = resolveTilde(raw.machineProfile, home);
   cfg.multica = { ...base.multica, ...((raw.multica as object) ?? {}) };
   cfg.reports = {

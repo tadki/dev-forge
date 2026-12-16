@@ -55,9 +55,9 @@ describe('devforge-hooks collector repoGating 投影', () => {
   const root = join(tmpdir(), `forge-hooks-test-${Date.now()}`);
 
   it('规则 when 含 repo op → payload.repoGating + repo:* tags；不含 → 字段缺省', async () => {
-    await mkdir(join(root, 'claude-hooks', 'unified', 'rules.d'), { recursive: true });
+    await mkdir(join(root, 'hooks', 'rules.d'), { recursive: true });
     await writeFile(
-      join(root, 'claude-hooks', 'unified', 'rules.d', 'gates.json'),
+      join(root, 'hooks', 'rules.d', 'gates.json'),
       JSON.stringify({
         version: 2,
         rules: [
@@ -86,10 +86,10 @@ describe('devforge-hooks collector repoGating 投影', () => {
 describe('devforge-hooks collector 平台继承（derive 框架）', () => {
   it('规则平台 = 自身 harness；脚本平台 = 挂载规则并集；lib = 引用链传递并集', async () => {
     const root = join(tmpdir(), `forge-hooks-derive-${Date.now()}`);
-    await mkdir(join(root, 'claude-hooks', 'unified', 'rules.d'), { recursive: true });
-    await mkdir(join(root, 'claude-hooks', 'scripts', 'lib'), { recursive: true });
+    await mkdir(join(root, 'hooks', 'rules.d'), { recursive: true });
+    await mkdir(join(root, 'hooks', 'scripts', 'lib'), { recursive: true });
     await writeFile(
-      join(root, 'claude-hooks', 'unified', 'rules.d', 'mix.json'),
+      join(root, 'hooks', 'rules.d', 'mix.json'),
       JSON.stringify({
         rules: [
           { name: 'cc-rule', harness: ['claude-code'], action: [{ op: 'run_script', path: '${HOOKS_DIR}/scripts/cc.sh' }] },
@@ -98,10 +98,10 @@ describe('devforge-hooks collector 平台继承（derive 框架）', () => {
         ],
       })
     );
-    await writeFile(join(root, 'claude-hooks', 'scripts', 'cc.sh'), '#!/bin/bash\n. "${HOOKS_DIR}/scripts/lib/shared.lib.sh"\n');
-    await writeFile(join(root, 'claude-hooks', 'scripts', 'mc.sh'), '#!/bin/bash\n. "${HOOKS_DIR}/scripts/lib/shared.lib.sh"\n');
-    await writeFile(join(root, 'claude-hooks', 'scripts', 'both.sh'), '#!/bin/bash\ntrue\n');
-    await writeFile(join(root, 'claude-hooks', 'scripts', 'lib', 'shared.lib.sh'), '#!/bin/bash\n');
+    await writeFile(join(root, 'hooks', 'scripts', 'cc.sh'), '#!/bin/bash\n. "${HOOKS_DIR}/scripts/lib/shared.lib.sh"\n');
+    await writeFile(join(root, 'hooks', 'scripts', 'mc.sh'), '#!/bin/bash\n. "${HOOKS_DIR}/scripts/lib/shared.lib.sh"\n');
+    await writeFile(join(root, 'hooks', 'scripts', 'both.sh'), '#!/bin/bash\ntrue\n');
+    await writeFile(join(root, 'hooks', 'scripts', 'lib', 'shared.lib.sh'), '#!/bin/bash\n');
 
     const r = await devforgeHooksCollector.collect(makeContext(defaultConfig({ devforge: root })));
     const p = (name: string) =>

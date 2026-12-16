@@ -8,7 +8,7 @@ describe('defaultConfig', () => {
   it('derives assetRoot and hooksEngineDir from devforge (未拆库兼容态)', () => {
     const cfg = defaultConfig({ home: '/h', devforge: '/h/tools/dev-forge' });
     expect(cfg.assetRoot).toBe('/h/tools/dev-forge');
-    expect(cfg.hooksEngineDir).toBe('/h/tools/dev-forge/claude-hooks');
+    expect(cfg.hooksEngineDir).toBe('/h/tools/dev-forge/packages/engine');
     expect(cfg.machineProfile).toBeUndefined();
   });
 });
@@ -27,7 +27,7 @@ describe('loadConfig 拆库口子字段', () => {
     await writeFile(p, 'home: /h\ndevforge: /h/tools/dev-forge\nworkspaces: []\n');
     const cfg = await loadConfig(p);
     expect(cfg.assetRoot).toBe('/h/tools/dev-forge');
-    expect(cfg.hooksEngineDir).toBe('/h/tools/dev-forge/claude-hooks');
+    expect(cfg.hooksEngineDir).toBe('/h/tools/dev-forge/packages/engine');
   });
 
   it('显式 assetRoot / machineProfile / hooksEngineDir 生效并解析 ~', async () => {
@@ -54,6 +54,6 @@ describe('loadConfig 拆库口子字段', () => {
     await writeFile(p, 'home: /h\ndevforge: /h/tools/different-forge\nworkspaces: []\n');
     const cfg = await loadConfig(p);
     expect(cfg.assetRoot).toBe('/h/tools/different-forge');
-    expect(cfg.hooksEngineDir).toBe('/h/tools/different-forge/claude-hooks');
+    expect(cfg.hooksEngineDir).toBe('/h/tools/different-forge/packages/engine');
   });
 });

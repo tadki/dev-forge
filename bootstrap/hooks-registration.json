@@ -18,36 +18,13 @@
     "PermissionRequest"
   ],
   "runtime_artifacts": [
-    "dispatcher.sh",
     "hook-wrapper.sh",
-    "scripts/atlas-taskflow-exit-reminder.sh",
-    "scripts/atlas-taskflow-mark-a.sh",
-    "scripts/atlas-taskflow-mark-b.sh",
-    "scripts/auto-pr-on-stop.sh",
-    "scripts/gdformat-gdlint.sh",
-    "scripts/godot-mcp-launch-path.lib.sh",
-    "scripts/lib/gitlink-probe.sh",
-    "scripts/lib/hook-fire-path.lib.sh",
-    "scripts/lib/read-stdin.lib.sh",
-    "scripts/mcp-tool-presence.sh",
-    "scripts/mention-check.sh",
-    "scripts/plan-mode-allow.sh",
-    "scripts/push-guard.sh",
-    "scripts/repo-checkout.sh",
-    "scripts/stop-guard-subagents.sh",
-    "unified/engine.js",
-    "unified/rules-v2.json",
-    "unified/repos.json",
-    "unified/rules.d/plan-mode-auto-allow.json",
-    "unified/rules.d/push-guard-gates.json",
-    "unified/rules.d/runscript-mounts.json",
-    "unified/rules.d/stop-guard-subagents.json",
+    "dispatcher.sh",
+    "validate-rules.js",
     "unified/unified-hook.sh",
+    "unified/engine.js",
     "unified/when-ops.js",
-    "scripts/taskstop-sidecar-sync.sh",
-    "unified/rules.d/taskstop-sidecar-sync.json",
-    "scripts/stop-guard-background-tasks.sh",
-    "unified/rules.d/stop-guard-background-tasks.json"
+    "scripts/lib/hook-fire-path.lib.sh"
   ],
   "executable_artifacts": [
     "unified/unified-hook.sh"
@@ -84,5 +61,33 @@
         "repo-checkout"
       ]
     }
-  }
+  },
+  "asset_artifacts": [
+    "rules-v2.json",
+    "repos.json",
+    "rules.d/plan-mode-auto-allow.json",
+    "rules.d/push-guard-gates.json",
+    "rules.d/runscript-mounts.json",
+    "rules.d/stop-guard-background-tasks.json",
+    "rules.d/stop-guard-subagents.json",
+    "rules.d/taskstop-sidecar-sync.json",
+    "scripts/atlas-taskflow-exit-reminder.sh",
+    "scripts/atlas-taskflow-mark-a.sh",
+    "scripts/atlas-taskflow-mark-b.sh",
+    "scripts/auto-pr-on-stop.sh",
+    "scripts/gdformat-gdlint.sh",
+    "scripts/godot-mcp-launch-path.lib.sh",
+    "scripts/mcp-tool-presence.sh",
+    "scripts/mention-check.sh",
+    "scripts/plan-mode-allow.sh",
+    "scripts/push-guard.sh",
+    "scripts/repo-checkout.sh",
+    "scripts/stop-guard-background-tasks.sh",
+    "scripts/stop-guard-subagents.sh",
+    "scripts/taskstop-sidecar-sync.sh",
+    "scripts/lib/gitlink-probe.sh",
+    "scripts/lib/read-stdin.lib.sh"
+  ],
+  "asset_root_env": "HOOKS_SCRIPTS_DIR",
+  "contract": "packages/engine/contract.json"
 }

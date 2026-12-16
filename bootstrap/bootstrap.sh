@@ -8,9 +8,13 @@ set -euo pipefail
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SELF_DIR/.." && pwd)"
 SETTINGS="${1:-$HOME/.claude/settings.json}"
+if [ "${1:-}" = "--settings" ]; then SETTINGS="${2:?--settings needs a path}"; fi
 MANIFEST="$SELF_DIR/hooks-registration.json"
-WRAPPER_DIR="$REPO_ROOT/claude-hooks"
+# 拆库口子（Owner 2026-12-16）：机制在 packages/engine/，内容在资产库（engine-paths.json 指路）
+WRAPPER_DIR="$REPO_ROOT/packages/engine"
 WRAPPER="$WRAPPER_DIR/hook-wrapper.sh"
+ASSET_ROOT="${FORGE_ASSET_ROOT:-$(cd "$REPO_ROOT/.." && pwd)/dev-forge-assets}"
+ENGINE_PATHS="$WRAPPER_DIR/engine-paths.json"
 
 
 # ---- 修订 B：toolchain env 注入（写 ~/.config/dev-forge/toolchain.env）----
@@ -35,6 +39,14 @@ fi
 [ -f "$SETTINGS" ] || { echo "bootstrap: settings not found: $SETTINGS" >&2; exit 1; }
 [ -f "$WRAPPER" ] || { echo "bootstrap: wrapper missing: $WRAPPER" >&2; exit 1; }
 [ -f "$MANIFEST" ] || { echo "bootstrap: manifest missing: $MANIFEST" >&2; exit 1; }
+# 资产库内容就位检查：内容缺失 = 钩子零行为，安装必须 loud-fail 而不是静默装出空壳
+[ -f "$ASSET_ROOT/hooks/rules-v2.json" ] || { echo "bootstrap: asset rules missing: $ASSET_ROOT/hooks/rules-v2.json（设置 FORGE_ASSET_ROOT 指向 dev-forge-assets 检出）" >&2; exit 1; }
+
+# 写引擎根配置（machine-local，不入库）：规则/脚本/仓库注册表全部指向资产库 hooks/
+mkdir -p "$WRAPPER_DIR"
+printf '{\n  "rulesDir": "%s",\n  "scriptsDir": "%s",\n  "repoRegistry": "%s"\n}\n' \
+  "$ASSET_ROOT/hooks" "$ASSET_ROOT/hooks" "$ASSET_ROOT/hooks/repos.json" > "$ENGINE_PATHS"
+echo "bootstrap: engine paths written → $ENGINE_PATHS (asset root: $ASSET_ROOT)"
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 BAK="$SETTINGS.bak-bootstrap-$TS"

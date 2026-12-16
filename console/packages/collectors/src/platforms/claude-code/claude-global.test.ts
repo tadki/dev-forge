@@ -99,6 +99,7 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
   beforeAll(async () => {
     hookRoot = await mkdtemp(join(tmpdir(), 'forge-hook-reg-'));
     await mkdir(join(hookRoot, 'bootstrap'), { recursive: true });
+    await mkdir(join(hookRoot, 'packages', 'engine'), { recursive: true });
     await mkdir(join(hookRoot, '.claude'), { recursive: true });
     await writeFile(
       join(hookRoot, 'bootstrap', 'hooks-registration.json'),
@@ -109,12 +110,12 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
       join(hookRoot, '.claude', 'settings.json'),
       JSON.stringify({
         hooks: {
-          PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: '/opt/anywhere/claude-hooks/hook-wrapper.sh PreToolUse unified-hook' }] }],
+          PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `${join(hookRoot, 'packages', 'engine')}/hook-wrapper.sh PreToolUse unified-hook` }] }],
           SessionStart: [
             {
               matcher: '*',
               hooks: [
-                { type: 'command', command: '/opt/anywhere/claude-hooks/hook-wrapper.sh SessionStart unified-hook' },
+                { type: 'command', command: `${join(hookRoot, 'packages', 'engine')}/hook-wrapper.sh SessionStart unified-hook` },
                 { type: 'command', command: 'node "/home/x/.hindsight/coding-agents/dist/claude-sessionstart-hook.js"' },
               ],
             },
@@ -157,7 +158,7 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
       await mkdir(join(noManifest, '.claude'), { recursive: true });
       await writeFile(
         join(noManifest, '.claude', 'settings.json'),
-        JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: '/opt/anywhere/claude-hooks/hook-wrapper.sh PreToolUse unified-hook' }] }] } })
+        JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `${join(hookRoot, 'packages', 'engine')}/hook-wrapper.sh PreToolUse unified-hook` }] }] } })
       );
       const r = await claudeGlobalCollector.collect(makeContext(defaultConfig({ home: noManifest, devforge: noManifest })));
       const pre = r.assets.find((a) => a.id === 'hook-registration:other:PreToolUse-0-0');

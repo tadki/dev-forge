@@ -81,12 +81,15 @@ export function repoGatingOf(when: unknown): { in?: string[]; registered?: boole
 export const devforgeHooksCollector: Collector = {
   name: 'devforge-hooks',
   mode: 'watch',
-  watchPaths: (ctx) => [join(ctx.paths.assetRoot, 'claude-hooks')],
+  watchPaths: (ctx) => [join(ctx.paths.assetRoot, 'hooks'), join(ctx.paths.devforge, 'packages', 'engine')],
   async collect(ctx: CollectContext) {
     const assets: Asset[] = [];
     const relations: Relation[] = [];
-    const hooksDir = join(ctx.paths.assetRoot, 'claude-hooks');
-    const unified = join(hooksDir, 'unified');
+    // 拆库终态：规则/脚本内容在资产库 <assetRoot>/hooks；机制（state/引擎）在 <devforge>/packages/engine
+    const hooksDir = join(ctx.paths.assetRoot, 'hooks');
+    const rulesDir = hooksDir;
+    const engineDir = join(ctx.paths.devforge, 'packages', 'engine');
+    const unified = join(engineDir, 'unified');
 
     // 注册清单 manifest
     const manifest = await readJson<Record<string, unknown>>(join(ctx.paths.devforge, 'bootstrap', 'hooks-registration.json'));
@@ -110,7 +113,7 @@ export const devforgeHooksCollector: Collector = {
     }
 
     // 规则：rules-v2.json + rules.d/*.json
-    const ruleFiles = [join(unified, 'rules-v2.json'), ...(await listDir(join(unified, 'rules.d'))).map((f) => join(unified, 'rules.d', f))];
+    const ruleFiles = [join(rulesDir, 'rules-v2.json'), ...(await listDir(join(rulesDir, 'rules.d'))).map((f) => join(rulesDir, 'rules.d', f))];
     // 使用方分析（采集侧算好，payload.usage 供 UI 展示）：run_script 路径 basename → 挂载规则
     const mountedBy = new Map<string, Set<string>>();
     for (const file of ruleFiles) {
@@ -176,7 +179,7 @@ export const devforgeHooksCollector: Collector = {
     }
 
     // 挂载脚本
-    const scriptsDir = join(hooksDir, 'scripts');
+    const scriptsDir = join(rulesDir, 'scripts');
     for (const f of (await listDir(scriptsDir))) {
       if (!f.endsWith('.sh')) continue;
       const p = join(scriptsDir, f);
