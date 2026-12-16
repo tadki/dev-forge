@@ -162,8 +162,9 @@ separator "Prerequisites"
 [ -f "$ENTRY" ] && pass "unified-hook.sh exists" || { fail "unified-hook.sh MISSING"; exit 1; }
 [ -f "$ENGINE" ] && pass "engine.js exists" || { fail "engine.js MISSING"; exit 1; }
 [ -f "$VALIDATOR" ] && pass "validate-rules.js exists" || { fail "validate-rules.js MISSING"; exit 1; }
-node -e "JSON.parse(require('fs').readFileSync('$REPO_ROOT/../dev-forge-assets/hooks/rules-v2.json','utf8'))" 2>/dev/null \
-    && pass "rules-v2.json valid JSON" || fail "rules-v2.json INVALID"
+# 拆库（2026-12-17）：rules 内容在 dev-forge-assets；其 JSON 合法性由资产库 CI 校验
+# （dev-forge-assets/tests/run_asset_tests.sh → validate-rules + manifest coverage），
+# 引擎机制 CI 不读资产内容。
 LINES=$(wc -l < "$ENGINE")
 [ "$LINES" -lt 800 ] && pass "engine.js $LINES lines < 800" || fail "engine.js $LINES lines >= 800"
 
@@ -932,52 +933,9 @@ OUTU=$(printf '%s' "$RAW_IN" | CLAUDE_PROJECT_DIR="$REPO_ROOT" HOOK_FIRE_LOG="$F
   bash "$DISP_FIXTURE/dispatcher.sh" unified-hook 2>/dev/null)
 [ -z "$OUTU" ] || [ "$OUTU" = "$RAW_IN" ] && pass "21b: unified-hook route still functional (empty rules → passthrough)" || fail "21b: unified-hook route broken: '${OUTU:0:80}'"
 
-# 21c: installer 完整性断言对抗验证 —— 清单漏列场景即红（对 §9a 判别力的事后证明，fixture 内）
-# 构造 rules.d 副本 + 删掉 manifest 中一个挂载脚本条目 → 部署完整性探针逻辑必须判 INCOMPLETE
-# SEE-1559 hardener O3 修复：探针原先仅读 runscript-mounts.json——非该文件来源的
-# run_script 目标（stop-guard-subagents.sh 等）漏列不可见（变异复跑证实假绿）。
-# 改为 union 全部 rules.d/*.json；漏列自检目标同步换成非-mounts 来源目标。
-scan_run_script_targets() {
-node -e "
-const fs=require('fs'), path=require('path');
-const rd='$REPO_ROOT/../dev-forge-assets/hooks/rules.d';
-const PREFIX='\${HOOKS_DIR}/';
-const targets=new Set();
-for (const f of fs.readdirSync(rd).sort()) {
-  if (!f.endsWith('.json')) continue;
-  const part=JSON.parse(fs.readFileSync(path.join(rd,f),'utf8'));
-  for (const r of part.rules||[]) for (const a of (r.action||[])) if (a.op==='run_script'&&a.path) {
-    let p=a.path;
-    if (p.startsWith(PREFIX)) p=p.slice(PREFIX.length);
-    targets.add(p);
-  }
-}
-const m=JSON.parse(fs.readFileSync(process.argv[1]));
-const declared=(m.runtime_artifacts||[]).concat(m.asset_artifacts||[]);
-const missing=[...targets].filter(t=>!declared.includes(t));
-process.stdout.write(missing.length===0?'COMPLETE':'INCOMPLETE:'+missing.join(','));" "$1"
-}
-# 判定用精确等值（grep -q COMPLETE 会子串命中 INCOMPLETE — 原 21c 第二层假绿源）
-PROBE_OUT=$(scan_run_script_targets "$REPO_ROOT/bootstrap/hooks-registration.json")
-if [ "$PROBE_OUT" = "COMPLETE" ]; then
-    pass "21c: manifest-vs-rules.d coverage probe = COMPLETE on shipped state"
-else
-    fail "21c: shipped manifest incomplete (9a would be red): $PROBE_OUT"
-fi
-# 漏列场景注入（fixture 副本）→ 探针必判 INCOMPLETE（目标=非 runscript-mounts 来源的
-# stop-guard-subagents.sh，正是原探针不可见的同族盲区）
-node -e "
-const fs=require('fs');
-const m=JSON.parse(fs.readFileSync('$REPO_ROOT/bootstrap/hooks-registration.json'));
-m.asset_artifacts=(m.asset_artifacts||[]).filter(t=>t!=='scripts/stop-guard-subagents.sh');
-fs.writeFileSync('$FIXTURE/manifest-holed.json', JSON.stringify(m));"
-HOLED_OUT=$(scan_run_script_targets "$FIXTURE/manifest-holed.json")
-if grep -q "INCOMPLETE:scripts/stop-guard-subagents.sh" <<< "$HOLED_OUT"; then
-    pass "21c: holed manifest detected (leak-listed scenario turns assertion red)"
-else
-    fail "21c: holed manifest NOT detected — 9a assertion blind (probe=$HOLED_OUT)"
-fi
-
+# 21c: manifest-vs-规则内容 覆盖探针 —— 拆库（2026-12-17）后随内容契约迁至资产库：
+#   dev-forge-assets/tests/test_hooks_manifest_coverage.sh（引擎机制 CI 不再依赖资产内容，
+#   该探针在资产库 CI 对 shipped 规则/脚本与 runtime/asset_artifacts 清单做完整性对抗验证）。
 # 21d: 聚合 runner 失败传播 —— 单套件红 → run_all 非零退出码。
 # SEE-1381 §SPEC-002 随迁：run_all 已改目录发现（glob test_*.sh），旧 SUITES
 # 列表锚点（剔除本套件/注入假套件的 s.replace）全部失效——副本锚点若留在真仓库
