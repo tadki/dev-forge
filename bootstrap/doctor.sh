@@ -11,7 +11,6 @@ SETTINGS="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 # 拆库口子（Owner 2026-12-16）：引擎机制在 packages/engine/；内容根取 engine-paths.json（assets/rules/scripts）
 ENGINE_DIR="$REPO_ROOT/packages/engine"
 ENGINE_PATHS="$ENGINE_DIR/engine-paths.json"
-ASSETS_ROOT="$(node -e "try{const p=require('$ENGINE_PATHS');process.stdout.write(p.scriptsDir||'')}catch(e){}" 2>/dev/null)"
 ASSETS_RULES="$(node -e "try{const p=require('$ENGINE_PATHS');process.stdout.write(p.rulesDir||'')}catch(e){}" 2>/dev/null)"
 RULES_ROOT="${ASSETS_RULES:-$REPO_ROOT/claude-hooks/unified}"
 
