@@ -48,6 +48,12 @@ export interface ConsoleConfig {
   firstPartyStoreDir?: string;
   /** 平台适配声明目录（platforms.d/*.yaml）；默认 <devforge>/console/platforms.d */
   platformsDir?: string;
+  /** 资产库检出根（拆库口子，Owner 2026-12-16）：资产类别目录（hooks/autopilots/adapters/...）所在仓。缺省 = devforge（未拆库兼容态） */
+  assetRoot?: string;
+  /** 机器 profile（跨机器口子）：本机的检出/服务/平台声明文件路径或名称。缺省 = 本机默认 */
+  machineProfile?: string;
+  /** 钩子引擎机制目录（wrapper/dispatcher/unified-hook/engine.js 所在）；默认 <devforge>/claude-hooks */
+  hooksEngineDir?: string;
 }
 
 export function defaultConfig(root?: { home?: string; devforge?: string }): ConsoleConfig {
@@ -56,6 +62,8 @@ export function defaultConfig(root?: { home?: string; devforge?: string }): Cons
   return {
     home,
     devforge,
+    assetRoot: devforge,
+    hooksEngineDir: join(devforge, 'claude-hooks'),
     workspaces: [],
     multica: { cli: 'multica', timeoutMs: 15000, maxTasksPerAgent: 5, enabled: true },
     reports: {
@@ -87,6 +95,11 @@ export async function loadConfig(path: string, overrides?: { home?: string; devf
   }
   const home = typeof raw.home === 'string' ? resolveTilde(raw.home, base.home) : base.home;
   const cfg: ConsoleConfig = { ...base, ...raw, home } as ConsoleConfig;
+  // 拆库口子默认值由最终 devforge 派生：未显式声明 assetRoot / hooksEngineDir 时保持旧布局
+  cfg.assetRoot = typeof raw.assetRoot === 'string' ? resolveTilde(raw.assetRoot, home) : cfg.devforge;
+  cfg.hooksEngineDir =
+    typeof raw.hooksEngineDir === 'string' ? resolveTilde(raw.hooksEngineDir, home) : join(cfg.devforge, 'claude-hooks');
+  if (typeof raw.machineProfile === 'string') cfg.machineProfile = resolveTilde(raw.machineProfile, home);
   cfg.multica = { ...base.multica, ...((raw.multica as object) ?? {}) };
   cfg.reports = {
     ...base.reports,
