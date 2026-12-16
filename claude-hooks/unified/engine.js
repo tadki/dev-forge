@@ -49,15 +49,57 @@ function sanitizeName(name) {
   return String(name).replace(/[^a-zA-Z0-9_-]/g, '-');
 }
 
+// ---- 可配置根（拆库口子，Owner 2026-12-16）----
+// 机制与内容可分离部署：规则根 / 脚本根（${HOOKS_DIR} 解析目标）/ 仓库注册表 / state 根。
+// 解析顺序：环境变量 > 引擎目录 engine-paths.json（HOOKS_CONFIG_FILE 可覆写）> 现行默认（与引擎同目录）。
+// 显式配置的规则根缺失时不静默回落到别处（防异构规则集；main 记 ERROR 审计行）。
+const ENGINE_DIR = __dirname;
+function loadEnginePaths() {
+  const out = { rulesDir: '', scriptsDir: '', repoRegistry: '', stateDir: '', error: '' };
+  const cfgPath = process.env.HOOKS_CONFIG_FILE || path.join(ENGINE_DIR, 'engine-paths.json');
+  try {
+    if (fs.existsSync(cfgPath)) {
+      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) || {};
+      for (const k of ['rulesDir', 'scriptsDir', 'repoRegistry', 'stateDir']) {
+        if (typeof raw[k] === 'string' && raw[k]) {
+          out[k] = path.isAbsolute(raw[k]) ? raw[k] : path.resolve(ENGINE_DIR, raw[k]);
+        }
+      }
+    }
+  } catch (e) {
+    out.error = `engine-paths-parse file=${cfgPath} err=${e.message}`;
+  }
+  return out;
+}
+const ENGINE_PATHS = loadEnginePaths();
+const RULES_DIR = process.env.HOOKS_RULES_DIR || ENGINE_PATHS.rulesDir || '';
+const SCRIPTS_DIR = process.env.HOOKS_SCRIPTS_DIR || ENGINE_PATHS.scriptsDir || '';
+
+function resolveRepoRegistryPath() {
+  if (process.env.HOOK_REPO_REGISTRY) return process.env.HOOK_REPO_REGISTRY;
+  if (ENGINE_PATHS.repoRegistry) return ENGINE_PATHS.repoRegistry;
+  if (RULES_DIR) {
+    const cand = path.join(RULES_DIR, 'repos.json');
+    if (fs.existsSync(cand)) return cand;
+  }
+  return path.join(ENGINE_DIR, 'repos.json');
+}
+
 // ---- 配置发现与加载 ----
 
 function findConfigFile() {
   if (process.env.UNIFIED_RULES_FILE) return process.env.UNIFIED_RULES_FILE;
+  // 拆库口子：显式规则根优先（内容在资产库）；缺失时直接判定未部署，不落到旧布局
+  if (RULES_DIR) {
+    const configured = path.join(RULES_DIR, 'rules-v2.json');
+    if (fs.existsSync(configured)) return configured;
+    return null;
+  }
   // P1 cutover 修正：全局部署位（引擎运行物所在目录）优先 —— 配置单一真源。
   // 事故根因（2026-09-20）：per-checkout 配置优先使各在跑会话按各自 checkout
   // 的异构 v2 配置求值（规则集互不一致 + 与 v1 双轨），违背空规则灰度前提。
   // checkout 内的 rules-v2.json 仅在全局部署位缺配置时兜底（P4 收敛后保留为安全网）。
-  const deployCandidate = path.join(__dirname, 'rules-v2.json');
+  const deployCandidate = path.join(ENGINE_DIR, 'rules-v2.json');
   if (fs.existsSync(deployCandidate)) return deployCandidate;
   const startDirs = [];
   for (const d of [process.env.PROJECT_ROOT, process.env.CLAUDE_PROJECT_DIR, process.env.PWD || '']) {
@@ -130,7 +172,7 @@ function ruleAgentsMatch(rule) {
 //    ②每次引擎运行扫描 /tmp/.hook-fired-* 中 mtime 超 SENTINEL_TTL_MS 的孤儿哨兵直接 GC。
 // SEE-1430 state-root 修补：部署位 = 本检出 unified/，兜底随部署位自定位（与
 // dispatcher 相对路由、firelog lib 深度同型）；HOOK_STATE_DIR 覆写保留。
-const STATE_ROOT = process.env.HOOK_STATE_DIR || path.join(__dirname, 'state');
+const STATE_ROOT = process.env.HOOK_STATE_DIR || ENGINE_PATHS.stateDir || path.join(ENGINE_DIR, 'state');
 const SENTINEL_TTL_MS = 24 * 60 * 60 * 1000;
 
 // SEE-1333 §SPEC-013 隔离 invariant（组合语义，Owner 组合框架裁定 2026-09-21）：
@@ -354,6 +396,7 @@ function main() {
   }
 
   const logFile = resolveFirelogPath();
+  if (ENGINE_PATHS.error) firelog(logFile, `[unified-hook] WARN ${ENGINE_PATHS.error}`);
 
   // /tmp 旧双根哨兵 GC（超龄孤儿清理；窗口语义与 fail-open 不受影响）
   gcLegacySentinels('/tmp');
@@ -374,7 +417,8 @@ function main() {
 
   const configFile = findConfigFile();
   if (!configFile) {
-    // 项目未部署 v2 配置 → 零行为（无 firelog 行，避免噪音；入口透传）
+    // 显式配置的规则根缺失 = 部署错误，留审计行；未部署（无配置）→ 静默零行为
+    if (RULES_DIR) firelog(logFile, `[unified-hook] ERROR rules-root-missing dir=${RULES_DIR}`);
     process.exit(0);
   }
   const config = loadConfig(configFile, logFile);
@@ -404,9 +448,9 @@ function main() {
     cwd: process.env.PWD || '',
     projectRoot: process.env.PROJECT_ROOT || process.env.CLAUDE_PROJECT_DIR || '',
     taskId: process.env.MULTICA_TASK_ID || '',
-    // repo op 注册表：engine.js 与 repos.json 同目录部署（runtime_artifacts 同源），
-    // __dirname 锚定对任何 configFile 位置都正确；HOOK_REPO_REGISTRY 供测试注入
-    registryPath: process.env.HOOK_REPO_REGISTRY || path.join(__dirname, 'repos.json'),
+    // repo op 注册表：显式配置优先（HOOK_REPO_REGISTRY / engine-paths.json / 规则根下 repos.json），
+    // 否则回落引擎同目录 repos.json（现行部署）
+    registryPath: resolveRepoRegistryPath(),
     warn: (msg) => firelog(logFile, '[unified-hook] WARN ' + msg),
   });
 
@@ -418,7 +462,8 @@ function main() {
   let modified = false;
   let scriptProtocol = null;
   let evaluated = 0;
-  const hooksDir = path.dirname(path.dirname(configFile));
+  // 脚本根：HOOKS_SCRIPTS_DIR（受管配置，资产库 hooks 根）优先；否则现行布局（configFile 上两级）
+  const hooksDir = SCRIPTS_DIR || path.dirname(path.dirname(configFile));
 
   for (const rule of allRules) {
     if (!rule || typeof rule !== 'object') continue;

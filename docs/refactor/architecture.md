@@ -44,18 +44,26 @@ dev-forge 是**跨 Harness 的资产管理与迁移框架**：
 ```
 dev-forge/
 ├─ packages/
-│  ├─ core/      # forge-asset/1 契约、kind 词表、身份/指纹、纯逻辑（line-diff/split-diff/redact）
-│  ├─ engine/    # 钩子引擎机制：wrapper/dispatcher/unified-hook.sh/engine.js/when-ops.js/validate-rules.js + state
-│  ├─ platforms/ # 适配层：claude-code/、multica/（能力矩阵、discovery/read/write、采集器）、codex/（空骨架）
-│  ├─ store/     # 真源库 + 台账：first-party-store、overlay、derive、registry、projection-links
-│  ├─ scan/      # 扫描与对账：collector 调度、reconcile、快照；收编流程接口占位
-│  ├─ migrate/   # 迁移引擎（口子）：plan/apply/rollback/audit
-│  └─ server/    # HTTP API + SSE + 静态托管（ExecStart 路径保持 console/packages/server/dist/index.js 不变）
+│  ├─ schema/    # 框架契约包（@forge/schema）：forge-asset/1
+│  ├─ collectors/# 引擎一致性包（@forge/collectors）：按层分目录（Phase 1 落地）
+│  │  ├─ core/      # 契约类型、配置、身份/指纹、纯逻辑（line-diff/split-diff/redact/git-history/derive/effective）
+│  │  ├─ store/     # 真源库 + 台账：first-party-store、overlay、registry、projection-links
+│  │  ├─ scan/      # 扫描与对账：reconcile、external；sources/ = dev-forge 自身域采集器与观测采集器
+│  │  └─ platforms/ # 适配层：contract.ts（平台契约）、claude-code/、multica/（各平台采集器与物化）
+│  ├─ engine/    # （Phase 2 落位）钩子引擎机制：wrapper/dispatcher/unified-hook.sh/engine.js/when-ops.js/validate-rules.js + state
+│  ├─ server/    # HTTP API + SSE + 静态托管（ExecStart 路径保持 console/packages/server/dist/index.js 不变）
+│  └─ migrate/   # （Phase 4 口子）迁移引擎：plan/apply/rollback/audit
 ├─ apps/console/ # Web UI
-├─ platforms/    # 平台契约 YAML（claude-code.yaml、multica.yaml）
-├─ plugins/      # 外部采集器（原 collectors.d）
+├─ platforms/    # （Phase 3 末/物理拆库后）平台契约 YAML
+├─ plugins/      # （Phase 3 末）外部采集器（原 collectors.d）
 ├─ bootstrap/    # 安装器（hooks 挂载注册、doctor、rollback）
 └─ docs/
+
+> **Phase 1 落地口径（Owner 2026-12-16 审核过的降险调整）**：先采用「包内目录分层」
+> （`packages/collectors/src/{core,store,scan,platforms}`，`@forge/collectors` 作为对外门面），
+> 不立即拆成多个 pnpm 包——server/e2e 的 import 与 CI 构建链在物理拆库（Phase 2/3）时再动，
+> 降低单次改动面。概念边界与测试三层不受影响；引擎物理落位 `packages/engine/` 放在
+> Phase 2 生产切换（bootstrap 重新注册）时执行，避免 Phase 1 触碰线上挂载路径。
 ```
 
 ### dev-forge-assets（资产库，`~/tools/dev-forge-assets`，私有仓）
