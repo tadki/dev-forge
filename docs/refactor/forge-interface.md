@@ -100,10 +100,23 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
    - [x] 模块 e2e：sync→双平台指针→手改捕获→漂移→重投→采纳→回拨→删投影 全周期（19/19 测试）
 3. [x] server HTTP 面 `/api/versioning/*`（8 项操作 + confirm 门；versioning-endpoints.test.ts 8 用例）
 4. [x] Console 前端版本树页 `/versions`（资产 × 指针 × 历史树 + 操作）+ e2e（fixtures 隔离，全链条 1 用例）
-5. [~] 扫描器收敛：devforge-projections 采集器已版本树感知（truth 自动同步 + 外部改动捕获 + treeDrift payload/诊断）
-6. [x] forge CLI 收敛（部分）：adopt 精准 add + 修复 changed 丢管道子 shell 的真 bug（实弹验证 commit 落盘）；完整树集成推迟
-7. [ ] 本地等价 CI 全绿 → push 分支开 PR → CI 绿 → 合并 → 重新部署 forge-console
-8. [ ] 批 6：adopt 三向裁决（merge 语义）——能做完就做
+5. [x] 扫描器收敛：devforge-projections 采集器版本树感知（truth 同步 + 外部改动捕获进投影分支 + treeDrift payload/诊断）
+6. [x] forge CLI 收敛：adopt 精准 add + 修复 changed 丢管道子 shell 真 bug（实弹验证 commit 落盘）
+7. [x] adopt 三向裁决（merge 语义）：merge-base 判 fast-forward / nothing-to-adopt / three-way；
+   git merge-tree --write-tree 自动合成单侧改动，双侧冲突 409 + 冲突文件清单（真源不落盘）
+8. [x] 本地等价 CI 全绿（bash -n / shellcheck / pytest / run_all / validator / 五包+web 单测 /
+   web build / e2e 27/27）→ 推分支开 PR → CI 绿 → 合并 → 重新部署
+9. [x] 线上实弹：7 资产全部 sync-truth 建树（assets@17f138a）；修 ProtectSystem=strict 下
+   /tmp 只读（staging 改 treeRoot）；修 assetsRoot 默认值误指框架仓；修 claude-code.yaml 存量语法错
+10. [x] 事故与防线：e2e 非 git assetsRoot → adopt 误提交进母仓（已 rebase 剔除）→ adopt 守卫
+    （assetsRoot 的 git toplevel 必须 === assetsRoot）+ e2e 真源独立 git 仓
+
+### 批 5 遗留（下轮）
+
+- [ ] forge CLI 完整树集成（bin/forge 仍用旧 projection-git 布局；`forge get ref@hash` 读版本树）
+- [ ] 类 1 平台落点（~/.claude/...）影子 git 投影（当前 versioning 只接类 2 投影区）
+- [ ] migrate 引擎接 /api/migrate/* HTTP 面 + Console 迁移向导页
+- [ ] 收编 UI（intake 已有 HTTP 面）
 
 ### 本地等价 CI 闸口（代替 171 runner）
 
