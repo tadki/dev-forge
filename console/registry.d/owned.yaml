@@ -50,8 +50,8 @@ entries:
 
   - id: devforge-autopilots
     # 含 review-prompts 子树（Owner 2026-11-11 目录归集：评审 prompt 只服务 autopilot，归入 autopilots/）
-    # 拆库进行中（2026-12-16）：autopilots 仍在 dev-forge，Phase 3 迁资产库后改指
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/autopilots/" }
+    # 拆库（2026-12-17）：autopilots 已迁资产库
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/autopilots/" }
     platforms: [multica]
     meta: { owner: jerry, category: governance, lifecycle: stable, criticality: medium, runtime: multica }
 
@@ -60,7 +60,7 @@ entries:
     # 归 multica 平台——platforms 声明同时解除采集器的 platform=none 机械豁免，采集器零改动；
     # sha256 指纹核对了才盖：脚本改动后本条声明自动失效并告警，确认新版后更新指纹；
     # 其余 adapters/ 脚本仍走下方 devforge-adapters 无归属条目
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/adapters/upgrade-multica-selfhost.sh" }
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/adapters/upgrade-multica-selfhost.sh" }
     kind: custom
     sha256: 751dfb2762c0abbad6166cfde38001cd04f84b756e148054e077d8193a97c8a5
     platforms: [multica]
@@ -69,7 +69,7 @@ entries:
   - id: hindsight-mcp-remote
     # Hindsight MCP stdio 转发器（→4894 桥，HINDSIGHT_BANK_ID 选库）：multica 平台 per-agent
     # 挂载 + Claude Code 类 MCP host 直接复用（Owner 2026-11-18）
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/adapters/hindsight-mcp-remote.py" }
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/adapters/hindsight-mcp-remote.py" }
     sha256: 0c1447d4709d2cf54a5a80e944597d0c94e90b74c1f871b410d5d4a5e8682e31
     platforms: [claude-code, multica]
     meta: { owner: jerry, category: infra, lifecycle: stable, criticality: medium, runtime: both }
@@ -77,12 +77,12 @@ entries:
   - id: devforge-adapters
     # adapter 是跨平台胶水脚本（协议翻译/启动包装/事件转发/跨机操作），不适配任何平台：
     # 不声明 platforms（不参与平台对账），资产落平台页未适配桶，注册表照常收录（Owner 2026-11-11）
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/adapters/" }
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/adapters/" }
     meta: { owner: jerry, category: infra, lifecycle: stable, criticality: medium, runtime: standalone }
 
   - id: devforge-patches
     # 本地补丁程序（对第三方运行时/配置的修改以补丁为单位管理；Owner 2026-11-11 从 ~/.hindsight/patches 收编进仓库 patches/）
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/patches/" }
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/patches/" }
     platforms: [claude-code]
     meta: { owner: jerry, category: memory, lifecycle: stable, criticality: medium, runtime: claude-code, notes: "hindsight 插件本地补丁；应用基线 state 由 devforge-patches 采集器实测漂移" }
 
