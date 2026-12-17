@@ -43,8 +43,7 @@ kinds:
       mode: declared
       how: file
       collector: devforge-hooks
-      paths: ["<assetRoot>/hooks/rules-v2.json", "<assetRoot>/hooks/rules.d/*.json"],
-      engine: "<devforge>/packages/engine"
+      paths: ["<assetRoot>/hooks/rules-v2.json", "<assetRoot>/hooks/rules.d/*.json"]
       registry: devforge-hooks-engine
       platformBasis: self
       platformBasisField: harness
