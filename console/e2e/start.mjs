@@ -24,7 +24,7 @@ writeFileSync(
     // 版本树隔离：e2e 用自带的 fixtures/versioning（假真源 + 假 registry），不碰机器本地状态
     .replace('ASSET_ROOT_PLACEHOLDER', assetsRepo)
     .replace('VERSIONING_ROOT_PLACEHOLDER', join(here, 'test-results', 'versioning'))
-    .replace('FORGE_REGISTRY_PLACEHOLDER', join(here, 'fixtures', 'forge-registry.json'))
+    .replace('FORGE_REGISTRY_PLACEHOLDER', join(here, 'fixtures', 'versioning', 'forge-registry.json'))
     .replace('E2E_PROJECTIONS_PLACEHOLDER', join(here, 'test-results', 'projections'))
 );
 
