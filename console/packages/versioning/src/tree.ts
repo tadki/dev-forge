@@ -13,7 +13,6 @@
 // 目录：bare 仓在 treeRoot/<assetId 安全名>.git（每资产一仓），worktree 由服务端安排（见 layouts）。
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const TRUTH_BRANCH = 'truth';
@@ -139,7 +138,9 @@ export class AssetTree {
 
   /** 把一组文件写成 tree 对象（临时 worktree + GIT_INDEX_FILE；对象目录指向 bare 仓） */
   private writeTree(files: Array<{ treePath: string; content: Buffer | string }>): string {
-    const tmp = mkdtempSync(join(tmpdir(), 'ver-wt-'));
+    // staging 目录落在 treeRoot 下（systemd ProtectSystem=strict 时 /tmp 只读；treeRoot 在可写区）
+    mkdirSync(this.deps.treeRoot, { recursive: true });
+    const tmp = mkdtempSync(join(this.deps.treeRoot, '.wt-'));
     const wt = join(tmp, 'wt');
     try {
       // 临时工作树只是 staging 区：GIT_OBJECT_DIRECTORY 指向 bare 仓的对象库，tree/blob 才落在树里

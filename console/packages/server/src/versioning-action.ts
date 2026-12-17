@@ -47,7 +47,9 @@ function registryOf(env: VersioningEnv): Record<string, RegistryEntryV> {
 }
 
 function assetsRootOf(env: VersioningEnv): string {
-  return env.assetRoot ?? join(env.devforgeRoot, 'assets');
+  // assetRoot 缺省 = devforge（框架仓根，ConsoleConfig 兼容默认）→ 生产布局下 assets 是嵌套仓
+  if (env.assetRoot && env.assetRoot !== env.devforgeRoot) return env.assetRoot;
+  return join(env.devforgeRoot, 'assets');
 }
 
 function peelRel(entry: RegistryEntryV, rel: string): string {
