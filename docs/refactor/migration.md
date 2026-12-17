@@ -147,3 +147,8 @@ scan(platform) → candidates[] → 人工/策略 confirm → create manifest + 
 - 采集/扫描钩子：指纹变了 → `projection-git commit`（author=`scanner`）；同步 → `commit author=syncer`；采纳 → 真源线 commit + 投影线打锚点。
 - `forge history <ref>`：列投影线提交；`forge get <ref>@<hash>` 取投影线历史版本、`@truth:<hash>` 取真源历史版本。
 - 审计 `.audit.jsonl` 继续记动作级流水（谁调了 set/sync/adopt）。
+
+### 投影区布局约定（Phase 4 v1 实现，2026-12-17 事故校准）
+
+- 投影区路径：`~/.local/share/dev-forge/projections/<proj_rel>/…`，其中 `proj_rel` **必须是目录**（每资产一个目录），文件在目录内保持 `truth_files` 的相对路径结构（如 `adapter/hindsight-mcp-remote/adapters/hindsight-mcp-remote.py`）。
+- **教训（2026-12-17）**：投影区文件被清理后 multica 共享库指向的坐标即断链。约定：`forge sync` 是重物化的唯一入口；**删除/重建投影区后必须对所有已注册 ref 重跑 `forge sync`**；投影区的完整性校验纳入采集器（Phase 4 批 2）。
