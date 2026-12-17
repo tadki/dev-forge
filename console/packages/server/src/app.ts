@@ -1,3 +1,6 @@
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { forgeEnvelope, forgeHistory, forgeHistoryContent, loadRegistry, resolveForgeRef } from './forge-refs.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Asset } from '@forge/schema';
 import type { PlatformDef, ReconcileReport, RegistryState, WorkspaceDef } from '@forge/collectors';
@@ -35,6 +38,8 @@ export interface AppDeps {
   storeRecords: () => Map<string, StoreRecord>;
   /** 投影映射线（真源 ↔ 投影坐标） */
   projectionLinks: () => Array<{ truthId: string; ref: string; status: string; linkedBy: string; linkedAt: string }>;
+  /** forge 统一取用接口的路径依赖（devforgeRoot/home；来自 console.config） */
+  forgeDeps: () => { devforgeRoot: string; home: string };
   onAfterAction?: () => void;
 }
 
@@ -201,6 +206,37 @@ export function createHandler(deps: AppDeps) {
           );
         }
         return json(res, 200, { total: list.length, assets: list.slice(0, 400).map(liteAsset) });
+      }
+
+      // forge 统一取用接口 HTTP 面（Phase 4，Owner 2026-12-17）：外部经此接触投影
+      const forgeMatch = path.match(/^\/api\/forge\/assets\/([^/]+)(?:\/(history|sync|adopt))?$/);
+      if (forgeMatch) {
+        const ref = decodeURIComponent(forgeMatch[1]);
+        const sub = forgeMatch[2] ?? '';
+        const fdeps = deps.forgeDeps();
+        const reg = loadRegistry(fdeps);
+        const resolved = resolveForgeRef(ref, fdeps, reg);
+        if (!resolved) return json(res, 404, { error: `unknown forge ref: ${ref}` });
+        if (sub === 'history' && req.method === 'GET') {
+          const q = url.searchParams.get('content');
+          if (q) {
+            const c = forgeHistoryContent(ref, q, fdeps);
+            if (c === null) return json(res, 404, { error: `history content not found: ${q}` });
+            return json(res, 200, { ref, hash: q, content: c });
+          }
+          return json(res, 200, { ref, history: forgeHistory(ref, fdeps) });
+        }
+        if ((sub === 'sync' || sub === 'adopt') && req.method === 'POST') {
+          let body: { confirm?: unknown };
+          try { body = JSON.parse(await readBody(req)) as typeof body; } catch { return json(res, 400, { error: 'invalid json' }); }
+          if (body.confirm !== true) return json(res, 400, { error: '写操作需要显式确认：confirm=true' });
+          const r = spawnSync(join(fdeps.devforgeRoot, 'bin', 'forge'), [sub, ref], { encoding: 'utf8', timeout: 60000 });
+          return json(res, 200, { ok: r.status === 0, ref, action: sub, output: (r.stdout || '') + (r.stderr || '') });
+        }
+        if (sub === '' && req.method === 'GET') {
+          return json(res, 200, forgeEnvelope(ref, resolved));
+        }
+        return json(res, 405, { error: 'method not allowed' });
       }
 
       const contentMatch = path.match(/^\/api\/assets\/(.+)\/content$/);

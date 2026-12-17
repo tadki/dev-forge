@@ -24,6 +24,7 @@ ReadWritePaths=%h/tools/dev-forge
 ReadWritePaths=%h/tools/grepai
 ReadWritePaths=%h/tools/godot-qa-toolkit
 ReadWritePaths=%h/.claude
+ReadWritePaths=%h/.local/share/dev-forge
 ReadWritePaths=%h/multica_workspaces
 ReadWritePaths=/mnt/d/GodotProjects
 StateDirectory=forge-console
