@@ -176,7 +176,8 @@ cmd_adopt() {
   local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   [ -d "$proj" ] || die "projection not materialized: $proj（先 forge sync $ref）"
   local changed=0
-  truth_files "$entry" | while IFS=$'\t' read -r p r; do
+  # 进程替换喂 while（在当前 shell 执行——管道会让 while 进子 shell，丢掉 changed 标志）
+  while IFS=$'\t' read -r p r; do
     local src="$proj/$(peel_rel "$entry" "$r")"
     [ -f "$src" ] || continue
     if [ -f "$p" ] && [ "$(sha256sum "$p" | awk '{print $1}')" = "$(sha256sum "$src" | awk '{print $1}')" ]; then
@@ -185,14 +186,17 @@ cmd_adopt() {
     cp -f "$src" "$p" || { echo "[forge] ERROR: 真源不可写: $p" >&2; exit 3; }
     echo "[forge] adopted $r ← projection" >&2
     changed=1
-  done
+  done < <(truth_files "$entry")
   if [ "$changed" = "0" ]; then
     info "no differences: $ref 真源与投影一致，无需采纳"
     return 0
   fi
   local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
   local psha=""; [ -d "$gdir" ] && psha=$(GIT_DIR="$gdir" git rev-parse --short HEAD 2>/dev/null || true)
-  git -C "$ASSETS_ROOT" add -A
+  # 精准 add：只提交该资产的 truth_files（绝不 add -A——仓里无关的未提交内容不得卷进采纳提交）
+  local -a tf=()
+  while IFS=$'\t' read -r p r; do tf+=("$r"); done < <(truth_files "$entry")
+  git -C "$ASSETS_ROOT" add -- "${tf[@]}"
   if git -C "$ASSETS_ROOT" diff --cached --quiet; then
     info "assets repo: nothing to commit"
   else
