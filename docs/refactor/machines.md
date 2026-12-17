@@ -22,7 +22,7 @@
 machine: wsl-105
 roots:
   devforge: /home/jerry/tools/dev-forge
-  assetRoot: /home/jerry/tools/dev-forge-assets
+  assetRoot: /home/jerry/tools/dev-forge/assets
   home: /home/jerry
 platforms: [claude-code, multica]
 collectors: [claude-global, claude-projects, multica, devforge-hooks, ...]

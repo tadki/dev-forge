@@ -37,14 +37,14 @@ describe('loadConfig 拆库口子字段', () => {
       [
         'home: /h',
         'devforge: /h/tools/dev-forge',
-        'assetRoot: ~/tools/dev-forge-assets',
+        'assetRoot: ~/tools/dev-forge/assets',
         'machineProfile: wsl-105',
         'hooksEngineDir: ~/tools/dev-forge/packages/engine',
         'workspaces: []',
       ].join('\n')
     );
     const cfg = await loadConfig(p);
-    expect(cfg.assetRoot).toBe('/h/tools/dev-forge-assets');
+    expect(cfg.assetRoot).toBe('/h/tools/dev-forge/assets');
     expect(cfg.machineProfile).toBe('wsl-105');
     expect(cfg.hooksEngineDir).toBe('/h/tools/dev-forge/packages/engine');
   });
