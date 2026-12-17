@@ -122,7 +122,7 @@ scan(platform) → candidates[] → 人工/策略 confirm → create manifest + 
 
 | 线 | 载体 | 记录什么 | 谁写 |
 |---|---|---|---|
-| **真源线** | 资产库 `assets/` 的 git（`tadki/dev-forge-assets`） | 真源内容的每次变更 | 人类/资产维护：改 `assets/` 并 commit；或裁决 adopt |
+| **真源线** | 资产库 `assets/` 的 git（`Popkit-Games/dev-forge-assets`） | 真源内容的每次变更 | 人类/资产维护：改 `assets/` 并 commit；或裁决 adopt |
 | **投影线**（逐投影） | 每个投影位自己的 git 工作树/提交 | 该投影位每次内容变化（采集器扫描出新版本即记录） | 扫描/同步器自动提交（"自动记录新版本"），外部直接改文件也会被下次扫描收录 |
 | **裁决线** | 真源线里的"采纳"记录 + 投影线里的"重投"记录 | 采纳时两线如何接续 | 裁决动作（adopt / 重投） |
 

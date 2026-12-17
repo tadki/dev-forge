@@ -24,7 +24,7 @@ export interface RegistryEntry {
   file: string;
 }
 
-export function matchesRegistryEntry(asset: Asset, entry: RegistryEntry): boolean {
+export function matchesRegistryEntry(asset: Asset, entry: { match?: RegistryMatch }): boolean {
   const m = entry.match ?? {};
   const included = (m.idPrefix !== undefined && asset.id.startsWith(m.idPrefix))
     || (m.pathPrefix !== undefined && asset.source.path.startsWith(m.pathPrefix))

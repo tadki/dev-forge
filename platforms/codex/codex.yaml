@@ -1,0 +1,53 @@
+# 平台契约 · Codex —— 占位模板（Phase 4 口子，不实现；不在 platforms.d 生效）
+# 用法：接入 Codex 时复制本文件 → console/platforms.d/codex.yaml，逐 kind 填 discovery/read/write，
+#       同步 PLATFORM_IDS + DEFAULT_PLATFORMS 锁步 + 采集器声明该平台 id。
+# 当前状态：全部 applicable:false（「不适用」占位 —— 待按 Codex 能力矩阵逐 kind 打开）。
+# 契约结构见 console/packages/collectors/src/platforms/contract.ts（PlatformDef / PlatformKindDef）。
+id: codex
+label: Codex（占位 · 未接入）
+kinds:
+  instruction:
+    applicable: false
+    note: '占位：Codex 指令文件（AGENTS.md 等）的发现/读写通道未实现'
+  skill:
+    applicable: false
+    note: '占位：Codex 是否有 skill 对象待确认'
+  agent:
+    applicable: false
+    note: '占位：Codex subagent/agent 对象待确认'
+  hook-rule:
+    applicable: false
+    note: '占位：Codex hooks 机制待确认'
+  hook-script:
+    applicable: false
+    note: '占位：Codex hooks 脚本机制待确认'
+  hook-registration:
+    applicable: false
+    note: '占位：Codex hooks 挂载点待确认'
+  patch:
+    applicable: false
+    note: '占位：Codex 本地补丁对象待确认'
+  adapter:
+    applicable: false
+    note: 'adapter 是跨平台胶水脚本，不归属任何平台（与 platform id 无关）'
+  autopilot-registration:
+    applicable: false
+    note: '占位：Codex 无 autopilot 注册对象（multica 平台概念）'
+  autopilot-script:
+    applicable: false
+    note: '占位：autopilot 巡逻脚本归属 multica，Codex 不适用'
+  mcp-endpoint:
+    applicable: false
+    note: '占位：Codex MCP 配置发现通道待确认'
+  env:
+    applicable: false
+    note: '占位：Codex env 配置形态待确认'
+  project:
+    applicable: false
+    note: '占位：项目由 console workspace 注册决定，与平台无关'
+  custom:
+    applicable: false
+    note: '占位：观测/聚合型资产无写通道'
+  service:
+    applicable: false
+    note: '占位：dev 机器运行时对象，不归属任何平台'

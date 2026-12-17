@@ -70,7 +70,7 @@ dev-forge/
 
 > **落点约定（Owner 2026-12-17）**：资产库检出在 dev-forge 检出内的 `assets/` 目录，
 > 外层 git 通过 `.gitignore` 忽略 `assets/`（不跟踪、不 submodule、不钉 SHA）；`assets/`
-> 自身是独立 git 仓（远端 `tadki/dev-forge-assets`），历史、CI、测试各自独立。
+> 自身是独立 git 仓（远端 `Popkit-Games/dev-forge-assets`），历史、CI、测试各自独立。
 > 物理收纳一处、逻辑两仓——资产目录结构规范见下文"资产目录契约"。
 
 ```
