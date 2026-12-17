@@ -256,6 +256,18 @@ export class AssetTree {
     }
   }
 
+  /** 校验 commit 属于本树（返回规范化 full hash；不存在/不可达 → null） */
+  findCommit(hash: string): string | null {
+    try {
+      const full = this.git(['rev-parse', '--verify', '-q', hash]).trim();
+      if (!/^[0-9a-f]{40}$/.test(full)) return null;
+      const reach = this.git(['rev-list', '--all']).split('\n').map((x) => x.trim());
+      return reach.includes(full) ? full : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** 分支历史（newest-first）；rev 可以是分支名或 '--all' */
   log(rev: string, limit = 50): TreeCommit[] {
     if (rev !== '--all' && !this.hasBranch(rev)) return [];

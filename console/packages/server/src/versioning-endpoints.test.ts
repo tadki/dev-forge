@@ -1,0 +1,189 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHandler } from './app.js';
+import { SSEBus } from './sse.js';
+import type { RegistryState } from '@forge/collectors';
+
+let root = '';
+let server: Server;
+let base = '';
+const REF = 'script:demo';
+const PRIMARY = 'multica';
+
+const serverPkg = () => join(root, 'devforge');
+
+function assetsRev(): string {
+  return execFileSync('git', ['-C', join(root, 'devforge', 'assets'), 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+}
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), 'ver-endpoints-'));
+  const devforge = join(root, 'devforge');
+  mkdirSync(join(devforge, 'assets'), { recursive: true });
+  writeFileSync(join(devforge, 'assets', 'demo.sh'), 'v1\n');
+  writeFileSync(
+    join(devforge, 'forge-registry.json'),
+    JSON.stringify({
+      entries: {
+        [REF]: {
+          kind: 'script',
+          name: 'demo',
+          truth_files: ['demo.sh'],
+          proj_rel: 'scripts/demo',
+          platforms: ['multica', 'claude-code'],
+          primary_platform: PRIMARY,
+        },
+      },
+    })
+  );
+  const assets = join(devforge, 'assets');
+  execFileSync('git', ['init', '-q', assets], { stdio: 'ignore' });
+  execFileSync('git', ['-C', assets, 'add', '-A']);
+  execFileSync('git', ['-C', assets, '-c', 'user.name=t', '-c', 'user.email=t@l', 'commit', '-q', '-m', 'seed']);
+
+  const state: RegistryState = { assets: [], relations: [], diagnostics: [], collectorStatus: [], lastCollectedAt: '' };
+  const handler = createHandler({
+    getState: () => state,
+    token: null,
+    sse: new SSEBus(),
+    workspaces: () => [],
+    pushAssets: () => undefined,
+    platforms: () => [],
+    registryEntries: () => [],
+    serviceAction: async () => ({ ok: true, output: '' }),
+    getReconcileReport: () => ({ generatedAt: '', items: [], summary: { missing: 0, undeclared: 0, drift: 0, store: 0, patch: 0, uncovered: 0, total: 0 } }),
+    reconcileAction: async () => ({ status: 'gone', ok: false, output: '' }),
+    saveAssetContent: async () => ({ status: 'invalid', ok: false, output: '' }),
+    toggleHookRule: async () => ({ status: 'invalid', ok: false, output: '' }),
+    storeRecords: () => new Map(),
+    projectionLinks: () => [],
+    forgeDeps: () => ({ devforgeRoot: devforge, home: join(root, 'home') }),
+    versioningDeps: () => ({
+      devforgeRoot: join(root, 'devforge'),
+      home: join(root, 'home'),
+      versioningDeps: { treeRoot: join(root, 'home', '.local', 'share', 'dev-forge', 'versioning') },
+    }),
+  });
+  server = createServer((req, res) => void handler(req, res));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+
+afterAll(() => {
+  server.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const enc = encodeURIComponent;
+
+async function getJson(path: string): Promise<{ status: number; body: any }> {
+  const res = await fetch(base + path);
+  return { status: res.status, body: await res.json() };
+}
+
+async function postJson(path: string, body: unknown): Promise<{ status: number; body: any }> {
+  const res = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+}
+
+function projDir(platform: string): string {
+  const rel = platform === PRIMARY ? 'scripts/demo' : `scripts/demo@${platform}`;
+  return join(root, 'home', '.local', 'share', 'dev-forge', 'projections', rel);
+}
+
+describe('versioning HTTP: sync truth / pointers / materialize / capture / replay / adopt', () => {
+  it('GET /api/versioning/assets lists registry assets with pointers', async () => {
+    const r = await getJson('/api/versioning/assets');
+    expect(r.status).toBe(200);
+    const asset = r.body.assets.find((a: { assetId: string }) => a.assetId === REF);
+    expect(asset).toBeTruthy();
+    expect(asset.declaredPlatforms).toEqual(['multica', 'claude-code']);
+  });
+
+  it('POST sync-truth: reads truth_files from assets repo into truth branch; creates pointers for declared platforms', async () => {
+    const r = await postJson(`/api/versioning/assets/${enc(REF)}/sync-truth`, { confirm: true });
+    expect(r.status).toBe(200);
+    expect(r.body.ok).toBe(true);
+    expect(r.body.truthHash).toBeTruthy();
+    expect(r.body.pointers.map((p: { platform: string }) => p.platform).sort()).toEqual(['claude-code', 'multica']);
+  });
+
+  it('POST materialize: writes the primary platform pointer to the canonical coordinate and others to @platform', async () => {
+    const rMc = await postJson(`/api/versioning/assets/${enc(REF)}/materialize`, { platform: 'multica', confirm: true });
+    expect(rMc.status).toBe(200);
+    expect(readFileSync(join(projDir('multica'), 'demo.sh'), 'utf8')).toBe('v1\n');
+    const rCc = await postJson(`/api/versioning/assets/${enc(REF)}/materialize`, { platform: 'claude-code', confirm: true });
+    expect(rCc.status).toBe(200);
+    expect(readFileSync(join(projDir('claude-code'), 'demo.sh'), 'utf8')).toBe('v1\n');
+  });
+
+  it('POST capture: external edit in multica projection becomes a projection commit → overview shows drift on multica only', async () => {
+    writeFileSync(join(projDir('multica'), 'demo.sh'), 'v1-edited\n');
+    const cap = await postJson(`/api/versioning/assets/${enc(REF)}/capture`, { platform: 'multica', confirm: true });
+    expect(cap.status).toBe(200);
+    expect(cap.body.changed).toBe(true);
+
+    const ov = await getJson(`/api/versioning/assets/${enc(REF)}`);
+    expect(ov.status).toBe(200);
+    const mc = ov.body.overview.pointers.find((p: { platform: string }) => p.platform === 'multica');
+    const cc = ov.body.overview.pointers.find((p: { platform: string }) => p.platform === 'claude-code');
+    expect(mc.drifted).toBe(true);
+    expect(mc.ahead).toBe(1);
+    expect(cc.drifted).toBe(false);
+    expect(ov.body.overview.truthHash).toBeTruthy();
+    // 树含提交历史（供前端历史树）
+    expect(ov.body.commits.length).toBeGreaterThanOrEqual(2);
+    expect(ov.body.diff).toContain('v1-edited');
+  });
+
+  it('POST replay: move the multica pointer to a historical commit and materialize it', async () => {
+    const ov = await getJson(`/api/versioning/assets/${enc(REF)}`);
+    const truthHash = ov.body.overview.truthHash as string;
+    const rep = await postJson(`/api/versioning/assets/${enc(REF)}/replay`, { platform: 'multica', hash: truthHash, confirm: true });
+    expect(rep.status).toBe(200);
+    expect(rep.body.ok).toBe(true);
+    const mat = await postJson(`/api/versioning/assets/${enc(REF)}/materialize`, { platform: 'multica', confirm: true });
+    expect(mat.status).toBe(200);
+    expect(readFileSync(join(projDir('multica'), 'demo.sh'), 'utf8')).toBe('v1\n');
+  });
+
+  it('POST adopt-truth: adopts the projection content into assets repo truth files (precise add) and resets pointer to truth', async () => {
+    // 重新制造一个 multica 侧改动
+    writeFileSync(join(projDir('multica'), 'demo.sh'), 'adopted-v2\n');
+    await postJson(`/api/versioning/assets/${enc(REF)}/capture`, { platform: 'multica', confirm: true });
+    // 额外的未提交杂项在 assets 仓里：adopt 不得把它卷进提交（精准 add 断言）
+    writeFileSync(join(root, 'devforge', 'assets', 'unrelated.txt'), 'junk');
+    const before = assetsRev();
+    const r = await postJson(`/api/versioning/assets/${enc(REF)}/adopt-truth`, { platform: 'multica', confirm: true });
+    expect(r.status).toBe(200);
+    expect(r.body.ok).toBe(true);
+    // assets 仓真源文件更新
+    expect(readFileSync(join(root, 'devforge', 'assets', 'demo.sh'), 'utf8')).toBe('adopted-v2\n');
+    // assets 仓只提交了 truth_files（unrelated.txt 仍 untracked）
+    const status = execFileSync('git', ['-C', join(root, 'devforge', 'assets'), 'status', '--porcelain'], { encoding: 'utf8' });
+    expect(status).toContain('?? unrelated.txt');
+    expect(assetsRev()).not.toBe(before);
+    // 树：truth 分支前进，multica 指针回到 truth（无漂移）
+    const ov = await getJson(`/api/versioning/assets/${enc(REF)}`);
+    expect(ov.body.overview.pointers.find((p: { platform: string }) => p.platform === 'multica').drifted).toBe(false);
+  });
+
+  it('write endpoints require confirm:true (400) and unknown asset → 404', async () => {
+    const noConfirm = await postJson(`/api/versioning/assets/${enc(REF)}/sync-truth`, {});
+    expect(noConfirm.status).toBe(400);
+    const ghost = await getJson('/api/versioning/assets/script%3Aghost');
+    expect(ghost.status).toBe(404);
+  });
+
+  it('POST delete-pointer removes the projection branch and its worktree', async () => {
+    const del = await postJson(`/api/versioning/assets/${enc(REF)}/delete-pointer`, { platform: 'claude-code', confirm: true });
+    expect(del.status).toBe(200);
+    expect(del.body.ok).toBe(true);
+    const ov = await getJson(`/api/versioning/assets/${enc(REF)}`);
+    expect(ov.body.overview.pointers.find((p: { platform: string }) => p.platform === 'claude-code').hash).toBeNull();
+  });
+});

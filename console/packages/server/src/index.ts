@@ -46,6 +46,11 @@ const handler = createHandler({
   workspaces: () => configRef.current.workspaces,
   forgeDeps: () => ({ devforgeRoot: configRef.current.devforge, home: configRef.current.home }),
   registryFile: () => join(configRef.current.devforge, 'console', 'registry.d', 'owned.yaml'),
+  versioningDeps: () => ({
+    devforgeRoot: configRef.current.devforge,
+    home: configRef.current.home,
+    versioningDeps: { treeRoot: join(configRef.current.home, '.local', 'share', 'dev-forge', 'versioning') },
+  }),
   staticDir: hasStatic ? staticDir : undefined,
   pushAssets: (assets, collector) => engine.pushAssets(assets, collector),
   serviceAction: dryActions

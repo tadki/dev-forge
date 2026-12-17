@@ -11,6 +11,17 @@ import { checkAuth } from './auth.js';
 import { serveStatic } from './static.js';
 import { buildIntakeCandidates } from '@forge/collectors';
 import { executeIntakeConfirm, type IntakeConfirmInput } from './intake-action.js';
+import {
+  listVersioningAssets,
+  versioningAssetOverview,
+  versioningSyncTruth,
+  versioningMaterialize,
+  versioningCapture,
+  versioningReplay,
+  versioningAdoptTruth,
+  versioningDeletePointer,
+  type VersioningEnv,
+} from './versioning-action.js';
 import { CONTENT_MAX_CHARS } from './asset-content-action.js';
 import type { SSEBus } from './sse.js';
 
@@ -44,6 +55,8 @@ export interface AppDeps {
   forgeDeps: () => { devforgeRoot: string; home: string };
   /** 收编（intake）声明的落点 registry.d 文件（默认 <devforge>/console/registry.d/owned.yaml） */
   registryFile?: () => string;
+  /** 资产版本树（@forge/versioning）依赖：未配置时 /api/versioning/* 返回 501 */
+  versioningDeps?: () => VersioningEnv;
   onAfterAction?: () => void;
 }
 
@@ -383,6 +396,44 @@ export function createHandler(deps: AppDeps) {
         } catch (e) {
           return json(res, 422, { error: String(e).slice(0, 500) });
         }
+      }
+
+      // 资产版本树（Owner 2026-12-18 语义：真源=master，投影=分支；完全用 git）
+      const verMatch = path.match(/^\/api\/versioning\/assets(?:\/([^/]+)(?:\/([a-z-]+))?)?$/);
+      if (verMatch && req.method === 'GET' && !verMatch[2]) {
+        if (!deps.versioningDeps) return json(res, 501, { error: 'versioning 未配置' });
+        const env = deps.versioningDeps();
+        if (!verMatch[1]) return json(res, 200, { assets: listVersioningAssets(env) });
+        const overview = versioningAssetOverview(decodeURIComponent(verMatch[1]), env);
+        if (!overview) return json(res, 404, { error: `unknown versioning asset: ${decodeURIComponent(verMatch[1])}` });
+        return json(res, 200, overview);
+      }
+      if (verMatch && req.method === 'POST') {
+        if (!deps.versioningDeps) return json(res, 501, { error: 'versioning 未配置' });
+        const env = deps.versioningDeps();
+        const assetId = decodeURIComponent(verMatch[1] ?? '');
+        const op = verMatch[2] ?? '';
+        let body: { confirm?: unknown; platform?: unknown; hash?: unknown };
+        try { body = JSON.parse(await readBody(req, 64 * 1024)) as typeof body; } catch { return json(res, 400, { error: 'invalid json' }); }
+        if (body.confirm !== true) return json(res, 400, { error: '写操作需要显式确认：confirm=true' });
+        const platform = typeof body.platform === 'string' ? body.platform : '';
+        const hash = typeof body.hash === 'string' ? body.hash : '';
+        const r = op === 'sync-truth'
+          ? versioningSyncTruth(assetId, env)
+          : op === 'materialize'
+            ? (platform ? versioningMaterialize(assetId, platform, env) : { status: 'invalid' as const, ok: false, output: 'platform 必填' })
+            : op === 'capture'
+              ? (platform ? versioningCapture(assetId, platform, env) : { status: 'invalid' as const, ok: false, output: 'platform 必填' })
+              : op === 'replay'
+                ? (platform && hash ? versioningReplay(assetId, platform, hash, env) : { status: 'invalid' as const, ok: false, output: 'platform 与 hash 必填' })
+                : op === 'adopt-truth'
+                  ? (platform ? versioningAdoptTruth(assetId, platform, env) : { status: 'invalid' as const, ok: false, output: 'platform 必填' })
+                  : op === 'delete-pointer'
+                    ? (platform ? versioningDeletePointer(assetId, platform, env) : { status: 'invalid' as const, ok: false, output: 'platform 必填' })
+                    : { status: 'invalid' as const, ok: false, output: `unknown versioning op: ${op}` };
+        if (r.status === 'unknown') return json(res, 404, { error: r.output });
+        if (r.status === 'invalid') return json(res, 400, { error: r.output });
+        return json(res, 200, { ok: r.ok, assetId, op, output: r.output, ...(r.data ?? {}) });
       }
 
       // 收编（intake）MVP：候选发现 + 确认归属（追加 registry.d 声明 → 重采后建 truthId）
