@@ -101,10 +101,25 @@ cmd_sync() {
 }
 
 cmd_get() {
-  local ref="${1:?usage: forge get <ref>}"
+  # 支持 <ref>[@<hash>]：带 hash 时从投影线 git 读历史版本内容；不带则读当前投影信封
+  local spec="${1:?usage: forge get <ref>[@<hash>]}"
+  local ref="${spec%%@*}" hash=""
+  [[ "$spec" == *@* ]] && hash="${spec##*@}"
   local entry
   entry=$(resolve_ref "$ref")
   local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local kind; kind=$(echo "$entry" | jq -r .kind)
+  if [ -n "$hash" ]; then
+    local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+    [ -d "$gdir" ] || die "no projection-line history for $ref"
+    local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
+    local peeled; peeled=$(peel_rel "$entry" "$rel")
+    local content
+    content=$(GIT_DIR="$gdir" git show "$hash:$peeled" 2>/dev/null) || die "hash $hash not found in projection-line of $ref"
+    jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" \
+      '{ref:$ref, kind:$kind, historical:true, hash:$hash, content:$content, source:"projection-line"}'
+    return
+  fi
   [ -e "$proj" ] || { cmd_sync "$ref"; }
   local fps
   fps=$(truth_files "$entry" | fingerprints_of)
@@ -112,12 +127,11 @@ cmd_get() {
   stale=$(proj_fingerprints "$entry" | jq --argjson t "$fps" '
     ([.to_entries[] | select(.key as $k | $t[$k] != .value)] | length) > 0')
   jq -n --arg ref "$ref" \
-        --arg kind "$(echo "$entry" | jq -r .kind)" \
+        --arg kind "$kind" \
         --arg proj "$proj" \
         --argjson truth_sha "$fps" \
         --argjson stale "$stale" \
         '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$truth_sha, stale:$stale}'
-  # 内容输出由调用方读投影路径（路径即投影坐标，符合接口设计）
 }
 
 proj_fingerprints() {
@@ -152,6 +166,42 @@ cmd_status() {
      projection_sha256:$proj,
      drifted: ([($proj | to_entries[]) as $p
                 | ($truth[$p.key] // "absent") != $p.value] | any)}'
+}
+
+cmd_adopt() {
+  # forge adopt <ref> —— 以投影当前内容为准写回真源（assets 仓 commit），然后重投对齐。
+  # 真源旧内容不另备份：真源线 git 本身就是历史（可 revert）；投影线指针写进 commit message。
+  local ref="${1:?usage: forge adopt <ref>}"
+  local entry; entry=$(resolve_ref "$ref")
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  [ -d "$proj" ] || die "projection not materialized: $proj（先 forge sync $ref）"
+  local changed=0
+  truth_files "$entry" | while IFS=$'\t' read -r p r; do
+    local src="$proj/$(peel_rel "$entry" "$r")"
+    [ -f "$src" ] || continue
+    if [ -f "$p" ] && [ "$(sha256sum "$p" | awk '{print $1}')" = "$(sha256sum "$src" | awk '{print $1}')" ]; then
+      continue
+    fi
+    cp -f "$src" "$p" || { echo "[forge] ERROR: 真源不可写: $p" >&2; exit 3; }
+    echo "[forge] adopted $r ← projection" >&2
+    changed=1
+  done
+  if [ "$changed" = "0" ]; then
+    info "no differences: $ref 真源与投影一致，无需采纳"
+    return 0
+  fi
+  local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+  local psha=""; [ -d "$gdir" ] && psha=$(GIT_DIR="$gdir" git rev-parse --short HEAD 2>/dev/null || true)
+  git -C "$ASSETS_ROOT" add -A
+  if git -C "$ASSETS_ROOT" diff --cached --quiet; then
+    info "assets repo: nothing to commit"
+  else
+    git -C "$ASSETS_ROOT" -c user.name=forge -c user.email=forge@local commit -q -m "adopt: $ref from projection${psha:+ @ $psha}"
+    echo "[forge] truth-line commit: $(git -C "$ASSETS_ROOT" rev-parse --short HEAD)"
+  fi
+  audit adopt "$ref" "${psha:-unknown}" "projection → truth (assets commit)"
+  cmd_sync "$ref" >/dev/null
+  info "adopted $ref：真源已更新并重投对齐"
 }
 
 cmd_run() {
@@ -252,6 +302,7 @@ case "${1:-}" in
   run)     shift; cmd_run "$@" ;;
   status)  shift; cmd_status "$@" ;;
   history) shift; cmd_history "$@" ;;
+  adopt)   shift; cmd_adopt "$@" ;;
   list)    shift; cmd_list "$@" ;;
   ""|help|-h|--help)
     cat <<'EOF'
@@ -262,6 +313,7 @@ forge — dev-forge 资产统一取用接口
   forge resolve <ref>            ref → 投影区路径（JSON）
   forge status <ref>             真源 vs 投影指纹比对（drifted?）
   forge history <ref>            投影线提交历史（git）
+  forge adopt <ref>              以投影为准采纳进真源（assets commit + 重投）
   forge sync <ref>               真源 → 投影区（物化/重投）
   forge get <ref>                内容模式信封（投影路径 + 指纹 + stale）
   forge run <ref> [-- args...]   解析 → 校验 → 执行（类 2 可调用资产）
