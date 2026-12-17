@@ -96,6 +96,7 @@ cmd_sync() {
   local sha
   sha=$(truth_files "$entry" | fingerprints_of | jq -r 'to_entries[0].value')
   audit sync "$ref" "$sha" "materialized → $proj"
+  pcommit "$ref" "$proj" "sync: from truth ($(sha1sum <<<"$sha" | cut -c1-8))"
   info "synced $ref → $proj"
 }
 
@@ -198,9 +199,44 @@ cmd_set() {
   fi
   local sha; sha=$(sha256sum "$target" | awk '{print $1}')
   audit set "$ref" "$sha" "projection written → $target"
+  pcommit "$ref" "$proj" "set: external write ($(sha1sum <<<"$sha" | cut -c1-8))"
   info "set $ref → $target (sha256=${sha:0:12}…; 真源未改——冲突由扫描器报出后走 adopt/重投裁决)"
   forge_status_line=$(cmd_status "$ref" 2>/dev/null || true)
   echo "$forge_status_line"
+}
+
+# ---- 投影线（版本管理，Owner 2026-12-17 定案；见 docs/refactor/migration.md）----
+PROJ_GIT_ROOT="$HOME/.local/share/dev-forge/projection-git"
+
+# pcommit <ref> <proj_dir> <msg>：投影内容有变化时提交到投影线 git（一投影一线）。
+pcommit() {
+  local ref="$1" projdir="$2" msg="$3"
+  local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+  local rel="${projdir#"$PROJ_ROOT"/}"
+  mkdir -p "$gdir"
+  [ -d "$gdir/objects" ] || git init -q --bare "$gdir"
+  local wt="$PROJ_ROOT/.pwt/${ref//:/--}"
+  mkdir -p "$(dirname "$wt")"
+  GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git checkout -q -f HEAD -- . 2>/dev/null || true
+  rm -rf "$wt"; mkdir -p "$wt"
+  cp -a "$projdir/." "$wt/"
+  GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git add -A
+  if GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git diff --cached --quiet 2>/dev/null; then
+    rm -rf "$wt"; return 0
+  fi
+  GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git -c user.name=forge -c user.email=forge@local commit -q -m "$msg" >/dev/null
+  local sha; sha=$(GIT_DIR="$gdir" git rev-parse --short HEAD)
+  echo "[forge] projection-line commit $sha: $msg" >&2
+  rm -rf "$wt"
+}
+
+cmd_history() {
+  local ref="${1:?usage: forge history <ref> [--limit N]}"
+  local entry; entry=$(resolve_ref "$ref")
+  local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+  [ -d "$gdir" ] || die "no projection-line history for $ref yet（forge sync/set 后产生）"
+  local n="${2:-20}"
+  GIT_DIR="$gdir" git log --oneline -n "$n"
 }
 
 cmd_list() {
@@ -215,6 +251,7 @@ case "${1:-}" in
   sync)    shift; cmd_sync "$@" ;;
   run)     shift; cmd_run "$@" ;;
   status)  shift; cmd_status "$@" ;;
+  history) shift; cmd_history "$@" ;;
   list)    shift; cmd_list "$@" ;;
   ""|help|-h|--help)
     cat <<'EOF'
@@ -224,6 +261,7 @@ forge — dev-forge 资产统一取用接口
   forge list                     列出已注册资产 ref
   forge resolve <ref>            ref → 投影区路径（JSON）
   forge status <ref>             真源 vs 投影指纹比对（drifted?）
+  forge history <ref>            投影线提交历史（git）
   forge sync <ref>               真源 → 投影区（物化/重投）
   forge get <ref>                内容模式信封（投影路径 + 指纹 + stale）
   forge run <ref> [-- args...]   解析 → 校验 → 执行（类 2 可调用资产）
