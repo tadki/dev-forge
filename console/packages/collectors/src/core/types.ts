@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Asset, Collection, Diagnostic } from '@forge/schema';
 import type { ConsoleConfig } from './config.js';
 
@@ -12,6 +13,12 @@ export interface CollectContext {
     assetRoot: string;
     claude: string;
     multicaWorkspaces: string;
+    /** 投影物化根（类 2 投影区）；缺省 ~/.local/share/dev-forge/projections */
+    projectionsRoot: string;
+    /** 资产版本树根（@forge/versioning）；缺省 ~/.local/share/dev-forge/versioning */
+    versioningRoot: string;
+    /** forge ref 注册表路径；缺省 <devforge>/forge-registry.json */
+    forgeRegistry: string;
   };
   now: Date;
   /** 只读探测外部命令（multica CLI 等）— 测试时可注入假实现 */
@@ -41,6 +48,9 @@ export function makeContext(
       assetRoot: config.assetRoot ?? config.devforge,
       claude: `${config.home}/.claude`,
       multicaWorkspaces: `${config.home}/multica_workspaces`,
+      projectionsRoot: config.projectionsRoot ?? join(config.home, '.local', 'share', 'dev-forge', 'projections'),
+      versioningRoot: config.versioningRoot ?? join(config.home, '.local', 'share', 'dev-forge', 'versioning'),
+      forgeRegistry: config.forgeRegistry ?? join(config.devforge, 'forge-registry.json'),
     },
     now: overrides?.now ?? new Date(),
     exec:

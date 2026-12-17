@@ -94,14 +94,14 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 ### 批 5 计划与进度（继续从这里读）
 
 1. [x] 设计落盘：`migration.md`「资产版本树 = git」节（git 概念映射 + 与两仓 git 边界）
-2. [~] 核心包 `console/packages/versioning`（@forge/versioning）：
-   - [x] `src/tree.ts` AssetTree（orphan root truth 分支 + projection/<pid> 分支；9/9 测试过）
-   - [ ] `src/layouts.ts`（worktree 路径约定/物化/外部改动捕获）——测试已写（layouts.test.ts），实现待写（当前 RED）
-   - [ ] `src/index.ts` 出口；pnpm-lock 加 importer
-3. [ ] server HTTP 面 `/api/versioning/:assetId/...`（overview/sync/commit/replay/delete/materialize；写 confirm 门）+ 系列测试
-4. [ ] Console 前端版本树页（资产列表 × 指针 × 历史树 + 操作按钮）；e2e
-5. [ ] 扫描器收敛：devforge-projections 采集器接入版本树（worktree 指纹变化 → 自动提交投影分支；drift → 裁决项）
-6. [ ] forge CLI 收敛到同一套树（get ref@hash 从树读；adopt 改精准 add）
+2. [x] 核心包 `console/packages/versioning`（@forge/versioning）：
+   - [x] `src/tree.ts` AssetTree（orphan root truth 分支 + projection/<pid> 分支）
+   - [x] `src/layouts.ts`（worktree 路径约定/物化/外部改动捕获）
+   - [x] 模块 e2e：sync→双平台指针→手改捕获→漂移→重投→采纳→回拨→删投影 全周期（19/19 测试）
+3. [x] server HTTP 面 `/api/versioning/*`（8 项操作 + confirm 门；versioning-endpoints.test.ts 8 用例）
+4. [x] Console 前端版本树页 `/versions`（资产 × 指针 × 历史树 + 操作）+ e2e（fixtures 隔离，全链条 1 用例）
+5. [~] 扫描器收敛：devforge-projections 采集器已版本树感知（truth 自动同步 + 外部改动捕获 + treeDrift payload/诊断）
+6. [x] forge CLI 收敛（部分）：adopt 精准 add + 修复 changed 丢管道子 shell 的真 bug（实弹验证 commit 落盘）；完整树集成推迟
 7. [ ] 本地等价 CI 全绿 → push 分支开 PR → CI 绿 → 合并 → 重新部署 forge-console
 8. [ ] 批 6：adopt 三向裁决（merge 语义）——能做完就做
 

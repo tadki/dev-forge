@@ -50,6 +50,12 @@ export interface ConsoleConfig {
   platformsDir?: string;
   /** 资产库检出根（拆库口子，Owner 2026-12-16）：资产类别目录（hooks/autopilots/adapters/...）所在仓。缺省 = devforge（未拆库兼容态） */
   assetRoot?: string;
+  /** 资产版本树根（@forge/versioning 的 bare 仓；Owner 2026-12-18 语义）。缺省 ~/.local/share/dev-forge/versioning */
+  versioningRoot?: string;
+  /** 投影物化根（类 2 投影区）。缺省 ~/.local/share/dev-forge/projections */
+  projectionsRoot?: string;
+  /** forge ref 注册表路径（版本树引擎读）。缺省 <devforge>/forge-registry.json */
+  forgeRegistry?: string;
   /** 机器 profile（跨机器口子）：本机的检出/服务/平台声明文件路径或名称。缺省 = 本机默认 */
   machineProfile?: string;
   /** 钩子引擎机制目录（wrapper/dispatcher/unified-hook/engine.js 所在）；默认 <devforge>/packages/engine */
@@ -97,6 +103,9 @@ export async function loadConfig(path: string, overrides?: { home?: string; devf
   const cfg: ConsoleConfig = { ...base, ...raw, home } as ConsoleConfig;
   // 拆库口子默认值由最终 devforge 派生：未显式声明 assetRoot / hooksEngineDir 时保持旧布局
   cfg.assetRoot = typeof raw.assetRoot === 'string' ? resolveTilde(raw.assetRoot, home) : cfg.devforge;
+  cfg.versioningRoot = typeof raw.versioningRoot === 'string' ? resolveTilde(raw.versioningRoot, home) : join(home, '.local', 'share', 'dev-forge', 'versioning');
+  cfg.projectionsRoot = typeof raw.projectionsRoot === 'string' ? resolveTilde(raw.projectionsRoot, home) : join(home, '.local', 'share', 'dev-forge', 'projections');
+  cfg.forgeRegistry = typeof raw.forgeRegistry === 'string' ? resolveTilde(raw.forgeRegistry, home) : undefined;
   cfg.hooksEngineDir =
     typeof raw.hooksEngineDir === 'string' ? resolveTilde(raw.hooksEngineDir, home) : join(cfg.devforge, 'packages', 'engine');
   if (typeof raw.machineProfile === 'string') cfg.machineProfile = resolveTilde(raw.machineProfile, home);

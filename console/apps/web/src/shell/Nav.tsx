@@ -13,6 +13,7 @@ const ITEMS: Array<{ to: string; icon: string; zh: string; en: string }> = [
   { to: '/platforms', icon: '◨', zh: '平台', en: 'PLATFORMS' },
   { to: '/custom', icon: '○', zh: '其他资产', en: 'CUSTOM' },
   { to: '/registry', icon: '◧', zh: '注册表', en: 'REGISTRY' },
+  { to: '/versions', icon: '⎇', zh: '版本树', en: 'VERSIONS' },
   { to: '/graph', icon: '◇', zh: '关系图', en: 'GRAPH' },
 ];
 

@@ -49,7 +49,12 @@ const handler = createHandler({
   versioningDeps: () => ({
     devforgeRoot: configRef.current.devforge,
     home: configRef.current.home,
-    versioningDeps: { treeRoot: join(configRef.current.home, '.local', 'share', 'dev-forge', 'versioning') },
+    assetRoot: configRef.current.assetRoot ?? configRef.current.devforge,
+    projectionsRoot: configRef.current.projectionsRoot,
+    forgeRegistry: configRef.current.forgeRegistry,
+    versioningDeps: {
+      treeRoot: configRef.current.versioningRoot ?? join(configRef.current.home, '.local', 'share', 'dev-forge', 'versioning'),
+    },
   }),
   staticDir: hasStatic ? staticDir : undefined,
   pushAssets: (assets, collector) => engine.pushAssets(assets, collector),

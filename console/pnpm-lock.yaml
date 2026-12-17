@@ -59,6 +59,9 @@ importers:
       '@forge/schema':
         specifier: workspace:*
         version: link:../schema
+      '@forge/versioning':
+        specifier: workspace:*
+        version: link:../versioning
       yaml:
         specifier: ^2.6.1
         version: 2.9.1
@@ -116,6 +119,9 @@ importers:
       '@forge/schema':
         specifier: workspace:*
         version: link:../schema
+      '@forge/versioning':
+        specifier: workspace:*
+        version: link:../versioning
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3

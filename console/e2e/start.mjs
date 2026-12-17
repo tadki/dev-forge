@@ -13,6 +13,11 @@ writeFileSync(
     // 声明与本地库都落在 e2e 目录内：CI 机器上没有 /home/jerry/... 绝对路径
     .replace('REGISTRY_DIR_PLACEHOLDER', join(here, 'fixtures', 'registry.d'))
     .replace('STORE_DIR_PLACEHOLDER', join(here, 'test-results', 'first-party'))
+    // 版本树隔离：e2e 用自带的 fixtures/versioning（假真源 + 假 registry），不碰机器本地状态
+    .replace('ASSET_ROOT_PLACEHOLDER', join(here, 'fixtures'))
+    .replace('VERSIONING_ROOT_PLACEHOLDER', join(here, 'test-results', 'versioning'))
+    .replace('FORGE_REGISTRY_PLACEHOLDER', join(here, 'fixtures', 'forge-registry.json'))
+    .replace('E2E_PROJECTIONS_PLACEHOLDER', join(here, 'test-results', 'projections'))
 );
 
 // 种子库记录 = fixture 完整内容 + 库内版本标注：内容等价（agents 详情断言仍命中）、
@@ -32,6 +37,10 @@ const seededPayload = frontiFixture
   : { instructions: '库内旧版本（真源）' };
 
 // 预置一条与 fixture 指纹不符的库内副本（hash 故意不匹配）→ 触发 store-drift 双向动作用例
+// 版本树/投影 e2e 产物每次运行前清空（自包含：不依赖上次残留，也不留脏状态给下次）
+const vRoot = join(here, 'test-results', 'versioning');
+rmSync(vRoot, { recursive: true, force: true });
+rmSync(join(here, 'test-results', 'projections'), { recursive: true, force: true });
 const storeDir = join(here, 'test-results', 'first-party');
 rmSync(storeDir, { recursive: true, force: true });
 mkdirSync(storeDir, { recursive: true });

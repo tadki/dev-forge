@@ -432,7 +432,11 @@ export function createHandler(deps: AppDeps) {
                     ? (platform ? versioningDeletePointer(assetId, platform, env) : { status: 'invalid' as const, ok: false, output: 'platform 必填' })
                     : { status: 'invalid' as const, ok: false, output: `unknown versioning op: ${op}` };
         if (r.status === 'unknown') return json(res, 404, { error: r.output });
-        if (r.status === 'invalid') return json(res, 400, { error: r.output });
+        if (r.status === 'invalid') {
+          const conflict = (r.data as { conflict?: boolean } | undefined)?.conflict === true;
+          const conflictedFiles = (r.data as { conflictedFiles?: string[] } | undefined)?.conflictedFiles ?? [];
+          return json(res, conflict ? 409 : 400, conflict ? { conflict: true, conflictedFiles, error: r.output } : { error: r.output });
+        }
         return json(res, 200, { ok: r.ok, assetId, op, output: r.output, ...(r.data ?? {}) });
       }
 

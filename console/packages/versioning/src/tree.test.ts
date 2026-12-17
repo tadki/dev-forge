@@ -128,6 +128,37 @@ describe('AssetTree: git-backed per-asset version tree', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('mergeBase finds the common ancestor and mergeTrees auto-merges disjoint changes', () => {
+    const { root, deps } = tmpRoot();
+    const t = AssetTree.open('script:merge', deps);
+    const v1 = t.syncTruth([{ treePath: 'a.sh', content: 'a1' }, { treePath: 'b.sh', content: 'b1' }], 'sync: v1')!;
+    t.resetProjectionToTruth('claude-code');
+    // 投影改 b
+    t.commitProjection('claude-code', [{ treePath: 'a.sh', content: 'a1' }, { treePath: 'b.sh', content: 'b-proj' }], 'set: edit b');
+    // 真源改 a
+    t.syncTruth([{ treePath: 'a.sh', content: 'a-truth' }, { treePath: 'b.sh', content: 'b1' }], 'sync: v2');
+    expect(t.mergeBase('truth', 'projection/claude-code')).toBe(v1);
+    const m = t.mergeTrees('truth', 'projection/claude-code');
+    expect(m.clean).toBe(true);
+    const merged = t.readTreeObject(m.treeHash);
+    expect(merged.get('a.sh')!.toString()).toBe('a-truth');
+    expect(merged.get('b.sh')!.toString()).toBe('b-proj');
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('mergeTrees reports conflicted files when both sides change the same line', () => {
+    const { root, deps } = tmpRoot();
+    const t = AssetTree.open('script:conflict', deps);
+    t.syncTruth([{ treePath: 'a.sh', content: 'line1\nline2\n' }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    t.commitProjection('claude-code', [{ treePath: 'a.sh', content: 'line1-PROJ\nline2\n' }], 'set: edit');
+    t.syncTruth([{ treePath: 'a.sh', content: 'line1-TRUTH\nline2\n' }], 'sync: v2');
+    const m = t.mergeTrees('truth', 'projection/claude-code');
+    expect(m.clean).toBe(false);
+    expect(m.conflictedFiles).toContain('a.sh');
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it('diff between truth and a projection shows the textual change', () => {
     const { root, deps } = tmpRoot();
     const t = AssetTree.open('script:demo', deps);

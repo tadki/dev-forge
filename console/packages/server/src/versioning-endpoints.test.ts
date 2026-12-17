@@ -187,3 +187,117 @@ describe('versioning HTTP: sync truth / pointers / materialize / capture / repla
     expect(ov.body.overview.pointers.find((p: { platform: string }) => p.platform === 'claude-code').hash).toBeNull();
   });
 });
+
+describe('versioning HTTP: three-way adopt (merge semantics)', () => {
+  // 独立夹具：新资产 triple:demo —— 造真分叉（truth 改了 A；投影改了 B）+ 真冲突（双边改同一行）
+  let root2 = '';
+  let base2 = '';
+  let server2: Server;
+  const REF2 = 'script:triple';
+
+  beforeAll(async () => {
+    root2 = mkdtempSync(join(tmpdir(), 'ver-3way-'));
+    const devforge = join(root2, 'devforge');
+    mkdirSync(join(devforge, 'assets'), { recursive: true });
+    writeFileSync(join(devforge, 'assets', 'a.sh'), 'line1\nline2\n');
+    writeFileSync(join(devforge, 'assets', 'b.txt'), 'b-orig\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({
+        entries: {
+          [REF2]: {
+            kind: 'script',
+            name: 'triple',
+            truth_files: ['a.sh', 'b.txt'],
+            proj_rel: 'scripts/triple',
+            platforms: ['claude-code'],
+            primary_platform: 'claude-code',
+          },
+        },
+      })
+    );
+    const assets = join(devforge, 'assets');
+    execFileSync('git', ['init', '-q', assets], { stdio: 'ignore' });
+    execFileSync('git', ['-C', assets, 'add', '-A']);
+    execFileSync('git', ['-C', assets, '-c', 'user.name=t', '-c', 'user.email=t@l', 'commit', '-q', '-m', 'seed']);
+
+    const state: RegistryState = { assets: [], relations: [], diagnostics: [], collectorStatus: [], lastCollectedAt: '' };
+    const handler = createHandler({
+      getState: () => state,
+      token: null,
+      sse: new SSEBus(),
+      workspaces: () => [],
+      pushAssets: () => undefined,
+      platforms: () => [],
+      registryEntries: () => [],
+      serviceAction: async () => ({ ok: true, output: '' }),
+      getReconcileReport: () => ({ generatedAt: '', items: [], summary: { missing: 0, undeclared: 0, drift: 0, store: 0, patch: 0, uncovered: 0, total: 0 } }),
+      reconcileAction: async () => ({ status: 'gone', ok: false, output: '' }),
+      saveAssetContent: async () => ({ status: 'invalid', ok: false, output: '' }),
+      toggleHookRule: async () => ({ status: 'invalid', ok: false, output: '' }),
+      storeRecords: () => new Map(),
+      projectionLinks: () => [],
+      forgeDeps: () => ({ devforgeRoot: devforge, home: join(root2, 'home') }),
+      versioningDeps: () => ({
+        devforgeRoot: devforge,
+        home: join(root2, 'home'),
+        versioningDeps: { treeRoot: join(root2, 'home', '.local', 'share', 'dev-forge', 'versioning') },
+      }),
+    });
+    server2 = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((r) => server2.listen(0, '127.0.0.1', r));
+    base2 = `http://127.0.0.1:${(server2.address() as { port: number }).port}`;
+  });
+
+  afterAll(() => {
+    server2.close();
+    rmSync(root2, { recursive: true, force: true });
+  });
+
+  async function post2(path: string, body: unknown): Promise<{ status: number; body: any }> {
+    const res = await fetch(base2 + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  }
+
+  it('auto-merges when truth and projection changed disjoint files (three-way, no conflict)', async () => {
+    // 1) 初始化树 + 物化
+    expect((await post2(`/api/versioning/assets/${enc(REF2)}/sync-truth`, { confirm: true })).status).toBe(200);
+    await post2(`/api/versioning/assets/${enc(REF2)}/materialize`, { platform: 'claude-code', confirm: true });
+    // 2) 投影改 b.txt（捕获）
+    const projDir = join(root2, 'home', '.local', 'share', 'dev-forge', 'projections', 'scripts', 'triple');
+    writeFileSync(join(projDir, 'b.txt'), 'b-projection-change\n');
+    await post2(`/api/versioning/assets/${enc(REF2)}/capture`, { platform: 'claude-code', confirm: true });
+    // 3) 真源（assets 仓）改 a.sh 并 sync-truth → truth 与投影分叉（不同文件）
+    writeFileSync(join(root2, 'devforge', 'assets', 'a.sh'), 'line1-CHANGED\nline2\n');
+    execFileSync('git', ['-C', join(root2, 'devforge', 'assets'), '-c', 'user.name=t', '-c', 'user.email=t@l', 'commit', '-qam', 'truth edit']);
+    await post2(`/api/versioning/assets/${enc(REF2)}/sync-truth`, { confirm: true });
+    // 4) adopt-truth：三向合并自动合成（a.sh 取真源新版 + b.txt 取投影改动）
+    const r = await post2(`/api/versioning/assets/${enc(REF2)}/adopt-truth`, { platform: 'claude-code', confirm: true });
+    expect(r.status).toBe(200);
+    expect(r.body.ok).toBe(true);
+    expect(r.body.merge).toBe('three-way');
+    expect(readFileSync(join(root2, 'devforge', 'assets', 'a.sh'), 'utf8')).toBe('line1-CHANGED\nline2\n');
+    expect(readFileSync(join(root2, 'devforge', 'assets', 'b.txt'), 'utf8')).toBe('b-projection-change\n');
+    // 采纳后无漂移
+    const ov = await (await fetch(`${base2}/api/versioning/assets/${enc(REF2)}`)).json();
+    expect(ov.overview.pointers[0].drifted).toBe(false);
+  });
+
+  it('reports a conflict when both sides changed the same line (no silent overwrite)', async () => {
+    // 继续在已合并的树上：真源与投影同时改 a.sh 第一行 → 冲突
+    await post2(`/api/versioning/assets/${enc(REF2)}/materialize`, { platform: 'claude-code', confirm: true });
+    const projDir = join(root2, 'home', '.local', 'share', 'dev-forge', 'projections', 'scripts', 'triple');
+    writeFileSync(join(projDir, 'a.sh'), 'line1-PROJECTION\nline2\n');
+    await post2(`/api/versioning/assets/${enc(REF2)}/capture`, { platform: 'claude-code', confirm: true });
+    writeFileSync(join(root2, 'devforge', 'assets', 'a.sh'), 'line1-TRUTH\nline2\n');
+    execFileSync('git', ['-C', join(root2, 'devforge', 'assets'), '-c', 'user.name=t', '-c', 'user.email=t@l', 'commit', '-qam', 'truth edit 2']);
+    await post2(`/api/versioning/assets/${enc(REF2)}/sync-truth`, { confirm: true });
+
+    const r = await post2(`/api/versioning/assets/${enc(REF2)}/adopt-truth`, { platform: 'claude-code', confirm: true });
+    expect(r.status).toBe(409);
+    expect(r.body.conflict).toBe(true);
+    expect(r.body.conflictedFiles).toContain('a.sh');
+    // 真源文件未被覆盖（冲突时不落盘）
+    expect(readFileSync(join(root2, 'devforge', 'assets', 'a.sh'), 'utf8')).toBe('line1-TRUTH\nline2\n');
+  });
+});

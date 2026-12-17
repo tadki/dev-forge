@@ -102,7 +102,7 @@ export class AssetTree {
       GIT_COMMITTER_EMAIL: this.deps.authorEmail ?? 'forge@local',
       ...opts.env,
     };
-    return execFileSync('git', args, { encoding: 'utf8', env, cwd: opts.cwd, input: opts.input as never, maxBuffer: 64 * 1024 * 1024 });
+    return execFileSync('git', args, { encoding: 'utf8', env, cwd: opts.cwd, input: opts.input as never, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
   }
 
   /** 分支是否存在 */
@@ -284,6 +284,43 @@ export class AssetTree {
   /** 全树提交（所有分支可达的去重提交，newest-first；供历史树可视化） */
   allCommits(limit = 200): TreeCommit[] {
     return this.log('--all', limit);
+  }
+
+  /** 两分支的 merge-base（共同祖先；无共同祖先 → null） */
+  mergeBase(a: string, b: string): string | null {
+    try {
+      return this.git(['merge-base', a, b]).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 三向合并（git merge-tree --write-tree，git 2.38+）：返回 { clean, treeHash?, conflictedFiles? }。
+   * 不落 ref、不动工作树——由调用方决定怎么用结果（adopt 采纳走这条路）。
+   */
+  mergeTrees(a: string, b: string): { clean: boolean; treeHash: string; conflictedFiles: string[] } {
+    // git merge-tree --write-tree 退出码：0=干净，1=冲突；输出：首行 tree hash，随后冲突文件清单（--name-only）
+    let out = '';
+    let code = 0;
+    try {
+      out = this.git(['merge-tree', '--write-tree', '--name-only', a, b]);
+    } catch (e) {
+      const err = e as { stdout?: string; status?: number };
+      out = String(err.stdout ?? '');
+      code = typeof err.status === 'number' ? err.status : 1;
+    }
+    const lines = out.split('\n').filter(Boolean);
+    const treeHash = lines[0]?.trim() ?? '';
+    if (code === 0) return { clean: true, treeHash, conflictedFiles: [] };
+    // 冲突输出：首行 tree，空行分隔后是文件名（git 文档：conflicted file info 段）
+    const conflictedFiles = lines.slice(1).filter((l) => !l.startsWith('Auto-merging') && !l.startsWith('CONFLICT'));
+    return { clean: false, treeHash, conflictedFiles };
+  }
+
+  /** 取 tree hash 的完整文件表（mergetree 结果用；类似 readTree，rev 是 tree 对象） */
+  readTreeObject(treeHash: string): Map<string, Buffer> {
+    return this.readTree(treeHash);
   }
 
   /** truth → projection 的漂移（ahead=投影领先 / behind=落后；无分支 → null） */
