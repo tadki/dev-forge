@@ -173,6 +173,36 @@ cmd_run() {
   eval "${runner/\{proj\}/$proj} \"\$@\""
 }
 
+cmd_set() {
+  # forge set <ref> [--file F|-] —— 写投影区 + 审计。
+  # 不自动改真源：扫描器（devforge-projections）发现指纹差 → 走既有 store-drift 裁决。
+  local ref="${1:?usage: forge set <ref> [--file F|-]}"
+  shift || true
+  local file="-"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --file) file="$2"; shift 2 ;;
+      *) die "unknown arg for set: $1" ;;
+    esac
+  done
+  local entry; entry=$(resolve_ref "$ref")
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
+  local target; target="$proj/$(peel_rel "$entry" "$rel")"
+  mkdir -p "$(dirname "$target")"
+  if [ "$file" = "-" ]; then
+    cat > "$target"
+  else
+    [ -f "$file" ] || die "source file not found: $file"
+    cp -f "$file" "$target"
+  fi
+  local sha; sha=$(sha256sum "$target" | awk '{print $1}')
+  audit set "$ref" "$sha" "projection written → $target"
+  info "set $ref → $target (sha256=${sha:0:12}…; 真源未改——冲突由扫描器报出后走 adopt/重投裁决)"
+  forge_status_line=$(cmd_status "$ref" 2>/dev/null || true)
+  echo "$forge_status_line"
+}
+
 cmd_list() {
   need_registry
   jq -r '.entries | to_entries[] | "\(.key)\t\(.value.kind)\t\(.value.name // "")"' "$REGISTRY"
@@ -181,7 +211,7 @@ cmd_list() {
 case "${1:-}" in
   resolve) shift; cmd_resolve "$@" ;;
   get)     shift; cmd_get "$@" ;;
-  set)     die "forge set 未实现（Phase 4 批 2：写投影 + 审计）" ;;
+  set)     shift; cmd_set "$@" ;;
   sync)    shift; cmd_sync "$@" ;;
   run)     shift; cmd_run "$@" ;;
   status)  shift; cmd_status "$@" ;;
