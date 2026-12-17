@@ -1,6 +1,45 @@
 # 迁移引擎与扫描收编接口草案（Phase 4 口子）
 
-## 资产统一取用接口（Owner 2026-12-17 提案）
+## 资产统一取用接口（Owner 2026-12-17 定案 v2）
+
+外部（脚本/平台任务/其他机器）取用资产只走统一接口，**不 import 内部路径**——内部存储与版本管理由框架演进，接口稳定。
+
+### 两类投影（Owner 2026-12-17 定案）
+
+| | 类 1：平台原生落点投影 | 类 2：自建可调用资产投影 |
+|---|---|---|
+| 物化位置 | 平台固定位置（`~/.claude/...`、multica 对象、workdir） | 自建投影区 `~/.local/share/dev-forge/projections/<kind>/<id>/` |
+| 谁读它 | 平台运行时自己读 | 外部经 `forge` 接口读（`forge get/resolve/run`） |
+| 谁改它 | 平台/人直接改 | `forge set` 写投影（审计），也可被人直接改 |
+| 扫描器比对 | 采集器读平台落点 → 指纹 vs 真源 | 采集器读投影区 → 指纹 vs 真源 |
+| 冲突裁决 | store-drift → adopt / 重投（既有机制） | 同一套（既有机制） |
+
+**四个共同定案**（Owner 2026-12-17 拍板）：
+1. 投影**统一可读可写**，不分只读/可写两类；冲突一律交既有裁决层（adopt / 重投），不设旁路。
+2. 投影区：`~/.local/share/dev-forge/projections/`（机器本地、不进 git、每台机器各自物化），坐标 `projection://<kind>/<id>/...`。
+3. 调用入口：本机 PATH 的 `forge` CLI（多机跨调用后续走 HTTP `/api/assets/:ref`）。
+4. 6 条 autopilot 平台描述本轮改成 `forge run autopilot:<id>` 引用式。
+
+### CLI 契约（`packages/forge-cli`，bin 为 `forge`）
+
+```
+forge resolve <ref>            # 位置模式：返回投影区绝对路径 + sha256 + stale 标记（JSON 或 --format text）
+forge get <ref>                # 内容模式：返回标准信封（content + fingerprint + provenance），不含内部路径
+forge set <ref> [--file F|-]   # 写投影区（+ 审计行）；不自动改真源 → 由扫描器产生 store-drift 裁决
+forge sync <ref>               # 真源 → 投影区（物化/重投；= reconcile 的「以真源为准重投」执行器）
+forge run <ref> [-- args...]   # 解析 → 指纹校验 → 执行（类 2 可调用资产；审计）
+forge list [--kind K]          # 列出可调用资产（ref / kind / 描述）
+```
+
+- `ref`：`<kind>:<name>`（如 `autopilot:architecture_sweep`）或资产 id；解析链 = 台账声明 → 真源库副本 → 投影区。
+- 审计：`~/.local/share/dev-forge/projections/.audit.jsonl`（谁/何时/ref/sha256/action）。
+- 版本槽：`forge get <ref>@<hash>` 取历史版；`GET /api/assets/:ref/versions` 后续加，接口形状不变。
+
+### 扫描器对接
+
+- projection 区新增采集器（或 `devforge-projections`）→ 读 `~/.local/share/dev-forge/projections/**` 文件 → 与真源库副本比指纹 → 走既有 `store-drift` 裁决（adopt/重投）。
+- `projection-links` 坐标类型新增 `projection://`。
+
 
 外部（脚本/平台任务/其他机器）取用资产只走统一接口，**不 import 内部路径**——内部存储与版本管理由框架演进，接口稳定：
 
@@ -76,3 +115,40 @@ scan(platform) → candidates[] → 人工/策略 confirm → create manifest + 
 ## 平台能力矩阵（每平台一份，本次先列 claude-code / multica）
 
 见 `console/platforms.d/claude-code.yaml` 与 `multica.yaml` 现有 `kinds.<kind>.write` 声明；将来在 `packages/platforms/<id>/capabilities.ts` 里以类型化矩阵呈现（`applicable / native / emulated / read-only / none`）。
+
+## 版本管理（Owner 2026-12-17 提上日程：借 Git 做）
+
+### 三条独立的版本线
+
+| 线 | 载体 | 记录什么 | 谁写 |
+|---|---|---|---|
+| **真源线** | 资产库 `assets/` 的 git（`tadki/dev-forge-assets`） | 真源内容的每次变更 | 人类/资产维护：改 `assets/` 并 commit；或裁决 adopt |
+| **投影线**（逐投影） | 每个投影位自己的 git 工作树/提交 | 该投影位每次内容变化（采集器扫描出新版本即记录） | 扫描/同步器自动提交（"自动记录新版本"），外部直接改文件也会被下次扫描收录 |
+| **裁决线** | 真源线里的"采纳"记录 + 投影线里的"重投"记录 | 采纳时两线如何接续 | 裁决动作（adopt / 重投） |
+
+**两类投影都走投影线**：类 1 原生落点（如 `~/.claude/...`）在落点旁建影子 git（如 `<proj>/.git` 或集中 `~/.local/share/dev-forge/projection-git/<id>.git` + worktree），类 2 投影区 `~/.local/share/dev-forge/projections/<kind>/<id>/` 本身就是 git 工作树。**"根要不要进真源"是两条线**：投影线永不自动进真源线；进真源只能经裁决（adopt）。
+
+### 关键问题：投影历经 N 次版本后，被采纳为真源，怎么接上？
+
+场景：真源停在 v3；投影位被外部改了 3 次（v3→p4→p5→p6），投影线记录了 p4/p5/p6。此时裁决「以投影为准采纳」：
+
+1. **采纳动作 = 把投影当前内容（p6）写成真源线的一个新提交**（`adopt: <asset> from <projection> @ <sha>`），真源线得到 v4 = p6 的内容；**不**把 p6 的提交父链硬接进真源线（两线历史语义不同，硬接会产生假血缘）。
+2. **中间版本（p4、p5）不丢**：投影线保留完整 p4/p5/p6 提交；真源线的 v4 提交正文记录 `absorbed-from: <projection-line-ref> p6` 指针，需要追溯时 `git show` 投影线历史即可。默认不把 p4/p5 逐个灌进真源线（避免把"投影位的临时改动"误当正式版本）；如果要"把投影的整条历史导入真源线"，另给 `--replay-history` 选项（逐提交 cherry-pick，冲突时人处理）。
+3. **采纳后投影线被"重锚"**：投影线打一个 `synced-to-truth:<真源v4 sha>` 标签/记录，此后投影线的后续提交（p7…）相对 v4 计算增量；扫描器用 `投影当前内容 vs 真源 v4` 判 stale，而不再跟 v3 比。
+4. **反向（重投）**：真源 v4 改了 → `forge sync` 把真源当前内容写进投影区（投影线同样记一个 commit `sync: from truth v5`），不算冲突。
+5. **并发/多次采纳**：若采纳时真源已前进（比如真源 v4 与 v3 分叉）→ 不直接覆盖，进入三向裁决（base=两线共同祖先的共同指纹 / ours=真源 / theirs=投影），解决后同样生成新的真源提交 + 重锚。这是 **merge 语义**，不是 fast-forward。
+6. **冲突态本身**：projection-links 里投影位处于 `drifted` 时，扫描器每次发现新内容都追加投影线提交（不丢历史）；裁决后 resolve 到 `synced` 并写入锚点。
+7. **只在投影线变更时落 git 提交**（不是每次扫描）：采集器对投影内容算指纹，**指纹变化才 commit**，否则静默（避免 watcher 刷屏）。
+8. **跨机器**：每台机器有自己的投影线（本地 git），跨机器的投影线不合并（机器互不干扰原则）；真源线是唯一共享的。
+
+### 落地对象（最小实现）
+
+- 投影线 git 目录：`~/.local/share/dev-forge/projection-git/<assetId>.git`（bare）+ 工作树 `~/.local/share/dev-forge/projections/<kind>/<id>/`（类 2）；类 1 的落点只做"影子 git"（bare 库 + `git --work-tree=<落点>` 提交），不移动平台文件。
+- 采集/扫描钩子：指纹变了 → `projection-git commit`（author=`scanner`）；同步 → `commit author=syncer`；采纳 → 真源线 commit + 投影线打锚点。
+- `forge history <ref>`：列投影线提交；`forge get <ref>@<hash>` 取投影线历史版本、`@truth:<hash>` 取真源历史版本。
+- 审计 `.audit.jsonl` 继续记动作级流水（谁调了 set/sync/adopt）。
+
+### 投影区布局约定（Phase 4 v1 实现，2026-12-17 事故校准）
+
+- 投影区路径：`~/.local/share/dev-forge/projections/<proj_rel>/…`，其中 `proj_rel` **必须是目录**（每资产一个目录），文件在目录内保持 `truth_files` 的相对路径结构（如 `adapter/hindsight-mcp-remote/adapters/hindsight-mcp-remote.py`）。
+- **教训（2026-12-17）**：投影区文件被清理后 multica 共享库指向的坐标即断链。约定：`forge sync` 是重物化的唯一入口；**删除/重建投影区后必须对所有已注册 ref 重跑 `forge sync`**；投影区的完整性校验纳入采集器（Phase 4 批 2）。

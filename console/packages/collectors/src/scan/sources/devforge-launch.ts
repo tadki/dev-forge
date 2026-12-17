@@ -6,7 +6,7 @@ import { asset, exemptSource, type Collector } from '../../core/types.js';
 export const devforgeLaunchCollector: Collector = {
   name: 'devforge-launch',
   mode: 'watch',
-  watchPaths: (ctx) => [join(ctx.paths.assetRoot, 'repo-sync'), join(ctx.paths.assetRoot, 'launch')],
+  watchPaths: (ctx) => [join(ctx.paths.assetRoot, 'repo-sync'), join(ctx.paths.assetRoot, 'services')],
   async collect(ctx) {
     const assets: Asset[] = [];
     const relations: Relation[] = [];

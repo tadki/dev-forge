@@ -11,6 +11,7 @@
 | one_shot 哨兵 | `packages/engine/unified/state/` 7583 个（从 claude-hooks/unified/state 迁移） | 7497（自然增长） |
 | settings 注册 | 11 时点 → `packages/engine/hook-wrapper.sh`（bootstrap 备份 `settings.json.bak-bootstrap-20261216T144520Z`） | 旧 `claude-hooks/` 路径 |
 | 服务 | forge-console / forge-console-dev / grepai-watch-seed / multica-telegram-notifier / toolchain-start-all 全 active；7310 = 200 | 一致 |
+| 资产库落点 | `dev-forge/assets`（嵌套独立 git 仓；外层 `.gitignore`；watcher 按该路径索引） | Owner 2026-12-17 定案（先独立仓、后收纳，双仓结构保留） |
 | 资产测试 | dev-forge-assets：GREEN=43 FAIL=0 SKIP=29；dev-forge：p0 199、validator 285、configured-roots 14、doctor 14、run_all ALL GREEN | — |
 
 ## 控制台 API（`http://127.0.0.1:7310`，Bearer token 来自 `~/.config/forge-console/env`）

@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# forge — dev-forge 资产统一取用接口（Phase 4 v1，Owner 2026-12-17 定案）
+# 职责：ref → 解析（真源 assets/）→ 投影区物化 → 指纹校验 → 读/写/执行。
+# 设计文档：docs/refactor/migration.md「资产统一取用接口 v2」。
+# 投影区（类 2 自建可调用资产）：~/.local/share/dev-forge/projections/
+# 审计：~/.local/share/dev-forge/projections/.audit.jsonl
+set -euo pipefail
+
+DEVFORGE_ROOT="${DEVFORGE_ROOT:-/home/jerry/tools/dev-forge}"
+ASSETS_ROOT="${FORGE_ASSETS_ROOT:-$DEVFORGE_ROOT/assets}"
+PROJ_ROOT="${FORGE_PROJECTIONS_ROOT:-$HOME/.local/share/dev-forge/projections}"
+REGISTRY="$DEVFORGE_ROOT/forge-registry.json"
+AUDIT="$PROJ_ROOT/.audit.jsonl"
+
+die() { echo "[forge] ERROR: $*" >&2; exit 1; }
+info() { echo "[forge] $*" >&2; }
+
+need_registry() {
+  [ -f "$REGISTRY" ] || die "registry missing: $REGISTRY"
+  command -v jq >/dev/null || die "jq not found"
+}
+
+audit() {
+  local action="$1" ref="$2" sha="$3" detail="${4:-}"
+  mkdir -p "$PROJ_ROOT"
+  printf '{"ts":"%s","action":"%s","ref":"%s","sha256":"%s","detail":"%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$action" "$ref" "$sha" "$detail" >> "$AUDIT"
+}
+
+# resolve_ref <ref> → 输出 JSON：{kind,name,truth,projection,run}
+resolve_ref() {
+  local ref="$1"
+  need_registry
+  local entry
+  entry=$(jq -e --arg r "$ref" '.entries[$r] // empty' "$REGISTRY") || true
+  [ -n "$entry" ] || die "unknown ref: $ref（见 $REGISTRY entries）"
+  echo "$entry" | jq --arg ar "$ASSETS_ROOT" --arg pr "$PROJ_ROOT" \
+    '. + {truth: ($ar + .truth_rel), projection: ($pr + .proj_rel)}'
+}
+
+cmd_resolve() {
+  local ref="${1:?usage: forge resolve <ref>}"
+  local entry; entry=$(resolve_ref "$ref")
+  local proj; proj=$(echo "$entry" | jq -r '.proj_rel')
+  local truth; truth=$(truth_files "$entry" | fingerprints_of)
+  jq -n --arg ref "$ref" --arg kind "$(echo "$entry" | jq -r .kind)"         --arg proj "$PROJ_ROOT/$proj" --argjson sha "$truth"         '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$sha}'
+}
+
+# peel_rel <entry> <truth_rel>：truth 文件相对投影根的位置（= truth_rel 去掉 assets/<类别>/ 前缀后的部分）
+peel_rel() {
+  local entry="$1" rel="$2"
+  local strip; strip=$(echo "$entry" | jq -r '.strip_prefix // ""')
+  if [ -n "$strip" ] && [ "${rel#"$strip"}" != "$rel" ]; then
+    echo "${rel#"$strip"}"
+  else
+    echo "$(basename "$rel")"
+  fi
+}
+
+truth_files() {
+  # entry.truth_files = [relpath...]（相对 assets 根）；逐个输出 "abs\trel"
+  local entry="$1" f
+  echo "$entry" | jq -r '.truth_files[]' | while read -r f; do
+    printf '%s\t%s\n' "$ASSETS_ROOT/$f" "$f"
+  done
+}
+
+fingerprints_of() {
+  # <path>\t<rel> 流 → sha256 映射 JSON
+  local line p r
+  echo -n '{'
+  local first=1
+  while IFS=$'\t' read -r p r; do
+    [ -f "$p" ] || die "truth file missing: $p"
+    h=$(sha256sum "$p" | awk '{print $1}')
+    [ $first -eq 1 ] || echo -n ','
+    printf '"%s":"%s"' "$r" "$h"
+    first=0
+  done
+  echo -n '}'
+}
+
+cmd_sync() {
+  local ref="${1:?usage: forge sync <ref>}"
+  local entry
+  entry=$(resolve_ref "$ref")
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  mkdir -p "$(dirname "$proj")"
+  truth_files "$entry" | while IFS=$'\t' read -r p r; do
+    # 投影内保持资产内相对层级（去掉 truth_files 顶部前缀 → 相对 proj_rel 之后的部分）：
+    # 支持脚本 source lib/ 等同目录依赖。prefix 去掉取 peel_rel。
+    dst="$proj/$(peel_rel "$entry" "$r")"
+    mkdir -p "$(dirname "$dst")"
+    cp -f "$p" "$dst"
+  done
+  local sha
+  sha=$(truth_files "$entry" | fingerprints_of | jq -r 'to_entries[0].value')
+  audit sync "$ref" "$sha" "materialized → $proj"
+  pcommit "$ref" "$proj" "sync: from truth ($(sha1sum <<<"$sha" | cut -c1-8))"
+  info "synced $ref → $proj"
+}
+
+cmd_get() {
+  # 支持 <ref>[@<hash>]：带 hash 时从投影线 git 读历史版本内容；不带则读当前投影信封
+  local spec="${1:?usage: forge get <ref>[@<hash>]}"
+  local ref="${spec%%@*}" hash=""
+  [[ "$spec" == *@* ]] && hash="${spec##*@}"
+  local entry
+  entry=$(resolve_ref "$ref")
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local kind; kind=$(echo "$entry" | jq -r .kind)
+  if [ -n "$hash" ]; then
+    local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+    [ -d "$gdir" ] || die "no projection-line history for $ref"
+    local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
+    local peeled; peeled=$(peel_rel "$entry" "$rel")
+    local content
+    content=$(GIT_DIR="$gdir" git show "$hash:$peeled" 2>/dev/null) || die "hash $hash not found in projection-line of $ref"
+    jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" \
+      '{ref:$ref, kind:$kind, historical:true, hash:$hash, content:$content, source:"projection-line"}'
+    return
+  fi
+  [ -e "$proj" ] || { cmd_sync "$ref"; }
+  local fps
+  fps=$(truth_files "$entry" | fingerprints_of)
+  local stale
+  stale=$(proj_fingerprints "$entry" | jq --argjson t "$fps" '
+    ([.to_entries[] | select(.key as $k | $t[$k] != .value)] | length) > 0')
+  jq -n --arg ref "$ref" \
+        --arg kind "$kind" \
+        --arg proj "$proj" \
+        --argjson truth_sha "$fps" \
+        --argjson stale "$stale" \
+        '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$truth_sha, stale:$stale}'
+}
+
+proj_fingerprints() {
+  local entry="$1" f
+  echo -n '{'
+  local first=1
+  local pref
+  pref=$(echo "$entry" | jq -r '.proj_rel')
+  echo "$entry" | jq -r '.truth_files[]' | while read -r f; do
+    p="$PROJ_ROOT/$pref/$(peel_rel "$entry" "$f")"
+    [ $first -eq 1 ] || echo -n ','
+    if [ -f "$p" ]; then
+      h=$(sha256sum "$p" | awk '{print $1}')
+      printf '"%s":"%s"' "$f" "$h"
+    else
+      printf '"%s":null' "$f"
+    fi
+    first=0
+  done
+  echo -n '}'
+}
+
+cmd_status() {
+  local ref="${1:?usage: forge status <ref>}"
+  local entry; entry=$(resolve_ref "$ref")
+  local truth proj
+  truth=$(truth_files "$entry" | fingerprints_of)
+  proj=$(proj_fingerprints "$entry")
+  jq -n --arg ref "$ref" --argjson truth "$truth" --argjson proj "$proj" '
+    {ref:$ref,
+     truth_sha256:$truth,
+     projection_sha256:$proj,
+     drifted: ([($proj | to_entries[]) as $p
+                | ($truth[$p.key] // "absent") != $p.value] | any)}'
+}
+
+cmd_adopt() {
+  # forge adopt <ref> —— 以投影当前内容为准写回真源（assets 仓 commit），然后重投对齐。
+  # 真源旧内容不另备份：真源线 git 本身就是历史（可 revert）；投影线指针写进 commit message。
+  local ref="${1:?usage: forge adopt <ref>}"
+  local entry; entry=$(resolve_ref "$ref")
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  [ -d "$proj" ] || die "projection not materialized: $proj（先 forge sync $ref）"
+  local changed=0
+  truth_files "$entry" | while IFS=$'\t' read -r p r; do
+    local src="$proj/$(peel_rel "$entry" "$r")"
+    [ -f "$src" ] || continue
+    if [ -f "$p" ] && [ "$(sha256sum "$p" | awk '{print $1}')" = "$(sha256sum "$src" | awk '{print $1}')" ]; then
+      continue
+    fi
+    cp -f "$src" "$p" || { echo "[forge] ERROR: 真源不可写: $p" >&2; exit 3; }
+    echo "[forge] adopted $r ← projection" >&2
+    changed=1
+  done
+  if [ "$changed" = "0" ]; then
+    info "no differences: $ref 真源与投影一致，无需采纳"
+    return 0
+  fi
+  local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+  local psha=""; [ -d "$gdir" ] && psha=$(GIT_DIR="$gdir" git rev-parse --short HEAD 2>/dev/null || true)
+  git -C "$ASSETS_ROOT" add -A
+  if git -C "$ASSETS_ROOT" diff --cached --quiet; then
+    info "assets repo: nothing to commit"
+  else
+    git -C "$ASSETS_ROOT" -c user.name=forge -c user.email=forge@local commit -q -m "adopt: $ref from projection${psha:+ @ $psha}"
+    echo "[forge] truth-line commit: $(git -C "$ASSETS_ROOT" rev-parse --short HEAD)"
+  fi
+  audit adopt "$ref" "${psha:-unknown}" "projection → truth (assets commit)"
+  cmd_sync "$ref" >/dev/null
+  info "adopted $ref：真源已更新并重投对齐"
+}
+
+cmd_run() {
+  local ref="${1:?usage: forge run <ref> [-- args...]}"
+  shift || true
+  local entry; entry=$(resolve_ref "$ref")
+  local runner
+  runner=$(echo "$entry" | jq -r '.run // empty')
+  [ -n "$runner" ] || die "ref $ref has no run command"
+  # 确保投影最新（真源变了就重物化）
+  local st; st=$(cmd_status "$ref" | tail -n +1)
+  if echo "$st" | jq -e '.drifted' >/dev/null; then
+    info "projection stale → re-syncing from truth"
+    cmd_sync "$ref" >/dev/null
+  fi
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local sha; sha=$(echo "$st" | jq -r '.truth_sha256 | to_entries[0].value')
+  audit run "$ref" "$sha" "runner=$runner"
+  # runner 模板：{proj} 占位符替换为投影根
+  eval "${runner/\{proj\}/$proj} \"\$@\""
+}
+
+cmd_set() {
+  # forge set <ref> [--file F|-] —— 写投影区 + 审计。
+  # 不自动改真源：扫描器（devforge-projections）发现指纹差 → 走既有 store-drift 裁决。
+  local ref="${1:?usage: forge set <ref> [--file F|-]}"
+  shift || true
+  local file="-"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --file) file="$2"; shift 2 ;;
+      *) die "unknown arg for set: $1" ;;
+    esac
+  done
+  local entry; entry=$(resolve_ref "$ref")
+  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
+  local target; target="$proj/$(peel_rel "$entry" "$rel")"
+  mkdir -p "$(dirname "$target")"
+  if [ "$file" = "-" ]; then
+    cat > "$target"
+  else
+    [ -f "$file" ] || die "source file not found: $file"
+    cp -f "$file" "$target"
+  fi
+  local sha; sha=$(sha256sum "$target" | awk '{print $1}')
+  audit set "$ref" "$sha" "projection written → $target"
+  pcommit "$ref" "$proj" "set: external write ($(sha1sum <<<"$sha" | cut -c1-8))"
+  info "set $ref → $target (sha256=${sha:0:12}…; 真源未改——冲突由扫描器报出后走 adopt/重投裁决)"
+  forge_status_line=$(cmd_status "$ref" 2>/dev/null || true)
+  echo "$forge_status_line"
+}
+
+# ---- 投影线（版本管理，Owner 2026-12-17 定案；见 docs/refactor/migration.md）----
+PROJ_GIT_ROOT="$HOME/.local/share/dev-forge/projection-git"
+
+# pcommit <ref> <proj_dir> <msg>：投影内容有变化时提交到投影线 git（一投影一线）。
+pcommit() {
+  local ref="$1" projdir="$2" msg="$3"
+  local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+  local rel="${projdir#"$PROJ_ROOT"/}"
+  mkdir -p "$gdir"
+  [ -d "$gdir/objects" ] || git init -q --bare "$gdir"
+  local wt="$PROJ_ROOT/.pwt/${ref//:/--}"
+  mkdir -p "$(dirname "$wt")"
+  GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git checkout -q -f HEAD -- . 2>/dev/null || true
+  rm -rf "$wt"; mkdir -p "$wt"
+  cp -a "$projdir/." "$wt/"
+  GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git add -A
+  if GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git diff --cached --quiet 2>/dev/null; then
+    rm -rf "$wt"; return 0
+  fi
+  GIT_DIR="$gdir" GIT_WORK_TREE="$wt" git -c user.name=forge -c user.email=forge@local commit -q -m "$msg" >/dev/null
+  local sha; sha=$(GIT_DIR="$gdir" git rev-parse --short HEAD)
+  echo "[forge] projection-line commit $sha: $msg" >&2
+  rm -rf "$wt"
+}
+
+cmd_history() {
+  local ref="${1:?usage: forge history <ref> [--limit N]}"
+  local entry; entry=$(resolve_ref "$ref")
+  local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+  [ -d "$gdir" ] || die "no projection-line history for $ref yet（forge sync/set 后产生）"
+  local n="${2:-20}"
+  GIT_DIR="$gdir" git log --oneline -n "$n"
+}
+
+cmd_list() {
+  need_registry
+  jq -r '.entries | to_entries[] | "\(.key)\t\(.value.kind)\t\(.value.name // "")"' "$REGISTRY"
+}
+
+case "${1:-}" in
+  resolve) shift; cmd_resolve "$@" ;;
+  get)     shift; cmd_get "$@" ;;
+  set)     shift; cmd_set "$@" ;;
+  sync)    shift; cmd_sync "$@" ;;
+  run)     shift; cmd_run "$@" ;;
+  status)  shift; cmd_status "$@" ;;
+  history) shift; cmd_history "$@" ;;
+  adopt)   shift; cmd_adopt "$@" ;;
+  list)    shift; cmd_list "$@" ;;
+  ""|help|-h|--help)
+    cat <<'EOF'
+forge — dev-forge 资产统一取用接口
+
+用法:
+  forge list                     列出已注册资产 ref
+  forge resolve <ref>            ref → 投影区路径（JSON）
+  forge status <ref>             真源 vs 投影指纹比对（drifted?）
+  forge history <ref>            投影线提交历史（git）
+  forge adopt <ref>              以投影为准采纳进真源（assets commit + 重投）
+  forge sync <ref>               真源 → 投影区（物化/重投）
+  forge get <ref>                内容模式信封（投影路径 + 指纹 + stale）
+  forge run <ref> [-- args...]   解析 → 校验 → 执行（类 2 可调用资产）
+
+环境变量:
+  DEVFORGE_ROOT            默认 /home/jerry/tools/dev-forge
+  FORGE_ASSETS_ROOT        默认 $DEVFORGE_ROOT/assets
+  FORGE_PROJECTIONS_ROOT   默认 ~/.local/share/dev-forge/projections
+EOF
+    ;;
+  *) die "unknown command: $1（forge help）" ;;
+esac

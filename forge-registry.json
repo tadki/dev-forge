@@ -1,0 +1,79 @@
+{
+  "_comment": "forge 统一取用接口的 ref 注册表（Phase 4 v1）。truth_files 相对 assets/ 根；proj_rel 相对投影区根；run 里的 {proj} 会被替换为投影根。新增资产 = 落一条 entry。",
+  "entries": {
+    "adapter:hindsight-mcp-remote": {
+      "kind": "adapter",
+      "name": "hindsight stdio→HTTP 桥",
+      "truth_files": [
+        "adapters/hindsight-mcp-remote.py"
+      ],
+      "proj_rel": "adapter/hindsight-mcp-remote"
+    },
+    "autopilot:architecture_sweep": {
+      "kind": "autopilot",
+      "name": "架构日检（wrapper）",
+      "truth_files": [
+        "autopilots/architecture_sweep.sh",
+        "autopilots/architecture_sweep.py",
+        "autopilots/configs/kol.json",
+        "autopilots/lib/common_env.sh",
+        "autopilots/multica_helpers.py",
+        "autopilots/kill_switch.py",
+        "autopilots/guard_pending.py"
+      ],
+      "proj_rel": "autopilots/architecture_sweep",
+      "run": "bash {proj}/architecture_sweep.sh",
+      "strip_prefix": "autopilots/"
+    },
+    "autopilot:version_check": {
+      "kind": "autopilot",
+      "name": "Multica 更新 watchdog（脚本）",
+      "truth_files": [
+        "autopilots/version_check.py"
+      ],
+      "proj_rel": "autopilots/version_check",
+      "run": "python3 {proj}/version_check.py"
+    },
+    "toolchain:daily_check": {
+      "kind": "toolchain",
+      "name": "工具链日检",
+      "truth_files": [
+        "toolchain/toolchain_daily_check.py"
+      ],
+      "proj_rel": "toolchain/toolchain_daily_check",
+      "run": "python3 {proj}/toolchain_daily_check.py"
+    },
+    "script:reconcile-working-branch": {
+      "kind": "script",
+      "name": "working branch reconcile",
+      "truth_files": [
+        "scripts/reconcile-working-branch.sh"
+      ],
+      "proj_rel": "scripts/reconcile-working-branch"
+    },
+    "autopilot:review-toolchain": {
+      "kind": "autopilot",
+      "name": "工具链半周检拼装器",
+      "truth_files": [
+        "autopilots/review-prompts/toolchain/build_review_prompt.py",
+        "autopilots/review-prompts/toolchain/prompts/toolchain_review_prompt.md",
+        "autopilots/review-prompts/toolchain/ledger/review-state.json"
+      ],
+      "proj_rel": "autopilots/review-prompts/toolchain",
+      "run": "python3 {proj}/build_review_prompt.py",
+      "strip_prefix": "autopilots/review-prompts/toolchain/"
+    },
+    "autopilot:review-architecture": {
+      "kind": "autopilot",
+      "name": "架构半周检拼装器",
+      "truth_files": [
+        "autopilots/review-prompts/architecture/build_review_prompt.py",
+        "autopilots/review-prompts/architecture/prompts/architecture_review_prompt.md",
+        "autopilots/review-prompts/architecture/ledger/review-state.json"
+      ],
+      "proj_rel": "autopilots/review-prompts/architecture",
+      "run": "python3 {proj}/build_review_prompt.py",
+      "strip_prefix": "autopilots/review-prompts/architecture/"
+    }
+  }
+}

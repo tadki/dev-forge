@@ -44,6 +44,7 @@ const handler = createHandler({
   token,
   sse,
   workspaces: () => configRef.current.workspaces,
+  forgeDeps: () => ({ devforgeRoot: configRef.current.devforge, home: configRef.current.home }),
   staticDir: hasStatic ? staticDir : undefined,
   pushAssets: (assets, collector) => engine.pushAssets(assets, collector),
   serviceAction: dryActions

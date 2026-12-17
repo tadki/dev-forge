@@ -27,3 +27,6 @@ live-probe*.jsonl
 # 钩子引擎（packages/engine）：运行态与机器本地根配置不入库
 packages/engine/unified/state/
 packages/engine/engine-paths.json
+
+# 嵌套资产仓（独立 git，远端 tadki/dev-forge-assets）：外层不跟踪，见 docs/refactor/machines.md
+assets/

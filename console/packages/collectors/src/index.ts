@@ -7,6 +7,7 @@ import { devforgeAutopilotsCollector } from './scan/sources/devforge-autopilots.
 import { devforgeLaunchCollector } from './scan/sources/devforge-launch.js';
 import { devforgeAdaptersCollector } from './scan/sources/devforge-adapters.js';
 import { devforgePatchesCollector } from './scan/sources/devforge-patches.js';
+import { devforgeProjectionsCollector } from './scan/sources/devforge-projections.js';
 import { multicaCollector } from './platforms/multica/multica.js';
 import { servicesCollector } from './scan/sources/services.js';
 import { healthCollector } from './scan/sources/health.js';
@@ -21,6 +22,7 @@ export const builtinCollectors: Collector[] = [
   devforgeLaunchCollector,
   devforgeAdaptersCollector,
   devforgePatchesCollector,
+  devforgeProjectionsCollector,
   multicaCollector,
   servicesCollector,
   healthCollector,

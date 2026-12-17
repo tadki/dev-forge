@@ -13,7 +13,7 @@ MANIFEST="$SELF_DIR/hooks-registration.json"
 # 拆库口子（Owner 2026-12-16）：机制在 packages/engine/，内容在资产库（engine-paths.json 指路）
 WRAPPER_DIR="$REPO_ROOT/packages/engine"
 WRAPPER="$WRAPPER_DIR/hook-wrapper.sh"
-ASSET_ROOT="${FORGE_ASSET_ROOT:-$(cd "$REPO_ROOT/.." && pwd)/dev-forge-assets}"
+ASSET_ROOT="${FORGE_ASSET_ROOT:-$REPO_ROOT/assets}"
 ENGINE_PATHS="$WRAPPER_DIR/engine-paths.json"
 
 
