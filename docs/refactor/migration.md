@@ -152,3 +152,61 @@ scan(platform) → candidates[] → 人工/策略 confirm → create manifest + 
 
 - 投影区路径：`~/.local/share/dev-forge/projections/<proj_rel>/…`，其中 `proj_rel` **必须是目录**（每资产一个目录），文件在目录内保持 `truth_files` 的相对路径结构（如 `adapter/hindsight-mcp-remote/adapters/hindsight-mcp-remote.py`）。
 - **教训（2026-12-17）**：投影区文件被清理后 multica 共享库指向的坐标即断链。约定：`forge sync` 是重物化的唯一入口；**删除/重建投影区后必须对所有已注册 ref 重跑 `forge sync`**；投影区的完整性校验纳入采集器（Phase 4 批 2）。
+
+## 资产版本树 = git（Owner 2026-12-18 定案语义）
+
+> Owner 语义：引擎应能**完全操作投影**（新增/删除/修改，覆盖类 1 平台落点与类 2 自建投影）；
+> 被操作后的投影有 git 基础的版本管理；投影能被扫描器发现并与真源比对，让用户抉择是否替换真源。
+> 版本管理概念与 git 一致：**真源 = master，投影 = 其他分支**；每个已声明平台一个指针（分支）指向
+> 版本树的某个 commit；不同平台可用同一份投影（多分支同 tip）或不同投影（分支各异）。
+> 结论：**内容与版本管理可以完全用 git 承载**；声明归属与审计不归 git（见下）。
+
+### 映射表（git 概念 → forge 语义）
+
+| git 概念 | forge 语义 |
+|---|---|
+| bare 仓 `versioning/<assetId>.git` | 一个资产的版本树 |
+| `truth` 分支 | 真源线（= master；内容由 assets 仓该资产文件同步而来） |
+| `projection/<platformId>` 分支 | 平台指针：该平台当前使用的投影版本 |
+| 分支 tip 相同的多条 `projection/*` | 不同平台共用同一份投影 |
+| commit | 资产版本（真源提交 / 投影改动提交 / 外部改动捕获提交） |
+| `git diff truth..projection/<p>` | 漂移检测（扫描器口径） |
+| worktree 物化 | 类 2 投影区目录 / 类 1 平台落点（影子 git，不移动平台文件） |
+| `git merge`（三向） | adopt 三向裁决（真源分叉时；待实现） |
+| reset 分支到历史 commit | 可视化「指针回拨」（版本回滚） |
+| 删除分支 | 删除投影（该平台退回未物化态） |
+
+**git 不承载的部分**（仍归既有层）：
+- **声明归属**：资产声明适配了哪些平台 = registry.d / platforms.d（指针数量 = 声明平台数，引擎按声明建指针）；
+- **审计流水**：`.audit.jsonl`（谁/何时做了什么）；
+- **跨机真源共享**：真源线仍以 assets 仓为唯一共享真源；每台机器的版本树是机器本地的（真源分支是镜像）。
+
+### 物化布局（类 2）
+
+- 主指针（资产声明的第一个平台）物化在既有坐标 `projections/<proj_rel>/`——multica 配置、`forge run`
+  等既有消费方路径不变；
+- 其余平台指针各自物化在 `projections/<proj_rel>@<platformId>/`；
+- 类 1 平台落点：影子 git（`GIT_WORK_TREE=<平台路径>` 提交，不移动平台文件）；实际物化走平台写通道。
+
+### 落点
+
+- 引擎核心：`console/packages/versioning/`（@forge/versioning，纯 git 语义，execFile 驱动）；
+- HTTP 面：`/api/versioning/:assetId/...`（树总览/同步真源/提交投影/指针回拨/删除投影/物化，写操作 confirm 门）；
+- 前端：Console 版本树页（资产 × 指针 × 历史树可视化 + 便捷操作）；
+- 扫描器（批 6）：devforge-projections 升级为「worktree 指纹变化 → 提交投影分支 + diff truth → 漂移项」；
+- forge CLI 收敛到同一套树（批 6）。
+
+### 与两仓 git 的边界（Owner 2026-12-18 追问：会不会打架）
+
+**不打架——版本树仓物理上在两个 canonical 仓之外**：
+- 树仓位置：`~/.local/share/dev-forge/versioning/<assetId>.git`（机器本地状态区）；
+- dev-forge 仓（框架）与 assets 仓（真源）的工作树里**不出现任何嵌套 .git**（对照既有先例：assets/
+  嵌套检出靠 .gitignore + 独立仓解决；版本树连检出都不需要——bare 仓 + 服务端物化 worktree）；
+- 引擎所有 git 调用显式 `GIT_DIR`/`GIT_INDEX_FILE`，不依赖 cwd，不会被外层仓发现或干扰。
+
+**唯一的写接触点：adopt（用户裁决「以投影替换真源」）→ assets 仓 commit**：
+- 只 `git -C assets add <该资产的 truth_files>`（精准路径），绝不 `add -A`（现有 bin/forge adopt 的
+  `add -A` 是隐患：会把仓内无关未提交内容卷进采纳提交——CLI 收敛批必须修）；
+- assets 仓进远端仍走既有 PR 规则；版本树 truth 分支 commit message 记 `assets@<rev>` 溯源；
+- 并发：server 单进程内树操作天然串行；assets 仓的普通人工提交与本引擎互不感知（真源线冲突
+  由既有 store-drift/adopt 裁决语义吸收）。

@@ -74,3 +74,41 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 3. `docs/refactor/migration.md`（迁移/版本管理设计）
 4. `docs/refactor/machines.md`（机器 profile + 171 runner）
 5. `docs/refactor/baseline.md`（生产基线快照）
+
+## 进行中：批 5（2026-12-18 夜，Owner 已睡、授权 CI 绿则合并）
+
+### Owner 裁决（2026-12-18）
+
+- **PR #141 已合并**（ec78abc，merge commit），shared/forge-phase4-batch4 已删
+- **dev-forge 本仓不迁 org**（保持 tadki/dev-forge）
+- **171 已关机；「跑完就睡」不做，留待后面决策**；工作期间用本地等价 CI 闸口代替 171 runner（bash -n / shellcheck / pytest / run_all / 各包 build+test / web build+e2e）
+- **持续工作授权**：做完一批 commit 一批；CI 等价闸口绿了我可直接合并 PR（不必等醒）
+- **资产版本树语义（git 模型）**：引擎能完全操作投影（新增/删除/修改；类1 平台落点 + 类2 自建投影）；
+  被操作后的投影有 git 版本管理；能被扫描器发现并与真源比对，让用户抉择是否替换真源。
+  **真源 = master，投影 = 其他分支**；每个声明平台一个指针（分支）；不同平台可共用同一份投影（同 tip）。
+  模型选择：**每资产一棵 orphan 根 DAG、多资产共存同一 bare 仓（git 原生支持无共同祖先分支）**。
+  **版本树仓不进任何 canonical 仓**（`~/.local/share/dev-forge/versioning/<assetId>.git`），
+  adopt 写 assets 仓时只精准 add truth_files（`add -A` 是隐患，CLI 收敛批修）。
+- 其他未 address 事项按我推荐处理（批 5 顺序：版本树核心 → server → UI → CLI/扫描器收敛 → adopt 三向）。
+
+### 批 5 计划与进度（继续从这里读）
+
+1. [x] 设计落盘：`migration.md`「资产版本树 = git」节（git 概念映射 + 与两仓 git 边界）
+2. [~] 核心包 `console/packages/versioning`（@forge/versioning）：
+   - [x] `src/tree.ts` AssetTree（orphan root truth 分支 + projection/<pid> 分支；9/9 测试过）
+   - [ ] `src/layouts.ts`（worktree 路径约定/物化/外部改动捕获）——测试已写（layouts.test.ts），实现待写（当前 RED）
+   - [ ] `src/index.ts` 出口；pnpm-lock 加 importer
+3. [ ] server HTTP 面 `/api/versioning/:assetId/...`（overview/sync/commit/replay/delete/materialize；写 confirm 门）+ 系列测试
+4. [ ] Console 前端版本树页（资产列表 × 指针 × 历史树 + 操作按钮）；e2e
+5. [ ] 扫描器收敛：devforge-projections 采集器接入版本树（worktree 指纹变化 → 自动提交投影分支；drift → 裁决项）
+6. [ ] forge CLI 收敛到同一套树（get ref@hash 从树读；adopt 改精准 add）
+7. [ ] 本地等价 CI 全绿 → push 分支开 PR → CI 绿 → 合并 → 重新部署 forge-console
+8. [ ] 批 6：adopt 三向裁决（merge 语义）——能做完就做
+
+### 本地等价 CI 闸口（代替 171 runner）
+
+- `bash -n` 全部 .sh；shellcheck -S warning（bootstrap launch adapters）；pytest tests/；bash tests/run_all.sh；
+  node --test tests/validator.test.mjs；bash tests/test_v2_unified_engine_p0.sh
+- console：各包 tsc build + vitest（schema/collectors/server/migrate/versioning）；web build（vite）；e2e（fixture 模式）
+- 注意：本机没有 pnpm 全局二进制（pnpm 不在 PATH），用各包 `node_modules/.bin` 或 `node node_modules/vitest/vitest.mjs`；
+  lockfile 更新用 `npx pnpm@9.15.9 install --lockfile-only`
