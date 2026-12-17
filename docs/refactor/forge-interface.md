@@ -105,7 +105,7 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 7. [x] adopt 三向裁决（merge 语义）：merge-base 判 fast-forward / nothing-to-adopt / three-way；
    git merge-tree --write-tree 自动合成单侧改动，双侧冲突 409 + 冲突文件清单（真源不落盘）
 8. [x] 本地等价 CI 全绿（bash -n / shellcheck / pytest / run_all / validator / 五包+web 单测 /
-   web build / e2e 27/27）→ 推分支开 PR → CI 绿 → 合并 → 重新部署
+   web build / e2e 27/27）→ PR #142 CI 三项绿 → 合并（fa77562）→ 重新部署（平台双契约、7 资产树、/versions 200）
 9. [x] 线上实弹：7 资产全部 sync-truth 建树（assets@17f138a）；修 ProtectSystem=strict 下
    /tmp 只读（staging 改 treeRoot）；修 assetsRoot 默认值误指框架仓；修 claude-code.yaml 存量语法错
 10. [x] 事故与防线：e2e 非 git assetsRoot → adopt 误提交进母仓（已 rebase 剔除）→ adopt 守卫
