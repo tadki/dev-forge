@@ -107,10 +107,10 @@ beforeAll(async () => {
     pushAssets: (a) => pushed.push(...a),
     platforms: () => DEFAULT_PLATFORMS,
     registryEntries: () => [
-      { id: 'devforge-hooks-engine', platforms: ['claude-code'] },
-      { id: 'devforge-adapters' }, // 跨平台胶水脚本：不声明平台（Owner 2026-11-11）
-      { id: 'hindsight-integration', platforms: ['claude-code'] },
-      { id: 'devforge-autopilots', platforms: ['multica'] },
+      { id: 'devforge-hooks-engine', match: { idPrefix: 'hook-rule:' }, platforms: ['claude-code'], file: '/tmp/owned.yaml' },
+      { id: 'devforge-adapters', match: { pathPrefix: '/tmp/adapters/' }, file: '/tmp/owned.yaml' }, // 跨平台胶水脚本：不声明平台（Owner 2026-11-11）
+      { id: 'hindsight-integration', match: { pathPrefix: '/home/jerry/.hindsight/' }, platforms: ['claude-code'], file: '/tmp/owned.yaml' },
+      { id: 'devforge-autopilots', match: { pathPrefix: '/tmp/autopilots/' }, platforms: ['multica'], file: '/tmp/owned.yaml' },
     ],
     serviceAction: async (unit, action) => {
       actionLog.push({ unit, action });
