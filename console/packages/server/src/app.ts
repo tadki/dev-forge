@@ -1,14 +1,16 @@
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { forgeEnvelope, forgeHistory, forgeHistoryContent, loadRegistry, resolveForgeRef } from './forge-refs.js';
+import { forgeEnvelope, forgeHistory, forgeHistoryContent, forgeVersions, loadRegistry, resolveForgeRef } from './forge-refs.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Asset } from '@forge/schema';
-import type { PlatformDef, ReconcileReport, RegistryState, WorkspaceDef } from '@forge/collectors';
+import type { PlatformDef, ReconcileReport, RegistryEntry, RegistryState, WorkspaceDef } from '@forge/collectors';
 import { buildPlatformsView, contentFingerprint, isTruthKind, resolveEffective } from '@forge/collectors';
 import type { StoreRecord } from '@forge/collectors';
 import { validateCollection } from '@forge/schema';
 import { checkAuth } from './auth.js';
 import { serveStatic } from './static.js';
+import { buildIntakeCandidates } from '@forge/collectors';
+import { executeIntakeConfirm, type IntakeConfirmInput } from './intake-action.js';
 import { CONTENT_MAX_CHARS } from './asset-content-action.js';
 import type { SSEBus } from './sse.js';
 
@@ -26,8 +28,8 @@ export interface AppDeps {
   getReconcileReport: () => ReconcileReport;
   /** 平台适配声明（engine 每轮采集从 platforms.d 加载；缺失回退 DEFAULT_PLATFORMS） */
   platforms: () => PlatformDef[];
-  /** registry.d 条目（engine 每轮采集加载；平台页带出盖章条目的 platforms 声明） */
-  registryEntries: () => Array<{ id: string; platforms?: string[] }>;
+  /** registry.d 条目（engine 每轮采集加载，含 match；平台页带出盖章条目的 platforms 声明） */
+  registryEntries: () => RegistryEntry[];
   /** 对账动作执行（服务端重算 item 并按 actionId 取步骤；gone=对账项已变化；failed=业务拒绝/中断，仍 200） */
   reconcileAction: (key: string, actionId: string) => Promise<{ status: 'ok' | 'invalid' | 'gone' | 'failed'; ok: boolean; output: string }>;
   /** 技能编辑保存并同步（内容来自编辑器，路径/命令由服务端从 state+platforms.d 推导；file=附带文件相对路径；failed=部分执行后中断，仍 200） */
@@ -40,6 +42,8 @@ export interface AppDeps {
   projectionLinks: () => Array<{ truthId: string; ref: string; status: string; linkedBy: string; linkedAt: string }>;
   /** forge 统一取用接口的路径依赖（devforgeRoot/home；来自 console.config） */
   forgeDeps: () => { devforgeRoot: string; home: string };
+  /** 收编（intake）声明的落点 registry.d 文件（默认 <devforge>/console/registry.d/owned.yaml） */
+  registryFile?: () => string;
   onAfterAction?: () => void;
 }
 
@@ -209,7 +213,7 @@ export function createHandler(deps: AppDeps) {
       }
 
       // forge 统一取用接口 HTTP 面（Phase 4，Owner 2026-12-17）：外部经此接触投影
-      const forgeMatch = path.match(/^\/api\/forge\/assets\/([^/]+)(?:\/(history|sync|adopt))?$/);
+      const forgeMatch = path.match(/^\/api\/forge\/assets\/([^/]+)(?:\/(history|versions|sync|adopt))?$/);
       if (forgeMatch) {
         const ref = decodeURIComponent(forgeMatch[1]);
         const sub = forgeMatch[2] ?? '';
@@ -217,6 +221,11 @@ export function createHandler(deps: AppDeps) {
         const reg = loadRegistry(fdeps);
         const resolved = resolveForgeRef(ref, fdeps, reg);
         if (!resolved) return json(res, 404, { error: `unknown forge ref: ${ref}` });
+        if (sub === 'versions' && req.method === 'GET') {
+          const raw = Number(url.searchParams.get('limit') ?? 30);
+          const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 200) : 30;
+          return json(res, 200, { ref, versions: forgeVersions(ref, fdeps, limit) });
+        }
         if (sub === 'history' && req.method === 'GET') {
           const q = url.searchParams.get('content');
           if (q) {
@@ -374,6 +383,33 @@ export function createHandler(deps: AppDeps) {
         } catch (e) {
           return json(res, 422, { error: String(e).slice(0, 500) });
         }
+      }
+
+      // 收编（intake）MVP：候选发现 + 确认归属（追加 registry.d 声明 → 重采后建 truthId）
+      if (path === '/api/intake/candidates' && req.method === 'GET') {
+        const candidates = buildIntakeCandidates(state.assets, deps.registryEntries());
+        return json(res, 200, { generatedAt: new Date().toISOString(), candidates });
+      }
+      if (path === '/api/intake/confirm' && req.method === 'POST') {
+        if (!deps.registryFile) return json(res, 500, { error: 'registryFile 未配置（intake 不可用）' });
+        let body: IntakeConfirmInput;
+        try {
+          body = JSON.parse(await readBody(req, 64 * 1024)) as IntakeConfirmInput;
+        } catch {
+          return json(res, 400, { error: 'invalid json' });
+        }
+        const result = await executeIntakeConfirm(body, {
+          assets: state.assets,
+          entries: deps.registryEntries(),
+          registryFile: deps.registryFile(),
+        });
+        if (result.status === 'gone') return json(res, 409, { error: result.output });
+        if (result.status === 'invalid') return json(res, 400, { error: result.output });
+        if (result.status === 'failed') {
+          return json(res, 200, { ok: false, output: result.output, truthId: result.truthId });
+        }
+        deps.onAfterAction?.();
+        return json(res, 200, { ok: true, truthId: result.truthId, output: result.output });
       }
 
       if (deps.staticDir && req.method === 'GET') {

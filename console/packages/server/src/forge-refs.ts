@@ -87,6 +87,51 @@ export function forgeEnvelope(
   };
 }
 
+/** 版本列表项：投影线一条提交 = 该投影位的一个内容版本（forge get <ref>@<hash> 的可选 hash） */
+export interface ForgeVersion {
+  hash: string;
+  date: string;
+  subject: string;
+  /** 主真源文件（truth_files[0] peel 后）在该提交的内容指纹；提交缺该文件（如空初始提交）时为 null */
+  sha256: string | null;
+}
+
+/**
+ * 版本列表（Phase 4 批 4）：列投影线提交，每版附主文件内容 sha256——
+ * 消费方按内容选版本，再经 GET .../history?content=<hash> 取全文或 forge get <ref>@<hash>。
+ */
+export function forgeVersions(ref: string, deps: ForgeDeps, limit = 30): ForgeVersion[] {
+  const resolved = resolveForgeRef(ref, deps, loadRegistry(deps));
+  if (!resolved) return [];
+  const gdir = gitDirFor(ref, deps);
+  if (!existsSync(gdir)) return [];
+  const rel = resolved.entry.truth_files![0];
+  const peeled = peelRel(resolved.entry, rel);
+  try {
+    const out = execFileSync(
+      'git',
+      ['-C', gdir, 'log', '--pretty=format:%H%x1f%cs%x1f%s', '-n', String(limit)],
+      { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }
+    );
+    return out
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [hash, date, subject] = line.split('\x1f');
+        let sha: string | null = null;
+        try {
+          const blob = execFileSync('git', ['-C', gdir, 'show', `${hash}:${peeled}`], { maxBuffer: 10 * 1024 * 1024 });
+          sha = createHash('sha256').update(blob).digest('hex');
+        } catch {
+          /* 该提交无此文件 → null（不伪装成空内容） */
+        }
+        return { hash, date, subject, sha256: sha };
+      });
+  } catch {
+    return [];
+  }
+}
+
 export function forgeHistory(ref: string, deps: ForgeDeps, limit = 30): Array<{ hash: string; subject: string; date: string }> {
   const gdir = gitDirFor(ref, deps);
   if (!existsSync(gdir)) return [];
