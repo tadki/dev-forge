@@ -263,6 +263,18 @@ export function versioningAdoptTruth(assetId: string, platform: string, env: Ver
       written.push(rel);
     }
   };
+  // 守卫（与两仓 git 打架防线，Owner 2026-12-18）：assetsRoot 必须是独立 git 仓——
+  // 若 git 指向上层仓（如 dev-forge 母仓），add/commit 会把资产误提交进母仓历史。
+  const toplevel = (() => {
+    try {
+      return execFileSync('git', ['-C', assetsRoot, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+    } catch {
+      return '';
+    }
+  })();
+  if (!toplevel || toplevel !== assetsRoot) {
+    return err(`assets 目录不是独立 git 仓（toplevel=${toplevel || 'none'} ≠ ${assetsRoot}）：拒绝 adopt，防误提交进外层仓`);
+  }
   const base = truthTip && projTip ? tree.mergeBase(TRUTH_BRANCH, branch) : null;
   let mergeMode: 'fast-forward' | 'nothing-to-adopt' | 'three-way' = 'fast-forward';
   let sourceFiles = files;

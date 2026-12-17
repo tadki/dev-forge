@@ -1,9 +1,17 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// e2e 真源仓：独立 git 仓（adopt 守卫要求 assetRoot 是独立仓；绝不外溢到母仓）
+const assetsRepo = join(here, 'test-results', 'assets-repo');
+rmSync(assetsRepo, { recursive: true, force: true });
+mkdirSync(join(assetsRepo, 'versioning', 'demo'), { recursive: true });
+copyFileSync(join(here, 'fixtures', 'versioning', 'demo', 'demo.sh'), join(assetsRepo, 'versioning', 'demo', 'demo.sh'));
+execFileSync('git', ['init', '-q', assetsRepo]);
+execFileSync('git', ['-C', assetsRepo, 'add', '-A']);
+execFileSync('git', ['-C', assetsRepo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@local', 'commit', '-q', '-m', 'seed assets repo']);
 const tpl = readFileSync(join(here, 'fixtures.config.yaml'), 'utf8');
 const configPath = '/tmp/forge-console-e2e.config.yaml';
 writeFileSync(
@@ -14,7 +22,7 @@ writeFileSync(
     .replace('REGISTRY_DIR_PLACEHOLDER', join(here, 'fixtures', 'registry.d'))
     .replace('STORE_DIR_PLACEHOLDER', join(here, 'test-results', 'first-party'))
     // 版本树隔离：e2e 用自带的 fixtures/versioning（假真源 + 假 registry），不碰机器本地状态
-    .replace('ASSET_ROOT_PLACEHOLDER', join(here, 'fixtures'))
+    .replace('ASSET_ROOT_PLACEHOLDER', assetsRepo)
     .replace('VERSIONING_ROOT_PLACEHOLDER', join(here, 'test-results', 'versioning'))
     .replace('FORGE_REGISTRY_PLACEHOLDER', join(here, 'fixtures', 'forge-registry.json'))
     .replace('E2E_PROJECTIONS_PLACEHOLDER', join(here, 'test-results', 'projections'))

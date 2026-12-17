@@ -301,3 +301,63 @@ describe('versioning HTTP: three-way adopt (merge semantics)', () => {
     expect(readFileSync(join(root2, 'devforge', 'assets', 'a.sh'), 'utf8')).toBe('line1-TRUTH\nline2\n');
   });
 });
+
+
+describe('versioning HTTP: adopt repo-topology guard', () => {
+  it('rejects adopt when assets root is not an independent git repo', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ver-guard-'));
+    const devforge = join(root, 'devforge');
+    mkdirSync(join(devforge, 'assets'), { recursive: true });
+    writeFileSync(join(devforge, 'assets', 'a.sh'), 'v1\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({ entries: { 'script:g': { kind: 'script', name: 'g', truth_files: ['a.sh'], proj_rel: 'scripts/g', platforms: ['claude-code'], primary_platform: 'claude-code' } } })
+    );
+    execFileSync('git', ['init', '-q', devforge], { stdio: 'ignore' });
+    execFileSync('git', ['-C', devforge, 'add', '-A']);
+    execFileSync('git', ['-C', devforge, '-c', 'user.name=t', '-c', 'user.email=t@l', 'commit', '-q', '-m', 'parent seed']);
+
+    const state: RegistryState = { assets: [], relations: [], diagnostics: [], collectorStatus: [], lastCollectedAt: '' };
+    const handler = createHandler({
+      getState: () => state,
+      token: null,
+      sse: new SSEBus(),
+      workspaces: () => [],
+      pushAssets: () => undefined,
+      platforms: () => [],
+      registryEntries: () => [],
+      serviceAction: async () => ({ ok: true, output: '' }),
+      getReconcileReport: () => ({ generatedAt: '', items: [], summary: { missing: 0, undeclared: 0, drift: 0, store: 0, patch: 0, uncovered: 0, total: 0 } }),
+      reconcileAction: async () => ({ status: 'gone' as const, ok: false, output: '' }),
+      saveAssetContent: async () => ({ status: 'invalid' as const, ok: false, output: '' }),
+      toggleHookRule: async () => ({ status: 'invalid' as const, ok: false, output: '' }),
+      storeRecords: () => new Map(),
+      projectionLinks: () => [],
+      forgeDeps: () => ({ devforgeRoot: devforge, home: join(root, 'home') }),
+      versioningDeps: () => ({
+        devforgeRoot: devforge,
+        home: join(root, 'home'),
+        versioningDeps: { treeRoot: join(root, 'home', '.local', 'share', 'dev-forge', 'versioning') },
+      }),
+    });
+    const srv = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const b = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+    const pj = (path: string, body: unknown) =>
+      fetch(b + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+    await pj('/api/versioning/assets/script%3Ag/sync-truth', { confirm: true });
+    await pj('/api/versioning/assets/script%3Ag/materialize', { platform: 'claude-code', confirm: true });
+    const proj = join(root, 'home', '.local', 'share', 'dev-forge', 'projections', 'scripts', 'g');
+    writeFileSync(join(proj, 'a.sh'), 'edited\n');
+    await pj('/api/versioning/assets/script%3Ag/capture', { platform: 'claude-code', confirm: true });
+    const r = await pj('/api/versioning/assets/script%3Ag/adopt-truth', { platform: 'claude-code', confirm: true });
+
+    expect(r.status).toBe(400);
+    expect(String(r.body.error)).toContain('不是独立 git 仓');
+    const log = execFileSync('git', ['-C', devforge, 'log', '--oneline'], { encoding: 'utf8' });
+    expect(log).not.toContain('adopt:');
+    srv.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+});
