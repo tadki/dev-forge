@@ -1,0 +1,17 @@
+{
+  "entries": {
+    "script:demo": {
+      "kind": "script",
+      "name": "demo",
+      "truth_files": [
+        "versioning/demo/demo.sh"
+      ],
+      "proj_rel": "scripts/demo",
+      "platforms": [
+        "multica",
+        "claude-code"
+      ],
+      "primary_platform": "multica"
+    }
+  }
+}

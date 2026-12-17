@@ -19,6 +19,7 @@ import { CustomPage } from './pages/Custom';
 import { RegistryPage } from './pages/Registry';
 import { PlatformsPage } from './pages/Platforms';
 import { EffectivePage } from './pages/Effective';
+import { VersionTreePage } from './pages/VersionTree';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 15_000, refetchOnWindowFocus: false } },
@@ -101,6 +102,7 @@ function Shell() {
             <Route path="/registry" element={<RegistryPage ctx={ctx} />} />
             <Route path="/platforms" element={<PlatformsPage ctx={ctx} />} />
             <Route path="/effective" element={<EffectivePage ctx={ctx} />} />
+            <Route path="/versions" element={<VersionTreePage />} />
           </Routes>
         </main>
       </div>

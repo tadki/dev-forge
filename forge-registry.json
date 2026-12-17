@@ -7,7 +7,12 @@
       "truth_files": [
         "adapters/hindsight-mcp-remote.py"
       ],
-      "proj_rel": "adapter/hindsight-mcp-remote"
+      "proj_rel": "adapter/hindsight-mcp-remote",
+      "platforms": [
+        "multica",
+        "claude-code"
+      ],
+      "primary_platform": "multica"
     },
     "autopilot:architecture_sweep": {
       "kind": "autopilot",
@@ -23,7 +28,11 @@
       ],
       "proj_rel": "autopilots/architecture_sweep",
       "run": "bash {proj}/architecture_sweep.sh",
-      "strip_prefix": "autopilots/"
+      "strip_prefix": "autopilots/",
+      "platforms": [
+        "multica"
+      ],
+      "primary_platform": "multica"
     },
     "autopilot:version_check": {
       "kind": "autopilot",
@@ -32,7 +41,11 @@
         "autopilots/version_check.py"
       ],
       "proj_rel": "autopilots/version_check",
-      "run": "python3 {proj}/version_check.py"
+      "run": "python3 {proj}/version_check.py",
+      "platforms": [
+        "multica"
+      ],
+      "primary_platform": "multica"
     },
     "toolchain:daily_check": {
       "kind": "toolchain",
@@ -61,7 +74,11 @@
       ],
       "proj_rel": "autopilots/review-prompts/toolchain",
       "run": "python3 {proj}/build_review_prompt.py",
-      "strip_prefix": "autopilots/review-prompts/toolchain/"
+      "strip_prefix": "autopilots/review-prompts/toolchain/",
+      "platforms": [
+        "multica"
+      ],
+      "primary_platform": "multica"
     },
     "autopilot:review-architecture": {
       "kind": "autopilot",
@@ -73,7 +90,11 @@
       ],
       "proj_rel": "autopilots/review-prompts/architecture",
       "run": "python3 {proj}/build_review_prompt.py",
-      "strip_prefix": "autopilots/review-prompts/architecture/"
+      "strip_prefix": "autopilots/review-prompts/architecture/",
+      "platforms": [
+        "multica"
+      ],
+      "primary_platform": "multica"
     }
   }
 }

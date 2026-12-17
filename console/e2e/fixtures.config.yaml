@@ -6,6 +6,11 @@ fixturesDir: FIXTURES_DIR_PLACEHOLDER
 registryDir: REGISTRY_DIR_PLACEHOLDER
 # 入库隔离到测试产物目录（gitignored），不污染真实本地源 console/state/first-party
 firstPartyStoreDir: STORE_DIR_PLACEHOLDER
+# 版本树隔离到 e2e 产物目录：不污染真实 ~/.local/share/dev-forge，也不依赖机器本地真源
+assetRoot: ASSET_ROOT_PLACEHOLDER
+versioningRoot: VERSIONING_ROOT_PLACEHOLDER
+forgeRegistry: FORGE_REGISTRY_PLACEHOLDER
+projectionsRoot: E2E_PROJECTIONS_PLACEHOLDER
 workspaces:
   - id: jerry
     name: Jerry's Forge
