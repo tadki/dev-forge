@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   lint:
+  # CI 省量（SEE-1736 §SPEC-030）：draft PR 不跑检查，转 ready 后及后续推送恢复。
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,6 +42,8 @@ jobs:
           pip install -q "git+https://github.com/tadki/godot-qa-toolkit.git@v0.4.5"
           gqt measure complexity . --warn 10 --max 15
   engine-tests:
+  # CI 省量（SEE-1736 §SPEC-030）：draft PR 不跑检查，转 ready 后及后续推送恢复。
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -61,6 +65,8 @@ jobs:
       - name: run_all shell suites
         run: bash tests/run_all.sh
   console:
+  # CI 省量（SEE-1736 §SPEC-030）：draft PR 不跑检查，转 ready 后及后续推送恢复。
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # forge-console（console/）：单元 + 构建 + E2E（fixture 模式，确定性数据）
     runs-on: ubuntu-latest
     timeout-minutes: 15
