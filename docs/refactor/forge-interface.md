@@ -51,14 +51,19 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 - [x] 跨机器口子：`console.config.yaml` 加 `assetRoot`/`machineProfile` 字段（默认值兼容）；`docs/refactor/machines.md`
 - [x] 171 CI runner（WSL Linux 双仓，workflow 切 self-hosted；Windows runner 全清）→ 详见 machines.md
 
-### 剩余（Phase 4 批 2+ 与口子实现，按优先级）
+### 已完成（Phase 4 批 4，2026-12-17 晚，代码在 main）
 
-- [ ] **`GET /api/forge/assets/:ref/versions`**：版本列表端点（CLI `forge history` 已有，HTTP 面未加；`forge get ref@hash` 可读历史版）
-- [ ] **收编流程（intake）MVP**：陌生资产候选 → 确认归属 → 建 truthId。接口草案见 migration.md「扫描收编流程」；占位 `console/packages/collectors/src/scan/intake.ts` 未建
-- [ ] **迁移引擎 MVP**（`packages/migrate/`）：plan/apply/rollback（Claude↔multica 的 skill/instruction/agent）；目前只有 migration.md 接口草案
+- [x] **`GET /api/forge/assets/:ref/versions`**：投影线版本列表（newest-first，每版附主文件内容 sha256 + limit≤200；`?limit=`）；`forge get ref@hash` / `history?content=` 读历史版
+- [x] **收编流程（intake）MVP**：`scan/intake.ts`（buildIntakeCandidates/confirmIntake/appendDeclaration）+ `POST /api/intake/confirm`（confirm 门 + 备份 + 写后读回校验 + 失败回滚）/ `GET /api/intake/candidates`；观测 kind（custom/project/service/env）不进候选
+- [x] **迁移引擎 MVP**（`console/packages/migrate`，@forge/migrate）：plan（platforms.d 能力矩阵判 create/update/skip/unsupported + splitDiff）/ apply（备份→写/exec→审计回执；dry-run 零副作用）/ rollback（逆序还原/删新建；command 不可自动回滚）；模块 e2e 全周期钉死
+- [x] **codex 平台占位**：`platforms/codex/{README.md,codex.yaml}`（全 kind applicable:false + 能力矩阵模板 + 三件套步骤）
+- [x] pnpm-lock 增加 packages/migrate importer（CI frozen-lockfile）
+
+### 剩余（Phase 4 批 5+ 与口子实现，按优先级）
+
+- [ ] **迁移引擎接 HTTP/UI**：`packages/migrate` 尚未接 server（无 /api/migrate/* 端点）；`applyPlan` 的 exec 为注入式，接 server 需白名单 + confirm 门
 - [ ] **adopt 接续/重锚自动化**：投影线 `synced-to-truth:<v4sha>` 记录已实现（adopt 写投影线指针），真源分叉时三向裁决（merge 语义）未实现
-- [ ] **Console 收编/迁移 UI**（迁移向导页占位）
-- [ ] **codex 平台占位**：`platforms/codex/` 空骨架 + 能力矩阵模板（架构文档有位置约定，代码未建）
+- [ ] **Console 收编/迁移 UI**（迁移向导页占位；intake 已有 HTTP 面可接）
 - [ ] **dev-forge 仓库是否迁 org**（当前仍在 tadki/dev-forge，Owner 未决）
 - [ ] **「跑完就睡」WSL 唤醒器**（可选）：需 171 上放只读 Actions token 的轮询器；当前常驻在线模式运行中（细节见 machines.md）
 
