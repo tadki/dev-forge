@@ -25,7 +25,7 @@ interface PatchState {
 
 type PatchLiveState = 'applied' | 'drifted' | 'stale' | 'unverified';
 
-const patchesDir = (ctx: CollectContext): string => join(ctx.paths.devforge, 'patches');
+const patchesDir = (ctx: CollectContext): string => join(ctx.paths.assetRoot, 'patches');
 
 /** state 无 runtimeDir 时从 dist 目标路径推导（dist/x.js 的上上级即运行时根） */
 function guessRuntimeDir(state: PatchState): string | undefined {
@@ -101,7 +101,7 @@ export const devforgePatchesCollector: Collector = {
           attach: { level: 'user' },
           enforcement: 'enforced',
           provenance: 'first-party',
-          // 补丁本体在 dev-forge/patches（自建域）；归属由 registry.d 声明（devforge-patches → claude-code）
+          // 补丁本体在资产库 <assetRoot>/patches（Phase 3 拆库，2026-12-17）；归属由 registry.d 声明（devforge-patches → claude-code）
           platforms: [],
           source: { collector: 'devforge-patches', path: applier, sha256: applierSha },
           payload: {
