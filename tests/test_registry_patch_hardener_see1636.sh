@@ -26,7 +26,7 @@ separator() { echo ""; echo -e "${CYAN}--- $1 ---${NC}"; }
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATCH="$REPO_ROOT/bootstrap/registry-patch.js"
 MANIFEST="$REPO_ROOT/bootstrap/hooks-registration.json"
-HOOKS="$REPO_ROOT/claude-hooks"
+HOOKS="$REPO_ROOT/packages/engine"
 POINTS=(PreToolUse PostToolUse SessionStart SessionEnd Stop SubagentStop UserPromptSubmit Notification PreCompact PostCompact PermissionRequest)
 FIXTURE="$(mktemp -d /tmp/see1636-hardener-registry.XXXXXX)"
 STALE="$FIXTURE/gone-checkout/claude-hooks"

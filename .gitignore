@@ -1,4 +1,3 @@
-claude-hooks/unified/state/
 __pycache__/
 *.pyc
 node_modules/
@@ -24,3 +23,7 @@ console/e2e/playwright-report/
 
 # SEE-1561 notifier live-probe 运行产物（正常应写仓库外路径，此处兜底防误提交）
 live-probe*.jsonl
+
+# 钩子引擎（packages/engine）：运行态与机器本地根配置不入库
+packages/engine/unified/state/
+packages/engine/engine-paths.json

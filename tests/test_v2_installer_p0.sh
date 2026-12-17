@@ -27,7 +27,7 @@ INSTALLER="$REPO_ROOT/bootstrap/bootstrap.sh"
 ROLLBACK="$REPO_ROOT/bootstrap/rollback.sh"
 PATCHER="$REPO_ROOT/bootstrap/registry-patch.js"
 MANIFEST="$REPO_ROOT/bootstrap/hooks-registration.json"
-WRAPPER_DIR="$REPO_ROOT/claude-hooks"
+WRAPPER_DIR="$REPO_ROOT/packages/engine"
 FIXTURE="$(mktemp -d /tmp/v2installer-p0.XXXXXX)"
 SETTINGS="$FIXTURE/home/.claude/settings.json"
 
@@ -226,7 +226,7 @@ done
 # 证实假绿）。改为 union 全部 rules.d/*.json 的 run_script 目标。
 MOUNT_SCRIPTS=$(node -e "
 const fs = require('fs'), path = require('path');
-const rd = '$REPO_ROOT/claude-hooks/unified/rules.d';
+const rd = '$REPO_ROOT/../dev-forge-assets/hooks/rules.d';
 const m = require('$MANIFEST');
 const need = new Set();
 for (const f of fs.readdirSync(rd).sort()) {

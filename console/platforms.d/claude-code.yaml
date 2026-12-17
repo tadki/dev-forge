@@ -43,7 +43,8 @@ kinds:
       mode: declared
       how: file
       collector: devforge-hooks
-      paths: ["<devforge>/claude-hooks/unified/rules-v2.json", "<devforge>/claude-hooks/unified/rules.d/*.json"]
+      paths: ["<assetRoot>/hooks/rules-v2.json", "<assetRoot>/hooks/rules.d/*.json"],
+      engine: "<devforge>/packages/engine"
       registry: devforge-hooks-engine
       platformBasis: self
       platformBasisField: harness
@@ -55,7 +56,7 @@ kinds:
       mode: declared
       how: file
       collector: devforge-hooks
-      paths: ["<devforge>/claude-hooks/scripts/*.sh", "<devforge>/claude-hooks/scripts/lib/*.sh", "<project>/.claude/hooks/*.sh"]
+      paths: ["<assetRoot>/hooks/scripts/*.sh", "<assetRoot>/hooks/scripts/lib/*.sh", "<project>/.claude/hooks/*.sh"]
       registry: devforge-hooks-engine
       platformBasis: usage
       note: 'dev-forge 挂载脚本与 lib；归属判据 usage = 使用链继承（derive 框架）；项目钩子（claude-projects）扫描直接声明——同 kind 混合'
@@ -70,7 +71,7 @@ kinds:
       mode: declared
       how: file
       collector: devforge-patches
-      paths: ["<devforge>/patches/*.sh", "<devforge>/patches/*.state.json"]
+      paths: ["<assetRoot>/patches/*.sh", "<assetRoot>/patches/*.state.json"]
       registry: devforge-patches
       note: '本地补丁程序 + 应用基线 state（devforge-patches 实测漂移：升级覆盖/脚本已改/未记录基线）；补丁收编在 dev-forge 仓库，归属由 registry.d 条目盖章'
     read: { how: file }

@@ -1,0 +1,6 @@
+{
+  "//": "机器本地根配置示例：资产库检出位置（bootstrap.sh 安装时写入 engine-paths.json，不入库）",
+  "rulesDir": "/path/to/dev-forge-assets/hooks",
+  "scriptsDir": "/path/to/dev-forge-assets/hooks",
+  "repoRegistry": "/path/to/dev-forge-assets/hooks/repos.json"
+}
