@@ -46,6 +46,17 @@ cmd_resolve() {
   jq -n --arg ref "$ref" --arg kind "$(echo "$entry" | jq -r .kind)"         --arg proj "$PROJ_ROOT/$proj" --argjson sha "$truth"         '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$sha}'
 }
 
+# peel_rel <entry> <truth_rel>：truth 文件相对投影根的位置（= truth_rel 去掉 assets/<类别>/ 前缀后的部分）
+peel_rel() {
+  local entry="$1" rel="$2"
+  local strip; strip=$(echo "$entry" | jq -r '.strip_prefix // ""')
+  if [ -n "$strip" ] && [ "${rel#"$strip"}" != "$rel" ]; then
+    echo "${rel#"$strip"}"
+  else
+    echo "$(basename "$rel")"
+  fi
+}
+
 truth_files() {
   # entry.truth_files = [relpath...]（相对 assets 根）；逐个输出 "abs\trel"
   local entry="$1" f
@@ -76,9 +87,11 @@ cmd_sync() {
   local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   mkdir -p "$(dirname "$proj")"
   truth_files "$entry" | while IFS=$'\t' read -r p r; do
-    # 投影内保持 truth_files 相对路径结构：$proj/$r（r 如 autopilots/architecture_sweep.sh）
-    mkdir -p "$proj/$(dirname "$r")"
-    cp -f "$p" "$proj/$r"
+    # 投影内保持资产内相对层级（去掉 truth_files 顶部前缀 → 相对 proj_rel 之后的部分）：
+    # 支持脚本 source lib/ 等同目录依赖。prefix 去掉取 peel_rel。
+    dst="$proj/$(peel_rel "$entry" "$r")"
+    mkdir -p "$(dirname "$dst")"
+    cp -f "$p" "$dst"
   done
   local sha
   sha=$(truth_files "$entry" | fingerprints_of | jq -r 'to_entries[0].value')
@@ -113,7 +126,7 @@ proj_fingerprints() {
   local pref
   pref=$(echo "$entry" | jq -r '.proj_rel')
   echo "$entry" | jq -r '.truth_files[]' | while read -r f; do
-    p="$PROJ_ROOT/$pref/$f"
+    p="$PROJ_ROOT/$pref/$(peel_rel "$entry" "$f")"
     [ $first -eq 1 ] || echo -n ','
     if [ -f "$p" ]; then
       h=$(sha256sum "$p" | awk '{print $1}')

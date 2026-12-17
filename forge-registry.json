@@ -15,10 +15,15 @@
       "truth_files": [
         "autopilots/architecture_sweep.sh",
         "autopilots/architecture_sweep.py",
-        "autopilots/configs/kol.json"
+        "autopilots/configs/kol.json",
+        "autopilots/lib/common_env.sh",
+        "autopilots/multica_helpers.py",
+        "autopilots/kill_switch.py",
+        "autopilots/guard_pending.py"
       ],
       "proj_rel": "autopilots/architecture_sweep",
-      "run": "bash {proj}/autopilots/architecture_sweep.sh"
+      "run": "bash {proj}/architecture_sweep.sh",
+      "strip_prefix": "autopilots/"
     },
     "autopilot:version_check": {
       "kind": "autopilot",
@@ -27,7 +32,7 @@
         "autopilots/version_check.py"
       ],
       "proj_rel": "autopilots/version_check",
-      "run": "python3 {proj}/autopilots/version_check.py"
+      "run": "python3 {proj}/version_check.py"
     },
     "toolchain:daily_check": {
       "kind": "toolchain",
@@ -36,7 +41,7 @@
         "toolchain/toolchain_daily_check.py"
       ],
       "proj_rel": "toolchain/toolchain_daily_check",
-      "run": "python3 {proj}/toolchain/toolchain_daily_check.py"
+      "run": "python3 {proj}/toolchain_daily_check.py"
     },
     "script:reconcile-working-branch": {
       "kind": "script",
@@ -45,6 +50,30 @@
         "scripts/reconcile-working-branch.sh"
       ],
       "proj_rel": "scripts/reconcile-working-branch"
+    },
+    "autopilot:review-toolchain": {
+      "kind": "autopilot",
+      "name": "工具链半周检拼装器",
+      "truth_files": [
+        "autopilots/review-prompts/toolchain/build_review_prompt.py",
+        "autopilots/review-prompts/toolchain/prompts/toolchain_review_prompt.md",
+        "autopilots/review-prompts/toolchain/ledger/review-state.json"
+      ],
+      "proj_rel": "autopilots/review-prompts/toolchain",
+      "run": "python3 {proj}/build_review_prompt.py",
+      "strip_prefix": "autopilots/review-prompts/toolchain/"
+    },
+    "autopilot:review-architecture": {
+      "kind": "autopilot",
+      "name": "架构半周检拼装器",
+      "truth_files": [
+        "autopilots/review-prompts/architecture/build_review_prompt.py",
+        "autopilots/review-prompts/architecture/prompts/architecture_review_prompt.md",
+        "autopilots/review-prompts/architecture/ledger/review-state.json"
+      ],
+      "proj_rel": "autopilots/review-prompts/architecture",
+      "run": "python3 {proj}/build_review_prompt.py",
+      "strip_prefix": "autopilots/review-prompts/architecture/"
     }
   }
 }
