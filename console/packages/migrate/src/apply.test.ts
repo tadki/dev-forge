@@ -22,9 +22,10 @@ describe('applyPlan', () => {
   it('executes file-write steps: resolves content, backs up existing target, writes file, records audit', async () => {
     const root = mkdtempSync(join(tmpdir(), 'migrate-apply-'));
     const auditDir = join(root, 'audit');
-    writeFileSync('/tmp/migrate-test/existing.md', 'old content');
+    const target = join(root, 'existing.md');
+    writeFileSync(target, 'old content');
 
-    const assets = [lite('skill:alpha', 'skill', { content: 'new content', path: '/tmp/migrate-test/existing.md' })];
+    const assets = [lite('skill:alpha', 'skill', { content: 'new content', path: target })];
     const plan = buildMigrationPlan({ assets, targetPlatform: 'claude-code' }, { platforms: DEFAULT_PLATFORMS, target: { 'skill:alpha': { content: 'old content' } } });
 
     const executed: string[][] = [];
@@ -38,7 +39,7 @@ describe('applyPlan', () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(readFileSync('/tmp/migrate-test/existing.md', 'utf8')).toBe('new content');
+    expect(readFileSync(target, 'utf8')).toBe('new content');
     expect(result.backups).toHaveLength(1);
     expect(existsSync(result.backups[0].backup)).toBe(true);
     expect(readFileSync(result.backups[0].backup, 'utf8')).toBe('old content');
@@ -76,8 +77,9 @@ describe('applyPlan', () => {
   it('stops at first failing step, records partial results, still writes the audit receipt', async () => {
     const root = mkdtempSync(join(tmpdir(), 'migrate-apply-'));
     const auditDir = join(root, 'audit');
-    writeFileSync('/tmp/migrate-test/fail.md', 'before');
-    const assets = [lite('skill:a', 'skill', { content: 'v1', path: '/tmp/migrate-test/fail.md' })];
+    const target = join(root, 'fail.md');
+    writeFileSync(target, 'before');
+    const assets = [lite('skill:a', 'skill', { content: 'v1', path: target })];
     const plan = buildMigrationPlan({ assets, targetPlatform: 'claude-code' }, { platforms: DEFAULT_PLATFORMS, target: {} });
     // 内容解析失败 → file-write 无法执行
     const result = await applyPlan(plan, {
@@ -95,8 +97,9 @@ describe('applyPlan', () => {
   it('dry-run plans without side effects and writes no audit', async () => {
     const root = mkdtempSync(join(tmpdir(), 'migrate-apply-'));
     const auditDir = join(root, 'audit');
-    writeFileSync('/tmp/migrate-test/dry.md', 'orig');
-    const assets = [lite('skill:a', 'skill', { content: 'v2', path: '/tmp/migrate-test/dry.md' })];
+    const target = join(root, 'dry.md');
+    writeFileSync(target, 'orig');
+    const assets = [lite('skill:a', 'skill', { content: 'v2', path: target })];
     const plan = buildMigrationPlan({ assets, targetPlatform: 'claude-code' }, { platforms: DEFAULT_PLATFORMS, target: { 'skill:a': { content: 'orig' } } });
     const result = await applyPlan(plan, {
       content: () => 'v2',
@@ -105,7 +108,7 @@ describe('applyPlan', () => {
       dryRun: true,
     });
     expect(result.ok).toBe(true);
-    expect(readFileSync('/tmp/migrate-test/dry.md', 'utf8')).toBe('orig');
+    expect(readFileSync(target, 'utf8')).toBe('orig');
     expect(existsSync(auditDir)).toBe(false);
     expect(result.results[0].output).toContain('dry-run');
     rmSync(root, { recursive: true, force: true });
@@ -137,8 +140,9 @@ describe('rollback', () => {
   it('restores the original file from the recorded backup', async () => {
     const root = mkdtempSync(join(tmpdir(), 'migrate-rb-'));
     const auditDir = join(root, 'audit');
-    writeFileSync('/tmp/migrate-test/rb.md', 'original');
-    const assets = [lite('skill:x', 'skill', { content: 'changed', path: '/tmp/migrate-test/rb.md' })];
+    const target = join(root, 'rb.md');
+    writeFileSync(target, 'original');
+    const assets = [lite('skill:x', 'skill', { content: 'changed', path: target })];
     const plan = buildMigrationPlan({ assets, targetPlatform: 'claude-code' }, { platforms: DEFAULT_PLATFORMS, target: { 'skill:x': { content: 'original' } } });
     const applied = await applyPlan(plan, {
       content: () => 'changed',
@@ -146,18 +150,19 @@ describe('rollback', () => {
       auditDir,
     });
     expect(applied.ok).toBe(true);
-    expect(readFileSync('/tmp/migrate-test/rb.md', 'utf8')).toBe('changed');
+    expect(readFileSync(target, 'utf8')).toBe('changed');
 
     const rb = await rollback(applied.auditId, { auditDir });
     expect(rb.ok).toBe(true);
-    expect(readFileSync('/tmp/migrate-test/rb.md', 'utf8')).toBe('original');
+    expect(readFileSync(target, 'utf8')).toBe('original');
     rmSync(root, { recursive: true, force: true });
   });
 
   it('deletes files that were newly created (no backup) on rollback', async () => {
     const root = mkdtempSync(join(tmpdir(), 'migrate-rb-'));
     const auditDir = join(root, 'audit');
-    const assets = [lite('skill:new', 'skill', { content: 'fresh' })];
+    const target = join(root, 'skill-new.md');
+    const assets = [lite('skill:new', 'skill', { content: 'fresh', path: target })];
     const plan = buildMigrationPlan({ assets, targetPlatform: 'claude-code' }, { platforms: DEFAULT_PLATFORMS, target: {} });
     const applied = await applyPlan(plan, {
       content: () => 'fresh',
@@ -165,10 +170,10 @@ describe('rollback', () => {
       auditDir,
     });
     expect(applied.ok).toBe(true);
-    expect(existsSync('/tmp/migrate-test/skill-new.md')).toBe(true);
+    expect(existsSync(target)).toBe(true);
     const rb = await rollback(applied.auditId, { auditDir });
     expect(rb.ok).toBe(true);
-    expect(existsSync('/tmp/migrate-test/skill-new.md')).toBe(false);
+    expect(existsSync(target)).toBe(false);
     rmSync(root, { recursive: true, force: true });
   });
 });
