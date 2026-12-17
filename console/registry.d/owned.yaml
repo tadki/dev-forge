@@ -50,8 +50,8 @@ entries:
 
   - id: devforge-autopilots
     # 含 review-prompts 子树（Owner 2026-11-11 目录归集：评审 prompt 只服务 autopilot，归入 autopilots/）
-    # 拆库进行中（2026-12-16）：autopilots 仍在 dev-forge，Phase 3 迁资产库后改指
-    match: { pathPrefix: "/home/jerry/tools/dev-forge/autopilots/" }
+    # 拆库（2026-12-17）：autopilots 已迁资产库
+    match: { pathPrefix: "/home/jerry/tools/dev-forge-assets/autopilots/" }
     platforms: [multica]
     meta: { owner: jerry, category: governance, lifecycle: stable, criticality: medium, runtime: multica }
 
