@@ -14,6 +14,8 @@ const ITEMS: Array<{ to: string; icon: string; zh: string; en: string }> = [
   { to: '/custom', icon: '○', zh: '其他资产', en: 'CUSTOM' },
   { to: '/registry', icon: '◧', zh: '注册表', en: 'REGISTRY' },
   { to: '/versions', icon: '⎇', zh: '版本树', en: 'VERSIONS' },
+  { to: '/migrate', icon: '⇄', zh: '迁移', en: 'MIGRATE' },
+  { to: '/intake', icon: '⊕', zh: '收编', en: 'INTAKE' },
   { to: '/graph', icon: '◇', zh: '关系图', en: 'GRAPH' },
 ];
 

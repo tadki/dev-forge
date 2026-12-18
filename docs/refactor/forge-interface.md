@@ -105,18 +105,21 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 7. [x] adopt 三向裁决（merge 语义）：merge-base 判 fast-forward / nothing-to-adopt / three-way；
    git merge-tree --write-tree 自动合成单侧改动，双侧冲突 409 + 冲突文件清单（真源不落盘）
 8. [x] 本地等价 CI 全绿（bash -n / shellcheck / pytest / run_all / validator / 五包+web 单测 /
-   web build / e2e 27/27）→ 推分支开 PR → CI 绿 → 合并 → 重新部署
+   web build / e2e 27/27）→ PR #142 CI 三项绿 → 合并（fa77562）→ 重新部署（平台双契约、7 资产树、/versions 200）
 9. [x] 线上实弹：7 资产全部 sync-truth 建树（assets@17f138a）；修 ProtectSystem=strict 下
    /tmp 只读（staging 改 treeRoot）；修 assetsRoot 默认值误指框架仓；修 claude-code.yaml 存量语法错
 10. [x] 事故与防线：e2e 非 git assetsRoot → adopt 误提交进母仓（已 rebase 剔除）→ adopt 守卫
     （assetsRoot 的 git toplevel 必须 === assetsRoot）+ e2e 真源独立 git 仓
 
-### 批 5 遗留（下轮）
+### 批 6（2026-12-18 凌晨，已完成，见后文合并记录）
 
-- [ ] forge CLI 完整树集成（bin/forge 仍用旧 projection-git 布局；`forge get ref@hash` 读版本树）
-- [ ] 类 1 平台落点（~/.claude/...）影子 git 投影（当前 versioning 只接类 2 投影区）
-- [ ] migrate 引擎接 /api/migrate/* HTTP 面 + Console 迁移向导页
-- [ ] 收编 UI（intake 已有 HTTP 面）
+- [x] migrate 引擎接 HTTP：POST /api/migrate/{plan,apply,rollback}（plan 只读 / apply confirm 门 + dryRun / rollback auditId）+ 7 用例
+- [x] Console 迁移向导页 /migrate + 收编页 /intake（Nav 入口；e2e 2 用例）
+- [x] forge CLI 树集成：`forge get ref@hash` 优先读版本树（回落旧投影线）+ `forge tree <ref>`；
+  tests/test_forge_cli_versioning.sh 4 用例（run_all 自动纳入）
+- [x] 类 1 影子 git 核心：`@forge/versioning` captureShadow（不移动平台文件；baseline/capture/dedup）
+- [~] 类 1 采集器接线（扫描平台落点 → captureShadow → projection/<p> 分支）留批 7
+- 本地闸口：单测 27/177/128/18/22/47 + e2e 29/29 + bash -n/shellcheck/validator 全绿
 
 ### 本地等价 CI 闸口（代替 171 runner）
 

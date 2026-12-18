@@ -20,6 +20,8 @@ import { RegistryPage } from './pages/Registry';
 import { PlatformsPage } from './pages/Platforms';
 import { EffectivePage } from './pages/Effective';
 import { VersionTreePage } from './pages/VersionTree';
+import { MigratePage } from './pages/Migrate';
+import { IntakePage } from './pages/Intake';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 15_000, refetchOnWindowFocus: false } },
@@ -103,6 +105,8 @@ function Shell() {
             <Route path="/platforms" element={<PlatformsPage ctx={ctx} />} />
             <Route path="/effective" element={<EffectivePage ctx={ctx} />} />
             <Route path="/versions" element={<VersionTreePage />} />
+            <Route path="/migrate" element={<MigratePage />} />
+            <Route path="/intake" element={<IntakePage />} />
           </Routes>
         </main>
       </div>

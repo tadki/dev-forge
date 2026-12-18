@@ -110,12 +110,23 @@ cmd_get() {
   local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   local kind; kind=$(echo "$entry" | jq -r .kind)
   if [ -n "$hash" ]; then
+    # 版本树优先（@forge/versioning：truth/projection 分支可达即树 hash）；回落旧投影线
+    local tree="$HOME/.local/share/dev-forge/versioning/${ref//:/_}.git"
+    if [ -d "$tree" ]; then
+      local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
+      local peeled; peeled=$(peel_rel "$entry" "$rel")
+      if content=$(GIT_DIR="$tree" git show "$hash:$peeled" 2>/dev/null); then
+        jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" \
+          '{ref:$ref, kind:$kind, historical:true, hash:$hash, content:$content, source:"version-tree"}'
+        return
+      fi
+    fi
     local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
-    [ -d "$gdir" ] || die "no projection-line history for $ref"
+    [ -d "$gdir" ] || die "no version history for $ref（版本树或旧投影线都没有）"
     local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
     local peeled; peeled=$(peel_rel "$entry" "$rel")
     local content
-    content=$(GIT_DIR="$gdir" git show "$hash:$peeled" 2>/dev/null) || die "hash $hash not found in projection-line of $ref"
+    content=$(GIT_DIR="$gdir" git show "$hash:$peeled" 2>/dev/null) || die "hash $hash not found in history of $ref"
     jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" \
       '{ref:$ref, kind:$kind, historical:true, hash:$hash, content:$content, source:"projection-line"}'
     return
@@ -303,9 +314,31 @@ cmd_list() {
   jq -r '.entries | to_entries[] | "\(.key)\t\(.value.kind)\t\(.value.name // "")"' "$REGISTRY"
 }
 
+cmd_tree() {
+  # forge tree <ref> —— 版本树总览：truth/指针分支 + 漂移 + 最近提交
+  local ref="${1:?usage: forge tree <ref>}"
+  local tree="$HOME/.local/share/dev-forge/versioning/${ref//:/_}.git"
+  [ -d "$tree" ] || die "no version tree for $ref（先经 Console /versions 或 API sync-truth 建树）"
+  local truth; truth=$(GIT_DIR="$tree" git rev-parse --verify -q refs/heads/truth || true)
+  echo "tree: $tree"
+  echo "truth: ${truth:-none}"
+  for b in $(GIT_DIR="$tree" git for-each-ref --format='%(refname:short)' refs/heads | grep '^projection/'); do
+    local p="${b#projection/}"
+    local counts; counts=$(GIT_DIR="$tree" git rev-list --left-right --count "truth...$b" 2>/dev/null || echo "0	0")
+    local behind=${counts%$'\t'*} ahead=${counts#*$'\t'}
+    local tip; tip=$(GIT_DIR="$tree" git rev-parse --short "$b")
+    local drift="in-sync"
+    [ "$((ahead + behind))" -gt 0 ] && drift="DRIFTED(+${ahead}/-${behind})"
+    echo "pointer ${p}: ${tip} ${drift}"
+  done
+  echo "--- commits (newest first) ---"
+  GIT_DIR="$tree" git log --all --oneline -n "${2:-10}"
+}
+
 case "${1:-}" in
   resolve) shift; cmd_resolve "$@" ;;
   get)     shift; cmd_get "$@" ;;
+  tree)    shift; cmd_tree "$@" ;;
   set)     shift; cmd_set "$@" ;;
   sync)    shift; cmd_sync "$@" ;;
   run)     shift; cmd_run "$@" ;;
@@ -322,9 +355,10 @@ forge — dev-forge 资产统一取用接口
   forge resolve <ref>            ref → 投影区路径（JSON）
   forge status <ref>             真源 vs 投影指纹比对（drifted?）
   forge history <ref>            投影线提交历史（git）
+  forge tree <ref> [N]           版本树总览（truth/指针/漂移/最近提交）
   forge adopt <ref>              以投影为准采纳进真源（assets commit + 重投）
   forge sync <ref>               真源 → 投影区（物化/重投）
-  forge get <ref>                内容模式信封（投影路径 + 指纹 + stale）
+  forge get <ref>[@hash]         内容模式信封（带 hash 读版本树/投影线历史版）
   forge run <ref> [-- args...]   解析 → 校验 → 执行（类 2 可调用资产）
 
 环境变量:
