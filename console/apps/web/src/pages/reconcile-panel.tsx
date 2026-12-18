@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '../api';
 import type { ReconcileAction, ReconcileItem, ReconcileReport } from '../types';
-import { Badge, ConfirmCard, SplitDiff } from '../components/ui';
+import { Badge, ConfirmCard, Panel, SplitDiff } from '../components/ui';
 import { DIRECTION_LABEL, RECONCILE_LABEL, reconcileExpandable, reconcileTypeCounts, humanizeReconcileStep } from './reconcile-view';
 
 /** 对账项左右对照的列标签：来源不同（库/物化/技能副本）标签不同 */
@@ -135,7 +135,8 @@ export function ReconcilePanel({ platform }: { platform?: string }) {
 
   if (rc.isLoading) return <div className="dim">加载中…</div>;
   if (rc.isError) return <div className="dim">对账报告加载失败：{String(rc.error)}</div>;
-  const all = rc.data?.items ?? [];
+  // 锚定到资产版本树指针区的漂移条目（store-drift / content-drift / patch-drift）由版本树渲染，此处只留通用条目
+  const all = (rc.data?.items ?? []).filter((it) => !it.anchored);
   const items = platform ? all.filter((it) => it.platform === platform) : all;
   const counts = reconcileTypeCounts(items);
 
@@ -172,20 +173,22 @@ export function ReconcilePanel({ platform }: { platform?: string }) {
     });
   }
 
+  const totalAnchored = (rc.data?.items ?? []).length - all.length;
+
   return (
     <>
       {items.length > 0 && (
-        <div className="reconcile-warn">
-          <div className="reconcile-warn-head">
-            ⚠ 平台对账
-            <span className="en">RECONCILE · 声明平台 vs 采集实际 + 库内真源 vs 生产 · {items.length} 项差异待确认</span>
-            <span className="row" style={{ gap: 4, marginLeft: 'auto' }}>
-              {counts.map((c) => (
-                <Badge key={c.type} tone="warn" title={`${RECONCILE_LABEL[c.type]} ${c.n}`}>
-                  {RECONCILE_LABEL[c.type]} {c.n}
-                </Badge>
-              ))}
-            </span>
+        <Panel
+          title="平台对账"
+          en={`RECONCILE · 其余条目（版本树指针区已含漂移对照 ${totalAnchored} 项）· ${items.length} 项待确认`}
+          style={{ marginBottom: 'var(--sp-2)' }}
+        >
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+            {counts.map((c) => (
+              <Badge key={c.type} tone="warn" title={`${RECONCILE_LABEL[c.type]} ${c.n}`}>
+                {RECONCILE_LABEL[c.type]} {c.n}
+              </Badge>
+            ))}
           </div>
           {items.map((it) => (
             <ReconcileRow
@@ -197,11 +200,13 @@ export function ReconcilePanel({ platform }: { platform?: string }) {
               onAsk={ask}
             />
           ))}
-        </div>
+        </Panel>
       )}
-      {items.length === 0 && all.length > 0 && (
+      {items.length === 0 && (
         <div className="dim" style={{ fontSize: 'var(--fs-l1)', marginBottom: 'var(--sp-2)' }}>
-          该平台当前无对账差异（全局另有 {all.length - items.length} 项）
+          {totalAnchored > 0
+            ? `其余对账项为空；${totalAnchored} 项漂移已归入资产版本树指针区`
+            : '其余对账项为空'}
         </div>
       )}
       {actionResult && (

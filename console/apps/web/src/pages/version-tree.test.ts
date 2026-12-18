@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildTreeRows, diffLines, pointerSummary, type VAssetDetail } from './version-tree';
+import {
+  assetDrifts,
+  buildTreeRows,
+  diffLines,
+  driftsOfPlatform,
+  groupByKind,
+  pointerBadgeTone,
+  pointerStatusText,
+  pointerSummary,
+  type VAssetDetail,
+  type VDrift,
+} from './version-tree';
 
 const detail: VAssetDetail = {
   assetId: 'script:demo',
@@ -60,5 +71,53 @@ describe('pointerSummary', () => {
 describe('diffLines', () => {
   it('splits diff text into non-empty lines', () => {
     expect(diffLines('-a\n+b\n')).toEqual(['-a', '+b']);
+  });
+});
+
+describe('pointer status with reconcile drift', () => {
+  const base = { platform: 'multica', branch: 'projection/multica', hash: null };
+  it('未建 + 无漂移 → 未建', () => {
+    expect(pointerStatusText({ ...base }, 0)).toBe('未建（待建指针）');
+    expect(pointerBadgeTone({ ...base }, 0)).toBe('off');
+  });
+  it('对账核对漂移 → warn + 计数', () => {
+    expect(pointerStatusText({ ...base, hash: 'abc' }, 2)).toContain('核对漂移 2');
+    expect(pointerBadgeTone({ ...base, hash: 'abc' }, 2)).toBe('warn');
+  });
+  it('git 漂移优先展示投影计数', () => {
+    const p = { ...base, hash: 'abc', drifted: true, ahead: 1, behind: 0 };
+    expect(pointerStatusText(p, 0)).toBe('漂移（投影 +1 / 落后 0）');
+  });
+});
+
+describe('groupByKind', () => {
+  it('按固定 kind 顺序分组，未知 kind 追加在后', () => {
+    const rows = [
+      { kind: 'agent', assetId: 'agent:b' },
+      { kind: 'adapter', assetId: 'adapter:a' },
+      { kind: 'weird', assetId: 'weird:z' },
+    ];
+    expect(groupByKind(rows).map((g) => g.kind)).toEqual(['adapter', 'agent', 'weird']);
+    expect(groupByKind(rows)[0].items[0].assetId).toBe('adapter:a');
+  });
+});
+
+describe('driftsOfPlatform / assetDrifts', () => {
+  const drift = (key: string, targets: string[]): VDrift => ({
+    key,
+    name: key,
+    detail: 'd',
+    targets,
+    diff: [],
+    copies: [],
+    actions: [],
+  });
+  const detail = { drifts: [drift('store:agent:x', ['multica']), drift('drift:skill:y', [])] };
+  it('按平台过滤', () => {
+    expect(driftsOfPlatform(detail, 'multica').map((x) => x.key)).toEqual(['store:agent:x']);
+    expect(driftsOfPlatform(detail, 'claude-code')).toEqual([]);
+  });
+  it('无 targets 的事件归资产级', () => {
+    expect(assetDrifts(detail).map((x) => x.key)).toEqual(['drift:skill:y']);
   });
 });

@@ -425,3 +425,96 @@ describe('versioning HTTP: list = registry ∪ treeRoot shadow trees', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('versioning HTTP: reconcile store-drift anchors onto asset detail', () => {
+  it('attaches store-drift items to the asset (drifts) and marks them anchored in /api/reconcile', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ver-drift-'));
+    const devforge = join(dir, 'devforge');
+    mkdirSync(join(devforge, 'assets'), { recursive: true });
+    writeFileSync(join(devforge, 'assets', 'demo.sh'), 'v1\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({ entries: { 'script:demo': { kind: 'script', name: 'demo', truth_files: ['demo.sh'], proj_rel: 'scripts/demo', platforms: ['multica'], primary_platform: 'multica' } } })
+    );
+    const treeRoot = join(dir, 'home', '.local', 'share', 'dev-forge', 'versioning');
+    const state: RegistryState = {
+      assets: [
+        { id: 'script:demo', kind: 'script', name: 'demo', platforms: ['multica'] } as never,
+        { id: 'agent:fronti', kind: 'agent', name: 'Fronti', platforms: ['multica'] } as never,
+      ],
+      relations: [],
+      diagnostics: [],
+      collectorStatus: [],
+      lastCollectedAt: '',
+    };
+    const driftItem = {
+      key: 'store:agent:fronti',
+      type: 'store-drift',
+      severity: 'warn' as const,
+      platform: 'multica',
+      name: 'Fronti',
+      detail: '库内真源与生产实测分叉（aaaa vs bbbb）',
+      diff: ['- old', '+ new'],
+      copies: [],
+      actions: [],
+      relatedKeys: ['drift:multica:fronti'],
+    };
+    const otherItem = {
+      key: 'drift:multica:fronti',
+      type: 'content-drift',
+      severity: 'warn' as const,
+      platform: 'multica',
+      name: 'Fronti · instructions',
+      detail: '平台 instructions 与物化 workdir CLAUDE.md 不一致',
+      copies: [],
+      actions: [],
+    };
+    const handler = createHandler({
+      getState: () => state,
+      token: null,
+      sse: new SSEBus(),
+      workspaces: () => [],
+      pushAssets: () => undefined,
+      platforms: () => [],
+      registryEntries: () => [],
+      serviceAction: async () => ({ ok: true, output: '' }),
+      getReconcileReport: () => ({
+        generatedAt: '',
+        items: [driftItem, otherItem],
+        summary: { missing: 0, undeclared: 0, drift: 1, store: 1, patch: 0, uncovered: 0, total: 2 },
+      }),
+      reconcileAction: async () => ({ status: 'gone', ok: false, output: '' }),
+      saveAssetContent: async () => ({ status: 'invalid', ok: false, output: '' }),
+      toggleHookRule: async () => ({ status: 'invalid', ok: false, output: '' }),
+      storeRecords: () => new Map(),
+      projectionLinks: () => [],
+      forgeDeps: () => ({ devforgeRoot: devforge, home: join(dir, 'home') }),
+      versioningDeps: () => ({ devforgeRoot: devforge, home: join(dir, 'home'), versioningDeps: { treeRoot } }),
+    });
+    const srv = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const b = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+
+    const list = (await (await fetch(`${b}/api/versioning/assets`)).json()) as { assets: Array<{ assetId: string }> };
+    expect(list.assets.map((a) => a.assetId)).toContain('agent:fronti');
+
+    const ov = (await (await fetch(`${b}/api/versioning/assets/${encodeURIComponent('agent:fronti')}`)).json()) as {
+      drifts: Array<{ key: string; targets: string[]; diff: string[]; relatedKeys?: string[] }>;
+      declaredPlatforms: string[];
+      overview: { pointers: Array<{ platform: string; hash: string | null }> };
+    };
+    expect(ov.drifts.map((d) => d.key)).toEqual(['store:agent:fronti']);
+    expect(ov.drifts[0].targets).toEqual(['multica']);
+    expect(ov.drifts[0].diff).toEqual(['- old', '+ new']);
+    expect(ov.overview.pointers.map((p) => p.platform)).toEqual(['multica']);
+
+    const rc = (await (await fetch(`${b}/api/reconcile`)).json()) as {
+      items: Array<{ key: string; anchored: boolean }>;
+    };
+    expect(rc.items.find((i) => i.key === 'store:agent:fronti')!.anchored).toBe(true);
+    expect(rc.items.find((i) => i.key === 'drift:multica:fronti')!.anchored).toBe(false);
+
+    srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

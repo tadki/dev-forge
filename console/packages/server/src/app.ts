@@ -14,6 +14,7 @@ import { executeIntakeConfirm, type IntakeConfirmInput } from './intake-action.j
 import type { MigrateOpInput, MigrateResult } from './migrate-action.js';
 import {
   listVersioningAssets,
+  reconcileItemAssetIds,
   versioningAssetOverview,
   versioningSyncTruth,
   versioningMaterialize,
@@ -62,6 +63,16 @@ export interface AppDeps {
   /** 迁移引擎（@forge/migrate）动作：未配置时 /api/migrate/* 返回 501 */
   migrateAction?: (input: MigrateOpInput) => Promise<MigrateResult>;
   onAfterAction?: () => void;
+}
+
+
+/** 版本树 env：叠加采集资产摘要（清单 = registry ∪ 树 ∪ 对账锚定资产） */
+function versioningEnvOf(deps: AppDeps): VersioningEnv {
+  return {
+    ...deps.versioningDeps!(),
+    knownAssets: () =>
+      deps.getState().assets.map((a) => ({ id: a.id, kind: a.kind, name: a.name, platforms: a.platforms })),
+  };
 }
 
 const SERVICE_ACTIONS = new Set(['start', 'stop', 'restart']);
@@ -164,7 +175,10 @@ export function createHandler(deps: AppDeps) {
       }
 
       if (path === '/api/reconcile' && req.method === 'GET') {
-        return json(res, 200, deps.getReconcileReport());
+        const rep = deps.getReconcileReport();
+        // 锚定到资产版本树的对账条目（类型 1 类：写入/物化漂移）在版本树查看；通用区只看其余类型
+        const items = rep.items.map((it) => ({ ...it, anchored: reconcileItemAssetIds(it).length > 0 }));
+        return json(res, 200, { ...rep, items });
       }
 
       if (path === '/api/platforms' && req.method === 'GET') {
@@ -419,8 +433,8 @@ export function createHandler(deps: AppDeps) {
       const verMatch = path.match(/^\/api\/versioning\/assets(?:\/([^/]+)(?:\/([a-z-]+))?)?$/);
       if (verMatch && req.method === 'GET' && !verMatch[2]) {
         if (!deps.versioningDeps) return json(res, 501, { error: 'versioning 未配置' });
-        const env = { ...deps.versioningDeps(), knownAssetIds: () => deps.getState().assets.map((a) => a.id) };
-        if (!verMatch[1]) return json(res, 200, { assets: listVersioningAssets(env) });
+        const env = versioningEnvOf(deps);
+        if (!verMatch[1]) return json(res, 200, { assets: listVersioningAssets(env, deps.getReconcileReport().items) });
         const assetId = decodeURIComponent(verMatch[1]);
         // 文件级历史模式：?rev=&path= → 树内任意成员任意 commit 内容
         const fileRev = url.searchParams.get('rev');
@@ -431,7 +445,7 @@ export function createHandler(deps: AppDeps) {
           if (fr.status === 'invalid') return json(res, 400, { error: fr.output });
           return json(res, 200, fr.data);
         }
-        const overview = versioningAssetOverview(assetId, env);
+        const overview = versioningAssetOverview(assetId, env, deps.getReconcileReport().items);
         if (!overview) return json(res, 404, { error: `unknown versioning asset: ${assetId}` });
         return json(res, 200, overview);
       }
