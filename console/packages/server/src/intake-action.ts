@@ -1,7 +1,8 @@
-import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import {
   appendDeclaration,
   buildIntakeCandidates,
+  writeFileWithBackup,
   confirmIntake,
   loadRegistryEntries,
   type RegistryEntry,
@@ -100,10 +101,8 @@ export async function executeIntakeConfirm(input: IntakeConfirmInput, deps: Inta
   const appended = appendDeclaration(original, declaration.yaml);
   if (!appended.ok) return { status: 'invalid', ok: false, output: appended.error, truthId: declaration.id };
 
-  const stamp = Date.now();
-  const backup = `${deps.registryFile}.forge-bak-${stamp}`;
-  await copyFile(deps.registryFile, backup);
-  await writeFile(deps.registryFile, appended.text, 'utf8');
+  // 备份→写文件走共享原语；registry 追加是文本拼接 + 读回校验回滚的特例，校验逻辑留在本动作
+  const backup = await writeFileWithBackup(deps.registryFile, appended.text);
 
   const ok = await (deps.verify ?? ((_text: string, id: string) => defaultVerify(deps.registryFile, id)))(appended.text, declaration.id);
   if (!ok) {
@@ -114,7 +113,7 @@ export async function executeIntakeConfirm(input: IntakeConfirmInput, deps: Inta
   return {
     status: 'ok',
     ok: true,
-    output: `已收编 ${candidate.key} → truthId=${declaration.id}（追加到 ${deps.registryFile}，备份 ${backup.split('/').pop()}）`,
+    output: `已收编 ${candidate.key} → truthId=${declaration.id}（追加到 ${deps.registryFile}，备份 ${backup?.split('/').pop() ?? '无'}）`,
     truthId: declaration.id,
   };
 }

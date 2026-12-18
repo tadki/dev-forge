@@ -45,15 +45,17 @@ function deploymentPlatformId(asset: Asset): string | undefined {
   return ((asset.payload as { deployments?: Array<{ platformId?: string }> }).deployments ?? []).find((d) => d.platformId)?.platformId;
 }
 
-function defaultContentRef(asset: Asset): AdapterContentRef | undefined {
+/** 内容来源：调用方显式 contentFrom 优先；否则按资产 kind 默认字段 + 同源标记（脚本型文件资产可用 payload.content） */
+function contentRefFor(asset: Asset, opts: PlanWriteOpts): AdapterContentRef | undefined {
+  if (opts.contentFrom) return opts.contentFrom;
+  const from = opts.contentFromState;
   const field = defaultContentField(asset.kind);
-  return field ? { assetId: asset.id, field } : undefined;
-}
-
-function resolveContentRefForFileWrite(asset: Asset, opts: PlanWriteOpts): AdapterContentRef {
-  const ref = opts.contentFrom ?? defaultContentRef(asset);
-  if (!ref) throw new Error(`planWrite：${asset.kind} 资产无默认同步内容字段，需显式提供 contentFrom`);
-  return ref;
+  if (field) return { assetId: asset.id, field, ...(from ? { from } : {}) };
+  const content = (asset.payload as { content?: unknown }).content;
+  if ((asset.kind === 'autopilot-script' || asset.kind === 'hook-script' || asset.kind === 'adapter') && typeof content === 'string') {
+    return { assetId: asset.id, field: 'content', ...(from ? { from } : {}) };
+  }
+  return undefined;
 }
 
 /** 共享 planWrite：资产所属平台 + kinds[kind].write 声明 → WritePlan（判定等价原 resolveWriteChannel） */
@@ -70,7 +72,7 @@ export function planWrite(asset: Asset, opts: PlanWriteOpts = {}): WritePlan | u
       type: 'file-write',
       executable: true,
       label: `覆盖 ${asset.source.path}`,
-      steps: [{ type: 'file-write', path: asset.source.path, contentFrom: resolveContentRefForFileWrite(asset, opts) }],
+      steps: [{ type: 'file-write', path: asset.source.path, contentFrom: contentRefFor(asset, opts)! }],
     };
   }
   if (write.type === 'command') {
@@ -79,7 +81,7 @@ export function planWrite(asset: Asset, opts: PlanWriteOpts = {}): WritePlan | u
       type: 'command',
       executable: true,
       label: `执行 ${platform.id} 更新命令`,
-      steps: [commandStep(platform, cmd, opts.contentFrom ?? defaultContentRef(asset), opts.note)],
+      steps: [commandStep(platform, cmd, contentRefFor(asset, opts), opts.note)],
     };
   }
   return { type: 'none', executable: false, label: `物化到 ${platform.id}`, note: write.advice, steps: [] };
@@ -129,7 +131,7 @@ function fileDerivedPlan(asset: Asset, filePath: string): WritePlan {
   const dir = idx > 0 ? asset.source.path.slice(0, idx) : '';
   const target = `${dir}/${filePath}`;
   const ok = dir !== '' && target.startsWith(`${dir}/`);
-  const ref = defaultContentRef(asset);
+  const ref = contentRefFor(asset, {});
   return {
     type: 'file-write',
     executable: ok,

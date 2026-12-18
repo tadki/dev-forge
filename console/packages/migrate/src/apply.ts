@@ -5,8 +5,9 @@
 // rollback(auditId, deps)：按回执逆序恢复备份；无备份（新建文件）→ 删除；command 步骤不可自动回滚（回执注明）。
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { clipOutput, runCommandWithContent, writeFileWithBackup } from '@forge/collectors';
 import type { WriteStep } from '@forge/collectors';
 import type { MigrationPlan } from './plan.js';
 
@@ -52,8 +53,7 @@ const CMD_TIMEOUT_MS = 60_000;
 const OUTPUT_LIMIT = 400;
 
 function clip(text: string): string {
-  const t = text.trim();
-  return t.length <= OUTPUT_LIMIT ? t : `${t.slice(0, OUTPUT_LIMIT)}…`;
+  return clipOutput(text, OUTPUT_LIMIT);
 }
 
 interface AuditRecord {
@@ -79,29 +79,22 @@ async function runStep(
     const content = deps.content(step.contentFrom.assetId, step.contentFrom.field);
     if (content === null) throw new Error(`内容不可用：${step.contentFrom.assetId} 的 ${step.contentFrom.field} 为空`);
     if (dryRun) return `[dry-run] 将写入 ${step.path}（${Buffer.byteLength(content)} 字节）`;
-    let backup: string | null = null;
-    if (existsSync(step.path)) {
-      backup = `${step.path}.forge-bak-${Date.now()}`;
-      await copyFile(step.path, backup);
-    } else {
-      await mkdir(dirname(step.path), { recursive: true });
-    }
-    await writeFile(step.path, content, 'utf8');
-    backups.push({ path: step.path, backup });
+    // 备份→写文件走共享原语；备份路径记入审计回执供 rollback
+    const exists = existsSync(step.path);
+    const backup = await writeFileWithBackup(step.path, content);
+    backups.push({ path: step.path, backup: exists ? backup : null });
     return `已写入 ${step.path}（${Buffer.byteLength(content)} 字节${backup ? `，原文件备份 ${backup}` : '，新建文件'}）`;
   }
   if (step.type === 'command') {
-    const resolved = step.cmd.map((arg) => {
-      if (arg !== '{content}') return arg;
+    let content: string | null = null;
+    if (step.cmd.includes('{content}')) {
       if (!step.contentFrom) throw new Error('命令内容占位 {content} 无 contentFrom 可解析');
-      const c = deps.content(step.contentFrom.assetId, step.contentFrom.field);
-      if (c === null) throw new Error(`命令内容占位 {content} 无法解析：${step.contentFrom.assetId}.${step.contentFrom.field}`);
-      return c;
-    });
-    const displayArgs = resolved.slice(1).map((arg, i) => (step.cmd[i + 1] === '{content}' ? `<${arg.length} 字符>` : arg));
-    const display = clip([resolved[0], ...displayArgs].join(' '));
-    if (dryRun) return `[dry-run] ${display}`;
-    const r = await deps.exec(resolved, deps.timeoutMs ?? CMD_TIMEOUT_MS);
+      content = deps.content(step.contentFrom.assetId, step.contentFrom.field);
+      if (content === null) throw new Error(`命令内容占位 {content} 无法解析：${step.contentFrom.assetId}.${step.contentFrom.field}`);
+    }
+    const r = await runCommandWithContent(step.cmd, content, { exec: (c, a, t) => deps.exec([c, ...a], t), timeoutMs: deps.timeoutMs ?? CMD_TIMEOUT_MS, dryRun });
+    const display = clip(r.display);
+    if (!r.executed) return `[dry-run] ${display}`;
     if (!r.ok) throw new Error(`命令失败：${display}${r.stdout || r.stderr ? `\n${clip(`${r.stdout}${r.stderr}`)}` : ''}`);
     return `已执行 ${display}${r.stdout ? `\n${clip(r.stdout)}` : ''}`;
   }

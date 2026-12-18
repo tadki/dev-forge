@@ -53,6 +53,8 @@ export interface PlatformAdapter {
 }
 
 export interface PlanWriteOpts {
+  /** 默认 contentFrom 的同源标记（如 'store'：以库为准物化）；显式 contentFrom 存在时忽略 */
+  contentFromState?: 'store';
   /** 资产无可用 platformId 时的 advice 模板；`${ARGV}` 替换为 {platformId} 保留原样的命令模板 */
   missingPlatformIdNote?: string;
   platforms?: PlatformDef[];
