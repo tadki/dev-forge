@@ -268,3 +268,12 @@ fs（投影区 / assets 库 / 版本树仓）             ← 状态契约
 
 - 类 1（hooks）：引擎经 engine-paths.json 直读库 = 框架内部消费，不改；类 1 平台落点继续 shadow 版本树。
 - 两个 id 空间（store assetId vs forge ref）现状并存，统一留待后续。
+
+### 决定记录（批 G，2026-12-18）
+
+1. **类 1（hooks）engine-paths 直读库**：框架内部消费，不经 forge 接口；类 1 平台落点继续 shadow 版本树。不改。
+2. **两个 id 空间并存**：store assetId（shadow 树，如 hook-script_*.sh.git）与 forge ref（类 2 组合树）并行；统一留待后续。
+3. **投影线 vs 版本树**：投影线（projection-git，set/sync/adopt 记账）= 投影位本地历史；版本树 = 组合版本权威（truth 库基线 + projection/<p> 指针）。
+4. **truth 分支不改名**：机制必需（漂移基线 / adopt merge-base / 重投锚点）；"真源=master"措辞退役，语义 = 库基线。
+5. **孤儿检测 = WARN 级**：forge-registry 只声明"类 2 可调用"组合，其余文件由 store 侧采集器跟踪（对应第 2 条的两个 id 空间现实）；孤儿清单 = intake 收编候选，不是错误。
+6. **UI（VersionTree 页成员/共享 badge）**：deferred（HTTP 面已具备 members/usage/files@rev，UI 增量小步后补）。
