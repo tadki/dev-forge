@@ -222,6 +222,11 @@ cmd_adopt() {
 cmd_run() {
   local ref="${1:?usage: forge run <ref> [-- args...]}"
   shift || true
+  # 文档接口 forge run <ref> [-- args...]：只消费 ref 后第一个位置上的 `--`，
+  # 其后参数原样透传；不带 `--`、无参数、不在首位的 `--` 行为不变
+  if [ "${1:-}" = "--" ]; then
+    shift
+  fi
   local entry; entry=$(resolve_ref "$ref")
   local runner
   runner=$(echo "$entry" | jq -r '.run // empty')
