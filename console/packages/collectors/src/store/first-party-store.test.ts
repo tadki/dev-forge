@@ -19,7 +19,7 @@ function mkAsset(id: string, opts?: { declared?: boolean; content?: string; kind
     attach: { level: 'user' },
     enforcement: 'advisory',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path: '/x/SKILL.md', sha256: 'abc' },
@@ -49,7 +49,7 @@ describe('first-party store（真源：create-only）', () => {
 
   it('全 kind 入库（自产含未声明观测，自动采纳）；第三方未声明不入库', async () => {
     const sub = join(dir, 'gating');
-    const tp = { ...mkAsset('skill:tp-undeclared', { declared: false }), provenance: 'third-party' as const };
+    const tp = { ...mkAsset('skill:tp-undeclared', { declared: false }) };
     const r = await syncFirstPartyStore(
       [mkAsset('service:x', { kind: 'service' }), tp],
       sub
@@ -105,7 +105,7 @@ describe('first-party store（真源：create-only）', () => {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path: '/tmp/hooks/patch.sh', sha256 },
@@ -199,7 +199,6 @@ describe('contentFingerprint（按 kind 内容字段，volatile 剔除）', () =
     attach: { level: 'user' as const },
     enforcement: 'derived' as const,
     platforms: ['claude-code'],
-    provenance: 'first-party' as const,
     tags: [],
     enabled: true,
     source: { collector: 't', path: '/x' },
@@ -255,7 +254,7 @@ afterAll(async () => {
 describe('contentFingerprint 审核回归', () => {
   const base = {
     id: 'x', kind: 'autopilot-registration', name: 'x', summary: '', attach: { level: 'user' as const },
-    enforcement: 'derived' as const, platforms: ['multica'], provenance: 'first-party' as const,
+    enforcement: 'derived' as const, platforms: ['multica'],
     tags: [], enabled: true, source: { collector: 't', path: 'multica://autopilots/z' },
   };
   it('multica autopilot：assignee（UUID/名字解析不稳定）不参与指纹；trigger 缺 id 不崩溃', () => {

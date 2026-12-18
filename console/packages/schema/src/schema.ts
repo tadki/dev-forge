@@ -334,7 +334,6 @@ export const assetBase = {
   applies: appliesSchema.optional(),
   enforcement: z.enum(['enforced', 'advisory', 'derived']),
   platforms: z.array(z.string()).default([]),
-  provenance: z.enum(['first-party', 'third-party']),
   tags: z.array(z.string()).default([]),
   owner: z.string().optional(),
   meta: metaSchema.optional(),

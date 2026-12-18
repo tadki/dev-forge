@@ -78,7 +78,7 @@ export function resolveEffective(
       sources: [{ path: claudeMd.source.path, scope: 'PROJECT' }],
     });
   }
-  const globalRules = assets.filter((a) => a.kind === 'instruction' && a.attach.level === 'user' && a.provenance === 'third-party');
+  const globalRules = assets.filter((a) => a.kind === 'instruction' && a.attach.level === 'user' && (a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true);
   if (globalRules.length > 0) {
     instructions.push({
       label: '全局 rules 规则包（依赖架·全量注入）',
@@ -106,8 +106,8 @@ export function resolveEffective(
 
   // 03 skills
   const skills: EffectiveItem[] = [];
-  const globalFirst = assets.filter((a) => a.kind === 'skill' && a.attach.level === 'user' && a.provenance === 'first-party');
-  const globalThird = assets.filter((a) => a.kind === 'skill' && a.attach.level === 'user' && a.provenance === 'third-party');
+  const globalFirst = assets.filter((a) => a.kind === 'skill' && a.attach.level === 'user' && (a.payload as { registry?: { declared?: boolean } }).registry?.declared === true);
+  const globalThird = assets.filter((a) => a.kind === 'skill' && a.attach.level === 'user' && (a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true);
   const projectSkills = assets.filter((a) => a.kind === 'skill' && a.attach.level === 'project' && a.attach.ref === projectPath);
   const platformSkills = agentDef && mcDeployment ? ((agentDef.payload as { skills?: Array<{ name: string }> }).skills ?? []) : [];
   skills.push({ label: '全局自建技能', detail: `${globalFirst.length} 个`, sources: [{ path: '~/.claude/skills/', scope: 'USER' }] });

@@ -83,7 +83,7 @@ describe('devforge-launch repo-sync 判活', () => {
     expect(a.source.platform).toBe('none');
     expect(a.source.path).toBe(join(root, 'repo-sync', 'repos.d', 'devforge.json'));
     expect(a.platforms).toEqual([]);
-    expect(a.provenance).toBe('first-party');
+
   });
 
   it('enabled=false 且 pid 缺失 → disabled（顶层/payload 同步停用）', async () => {

@@ -8,7 +8,7 @@ import { applyRegistryOverlay, loadRegistryEntries, matchesRegistryEntry, type R
 
 const dir = join(tmpdir(), `forge-overlay-${Date.now()}`);
 
-function mk(id: string, path: string, provenance: 'first-party' | 'third-party' = 'first-party'): Asset {
+function mk(id: string, path: string): Asset {
   return {
     id,
     kind: id.startsWith('service:') ? 'service' : 'hook-rule',
@@ -17,7 +17,6 @@ function mk(id: string, path: string, provenance: 'first-party' | 'third-party' 
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance,
     tags: [],
     enabled: true,
     source: { collector: 'test', path },
@@ -69,11 +68,11 @@ describe('registry.d 声明盖戳（overlay）', () => {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'owned.yaml'), MANIFEST);
     const { entries } = await loadRegistryEntries(dir);
-    const a1 = mk('service:systemd-forge-console.service', 'systemd://user/forge-console.service', 'third-party');
+    const a1 = mk('service:systemd-forge-console.service', 'systemd://user/forge-console.service');
     const a2 = mk('hook-rule:push-guard-master-gate', '/home/jerry/tools/dev-forge/claude-hooks/unified/rules.d/x.json');
     const out = applyRegistryOverlay(stateOf([a1, a2]), entries);
     const s1 = out.assets.find((x) => x.id === a1.id)!;
-    expect(s1.provenance).toBe('first-party'); // 声明即归属
+
     expect(s1.meta).toMatchObject({ owner: 'jerry', criticality: 'high', lifecycle: 'stable' });
     expect((s1.payload as { registry?: { declaredBy?: string } }).registry?.declaredBy).toBe('forge-console');
     const s2 = out.assets.find((x) => x.id === a2.id)!;
@@ -85,7 +84,7 @@ describe('registry.d 声明盖戳（overlay）', () => {
     await writeFile(join(dir, 'owned.yaml'), MANIFEST);
     const { entries } = await loadRegistryEntries(dir);
     const stranger = mk('hook-rule:some-new-rule', '/home/jerry/elsewhere/new-rule.json');
-    const third = mk('skill:ecc-x', '/x', 'third-party');
+    const third = mk('skill:ecc-x', '/x');
     const out = applyRegistryOverlay(stateOf([stranger, third]), entries);
     // 未匹配声明
     expect(out.assets.some((x) => x.id.startsWith('registry:unmatched-'))).toBe(true);
@@ -93,7 +92,7 @@ describe('registry.d 声明盖戳（overlay）', () => {
     // 未登记的自建资产被标记，第三方不标（overlay 生成新对象，从结果里取）
     const s = out.assets.find((x) => x.id === stranger.id)!;
     const tp = out.assets.find((x) => x.id === third.id)!;
-    expect((s.payload as { registry?: { declared?: boolean } }).registry?.declared).toBe(false);
+    expect(s.payload).not.toHaveProperty('registry');
     expect((tp.payload as { registry?: { declared?: boolean } }).registry?.declared).toBeUndefined();
   });
 
@@ -177,7 +176,7 @@ describe('registry.d 声明盖戳（overlay）', () => {
     expect(s.kind).toBe('adapter'); // 声明未盖：kind/id/归属/豁免全部维持采集器机械产出
     expect(s.platforms).toEqual([]);
     expect(s.source.platform).toBe('none');
-    expect((s.payload as { registry?: { declared?: boolean } }).registry?.declared).toBe(false);
+    expect(s.payload).not.toHaveProperty('registry');
     expect(out.diagnostics.some((d) => d.level === 'warn' && d.message.includes('指纹不符') && d.message.includes('ledger-wins'))).toBe(true);
   });
 

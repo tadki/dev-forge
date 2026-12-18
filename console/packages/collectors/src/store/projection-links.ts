@@ -114,7 +114,7 @@ export function reconcileProjectionLinks(
   }
 
   for (const a of assets) {
-    if (a.provenance !== 'first-party') continue;
+    if ((a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true) continue;
     const ref = a.source.path;
     if (refs.has(ref) && !links.some((l) => l.truthId === a.id && l.ref === ref)) {
       links.push({

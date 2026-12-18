@@ -62,7 +62,7 @@ const INTAKE_SKIP_ID_PREFIXES = ['registry:unmatched-'];
 export function buildIntakeCandidates(assets: Asset[], entries: IntakeEntry[]): IntakeCandidate[] {
   const out: IntakeCandidate[] = [];
   for (const a of assets) {
-    if (a.provenance !== 'first-party') continue;
+    if ((a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true) continue;
     if (!isTruthKind(a.kind)) continue;
     if (INTAKE_SKIP_KINDS.has(a.kind)) continue;
     if (INTAKE_SKIP_ID_PREFIXES.some((p) => a.id.startsWith(p))) continue;

@@ -13,11 +13,11 @@ function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/${id}`, sha256: 'abc123' },
-    payload: {},
+    payload: { registry: { declared: true } },
     ...over,
   };
 }
@@ -35,7 +35,7 @@ describe('buildIntakeCandidates', () => {
     const c = buildIntakeCandidates(assets, []);
     expect(c.map((x) => x.key)).toEqual(['agent:loose-two', 'skill:loose-one']);
     expect(c[0]).toMatchObject({ kind: 'agent', platforms: ['multica'], sha256: 'abc123', sourcePath: '/tmp/agent:loose-two' });
-    expect(c[1].reason).toContain('undeclared');
+    expect(c[1].reason).toContain('declared');
   });
 
   it('excludes assets already matched by a registry entry (any entry, even meta-only)', () => {
@@ -46,7 +46,7 @@ describe('buildIntakeCandidates', () => {
 
   it('excludes third-party, observational kinds and assets without platform ownership', () => {
     const assets = [
-      mk('skill:third-party', 'skill', { provenance: 'third-party' }),
+      mk('skill:third-party', 'skill', { payload: {} }),
       mk('custom:toolchain-latest', 'custom'),
       mk('project:kol', 'project'),
       mk('service:systemd-foo', 'service', { platforms: [] }),

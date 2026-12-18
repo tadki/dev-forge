@@ -100,7 +100,7 @@ export const devforgePatchesCollector: Collector = {
           summary: `${stateLabel[liveState]} · ${baselineTargets.length} 目标 · 锚定 ${anchorLabel}`,
           attach: { level: 'user' },
           enforcement: 'enforced',
-          provenance: 'first-party',
+
           // 补丁本体在资产库 <assetRoot>/patches（Phase 3 拆库，2026-12-17）；归属由 registry.d 声明（devforge-patches → claude-code）
           platforms: [],
           source: { collector: 'devforge-patches', path: applier, sha256: applierSha },

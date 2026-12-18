@@ -74,7 +74,6 @@ export const claudeGlobalCollector: Collector = {
               enforcement: 'enforced',
               // user 级挂载对机器上所有 claude-code 会话生效；multica 平台无 hooks 入口，钩子资产只归属 claude-code（Owner 2026-11-11）
               platforms: ['claude-code'],
-              provenance: isDevforge ? 'first-party' : 'third-party',
               tags: [event, isDevforge ? 'devforge' : isHindsight ? 'hindsight' : 'custom'],
               source: { collector: 'claude-global', path: join(claude, 'settings.json'), locator: `$.hooks.${event}[${i}][${j}]` },
               payload: { event, matcher: entry.matcher ?? '*', command: redactObject(command) },
@@ -178,7 +177,6 @@ export const claudeGlobalCollector: Collector = {
             attach: { level: 'user' },
             enforcement: 'advisory',
             platforms: ['claude-code'],
-            provenance: 'third-party',
             tags: ['skill', tag],
             source: { collector: 'claude-global', path: join(skillDir, 'SKILL.md'), sha256: md ? sha256(md) : undefined },
             payload: { hasBody: md.length > 0, lines: md.split('\n').length, scope: tag, content: md.length <= 200_000 ? md : md.slice(0, 200_000) },
@@ -202,7 +200,6 @@ export const claudeGlobalCollector: Collector = {
             attach: { level: 'user' },
             enforcement: 'advisory',
             platforms: ['claude-code'],
-            provenance: 'third-party',
             payload: { command: true, lines: md.split('\n').length, content: md.length <= 200_000 ? md : md.slice(0, 200_000) },
             source: { collector: 'claude-global', path: join(commandsDir, f), sha256: sha256(md) },
             tags: ['command'],
@@ -242,7 +239,6 @@ export const claudeGlobalCollector: Collector = {
             attach: { level: 'user' },
             enforcement: 'advisory',
             platforms: ['claude-code'],
-            provenance: 'third-party',
             payload: {
               subagent: true,
               plugin: plugin ?? undefined,
@@ -277,7 +273,6 @@ export const claudeGlobalCollector: Collector = {
               attach: { level: 'user' },
               enforcement: 'advisory',
               platforms: ['claude-code'],
-              provenance: 'third-party',
               tags: ['rules', g],
               source: { collector: 'claude-global', path: p, sha256: sha256(md) },
               payload: {

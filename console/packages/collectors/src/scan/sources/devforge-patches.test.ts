@@ -56,7 +56,7 @@ describe('devforge-patches collector（应用事实 → 实测漂移）', () => 
     const a = r.assets.find((x) => x.id === 'patch:fixture-patch');
     expect(a).toBeDefined();
     expect(a!.kind).toBe('patch');
-    expect(a!.provenance).toBe('first-party');
+
     expect((a!.payload as { state?: string }).state).toBe('applied');
     expect(r.diagnostics).toEqual([]);
   });

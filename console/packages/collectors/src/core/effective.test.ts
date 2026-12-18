@@ -11,11 +11,11 @@ function base(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/${id}` },
-    payload: {},
+    payload: { registry: { declared: true } },
     ...over,
   };
 }
@@ -60,7 +60,7 @@ const assets = [
   ruleForRevy,
   ruleGlobal,
   base('skill:user-recall', 'skill', { name: 'recall' }),
-  base('skill:ecc-foo', 'skill', { provenance: 'third-party' }),
+  base('skill:ecc-foo', 'skill', { payload: {} }),
   base('mcp-endpoint:project-kol-godot-mcp', 'mcp-endpoint', { name: 'godot-mcp', attach: { level: 'project', ref: '/mnt/d/GodotProjects/king-of-likes' } }),
   base('mcp-endpoint:multica-fronti-hindsight', 'mcp-endpoint', { name: 'hindsight（Fronti）', attach: { level: 'agent', ref: 'Fronti' } }),
 ];

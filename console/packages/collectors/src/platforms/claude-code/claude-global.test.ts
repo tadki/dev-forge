@@ -66,7 +66,7 @@ describe('claude-global collector（rules → instruction）', () => {
 
     expect(common).toBeDefined();
     expect(common!.kind).toBe('instruction');
-    expect(common!.provenance).toBe('third-party');
+
     expect(common!.attach.level).toBe('user');
     expect(common!.platforms).toEqual(['claude-code']);
     expect(common!.payload).toMatchObject({
@@ -134,7 +134,7 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
     const r = await claudeGlobalCollector.collect(makeContext(defaultConfig({ home: hookRoot, devforge: hookRoot })));
     const pre = r.assets.find((a) => a.id === 'hook-registration:devforge:PreToolUse-0-0');
     expect(pre).toBeDefined();
-    expect(pre!.provenance).toBe('first-party');
+
     expect(pre!.tags).toContain('devforge');
     expect(pre!.name).toContain('统一入口');
 
@@ -144,11 +144,11 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
 
     // hindsight 旁挂是平台自带钩子，不算自建（Owner 2026-11-18）
     const hs = r.assets.find((a) => a.id === 'hook-registration:hindsight:SessionStart-0-1');
-    expect(hs!.provenance).toBe('third-party');
+
     expect(hs!.tags).toContain('hindsight');
 
     const ext = r.assets.find((a) => a.id === 'hook-registration:other:Notification-0-0');
-    expect(ext!.provenance).toBe('third-party');
+
     expect(ext!.tags).toContain('custom');
   });
 
@@ -163,7 +163,7 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
       const r = await claudeGlobalCollector.collect(makeContext(defaultConfig({ home: noManifest, devforge: noManifest })));
       const pre = r.assets.find((a) => a.id === 'hook-registration:other:PreToolUse-0-0');
       expect(pre).toBeDefined();
-      expect(pre!.provenance).toBe('third-party');
+
     } finally {
       await rm(noManifest, { recursive: true, force: true });
     }
@@ -179,7 +179,7 @@ describe('claude-global collector（agents）', () => {
     expect(a!.kind).toBe('agent');
     expect(a!.name).toBe('deploy-helper');
     expect(a!.summary).toBe('部署助手');
-    expect(a!.provenance).toBe('third-party');
+
     expect(a!.attach.level).toBe('user');
     expect(a!.payload).toMatchObject({ subagent: true });
     expect(a!.tags).toEqual(['agent', 'user']);

@@ -14,7 +14,7 @@ interface ShadowCtx extends CollectContext {
 /** 参与影子条件：自建 + 绝对路径落点 + 内容可读 + 平台含 claude-code */
 function eligible(a: Asset): boolean {
   return (
-    a.provenance === 'first-party' &&
+    (a.payload as { registry?: { declared?: boolean } }).registry?.declared === true &&
     a.source.path.startsWith('/') &&
     a.platforms.includes('claude-code') &&
     !a.id.startsWith('custom:') &&
@@ -49,7 +49,6 @@ export const devforgeShadowCollector: Collector = {
         attach: { level: 'user' },
         enforcement: 'derived',
         platforms: [],
-        provenance: 'first-party',
         tags: ['shadow', 'devforge', 'versioning'],
         enabled: true,
         source: { collector: 'devforge-shadow', path: 'devforge://shadow-summary', platform: 'none' },

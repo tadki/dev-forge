@@ -10,7 +10,6 @@ const validAsset = {
   applies: { agents: { include: ['Atlas'] }, origin: 'native' },
   enforcement: 'enforced',
   platforms: ['claude-code'],
-  provenance: 'first-party',
   tags: ['blocking', 'git'],
   enabled: true,
   source: { collector: 'devforge-hooks', path: '/tmp/rules.json', sha256: 'abc' },
@@ -48,8 +47,8 @@ describe('asset schema', () => {
     expect(() => assetSchema.parse({ ...validAsset, enforcement: 'maybe' })).toThrow();
   });
 
-  it('rejects invalid provenance', () => {
-    expect(() => assetSchema.parse({ ...validAsset, provenance: 'someone-else' })).toThrow();
+  it('strips the retired provenance field from legacy assets', () => {
+    expect(assetSchema.parse({ ...validAsset, provenance: 'first-party' })).not.toHaveProperty('provenance');
   });
 
   it('accepts every declared kind with matching id prefix', () => {
