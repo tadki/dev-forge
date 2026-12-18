@@ -18,15 +18,13 @@ export interface VPointer {
   drifted?: boolean;
 }
 
-/** 指针行状态：无指针 → 未建；数据侧（reconcile）核对漂移 → 漂移（核对）；git 侧分叉 → 漂移（投影 +a/-b） */
-export function pointerBadgeTone(p: VPointer, driftCount: number): 'off' | 'warn' | 'ok' {
+/** 指针行状态：无指针 → 未建；git 侧分叉 → 漂移（投影 +a/-b）；一致 → ok */
+export function pointerBadgeTone(p: VPointer): 'off' | 'warn' | 'ok' {
   if (p.hash == null) return 'off';
-  return p.drifted || driftCount > 0 ? 'warn' : 'ok';
+  return p.drifted ? 'warn' : 'ok';
 }
 
-export function pointerStatusText(p: VPointer, driftCount: number): string {
-  if (p.hash == null && driftCount === 0) return '未建（待建指针）';
-  if (driftCount > 0) return `${pointerSummary(p)} · 核对漂移 ${driftCount}`;
+export function pointerStatusText(p: VPointer): string {
   return pointerSummary(p);
 }
 
@@ -35,26 +33,6 @@ export interface VOverview {
   truthHash: string | null;
   pointers: VPointer[];
   branches: Array<{ name: string; hash: string }>;
-}
-
-/** 对账锚定到本资产的漂移事件（store-drift 等；版本树以漂移为目标）：targets = 受影响的平台指针 */
-export interface VDrift {
-  key: string;
-  name: string;
-  detail: string;
-  targets: string[];
-  diff: string[];
-  splitRows?: Array<{ left: string | null; right: string | null; kind: 'same' | 'add' | 'del' }>;
-  copies: Array<{ assetId: string; name: string; path: string; sha?: string; platforms: string[] }>;
-  actions: Array<{
-    id: string;
-    direction: 'platform-to-local' | 'local-to-platform';
-    label: string;
-    executable: boolean;
-    note?: string;
-    steps: Array<{ type: string } & Record<string, unknown>>;
-  }>;
-  relatedKeys?: string[];
 }
 
 export interface VAssetDetail {
@@ -67,10 +45,6 @@ export interface VAssetDetail {
   diff: string;
   members?: VMember[];
   usage?: VUsage;
-  /** 对账锚定的漂移事件（库副本 vs 生产实测）；与 git 指针漂移并列展示 */
-  drifts?: VDrift[];
-  /** 无 git 树、仅被对账锚定的资产（只有漂移事件） */
-  shadowOnly?: boolean;
 }
 
 export interface TreeRow {
@@ -165,21 +139,6 @@ export function memberRows(members: VMember[], usage: VUsage, currentRef = ''): 
     };
   });
   return rows.sort((a, b) => a.rel.localeCompare(b.rel));
-}
-
-/** 漂移事件 → 影响到的平台指针名（多平台展开；无 targets → 资产级，返回空数组） */
-export function driftPlatforms(d: VDrift): string[] {
-  return d.targets;
-}
-
-/** 平台指针行上的漂移事件：该平台命中的 store-drift（targets 含该平台） */
-export function driftsOfPlatform(detail: Pick<VAssetDetail, 'drifts'>, platform: string): VDrift[] {
-  return (detail.drifts ?? []).filter((d) => d.targets.includes(platform));
-}
-
-/** 资产级漂移（无 targets 的事件；或 targets 为空） */
-export function assetDrifts(detail: Pick<VAssetDetail, 'drifts'>): VDrift[] {
-  return (detail.drifts ?? []).filter((d) => d.targets.length === 0);
 }
 
 // —— 资产分类（左侧列表分组）——

@@ -85,8 +85,6 @@ export interface ReconcileItem {
   actions: ReconcileAction[];
   /** 关联差异项（如 store-drift ↔ drift:multica 同一资产），互链展示不合并 */
   relatedKeys?: string[];
-  /** 已锚定到资产版本树指针区（store-drift 等）；通用对账区不再重复展示 */
-  anchored?: boolean;
 }
 
 export interface ReconcileReport {

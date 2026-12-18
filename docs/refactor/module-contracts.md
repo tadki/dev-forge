@@ -5,14 +5,32 @@
 > 语义背景见 [segments-model.md](./segments-model.md)（三维模型、声明后果族、平台落点闭环、对账条目退役映射）。
 > 代码锚点行号对应 2026-12-18 的 main（f8bfb63 之后）；函数名/路径优先于行号。
 
+## §0 文件 / 资产（Asset Model 定稿，2026-12-18 复核）
+
+> 以 [asset-model.html](./asset-model.html) 为准：**文件只做「可引用的身份」（sha），版本树留给「组合快照」；
+> 文件已有内容级历史，不再需要第二份。** 下列条文以这一版为准，此前的「文件级树 / 对账漂移锚定进版本树」做法已废除。
+
+- **文件（底层文件）= 扫描面扫出来的东西**（脚本 / JSON / Markdown / 平台配置的文件化产物）。
+  文件有指纹（sha256）与内容级历史（assets 仓 git 或真源库）；**文件不建版本树**，文件的变动
+  （对账 / store-drift / content-drift）叫**文件身份漂移**，不是「资产版本变动」。
+- **声明只有一层：对文件的声明**（`registry.d` 的 `match` → 哪些文件是自建的）。盖过戳的 = 自建**文件**，
+  不是「自建资产」。采集器不能决定资产怎么组合。
+- **资产 = 人手工注册的组合**（`forge-registry.json` 的 entry）：成员文件清单（truth_files 闭包）+ 每个成员
+  的版本指纹（truthSha / 各平台指针的 sha）。**所有资产都是我们自己手工打包的组合**。
+- **版本树 = 组合资产的版本**（`@forge/versioning` 的 `<组合 id>.git`：truth = 成员闭包快照，`projection/<platform>` = 平台指针）。
+  版本树**只给组合**（列表只认 registry entries；非组合 id 查不到）。
+- **投影出去的必须是资产**（生效单位是资产）：平台落点的文件/配置是资产的投影，不是文件投影。
+- **两个版本层的边界**：资产版本管理（组合树，人工/仲裁：sync-truth / adopt / replay）与
+  文件层（指纹 + 内容级历史，自动：对账呈现漂移 → 裁决）各自独立，互不替代。
+
 ## §1 模块清单与 owns
 
 | 模块 | owns | 不 owns |
 |---|---|---|
 | **扫描面**（adapter.read / collectors） | 按位置读回现状（平台域 + 自有领地）；capture 钩子（簿记写：sync-truth 基线 + 外部改动 capture，指纹门控） | 归属判定、对比结论、仲裁 |
 | **声明面**（registry.d + asset.platforms） | 认领（自建/第三方）、支持平台、meta 盖章 | 读/写 |
-| **版本树**（@forge/versioning + versioning-action） | 同一资产任意两副本：一致？/差在哪/**谁领先**（git diff / merge-base，任意分支对）；truth ← sync-truth，projection/\<p\> ← capture，adopt 三向合并 | 声明覆盖 |
-| **对账**（scan/reconcile.ts） | 声明覆盖（missing-on-platform / undeclared-platform / uncovered-assets）+ 名册完整性（ledger-*）+ patch-drift（运营修复项，基线 vs 外部文件，不进树） | 内容对比（store-drift / content-drift 为待退役过渡产物，归树） |
+| **版本树**（@forge/versioning + versioning-action） | **组合资产**的版本：truth ← sync-truth（成员闭包快照），projection/\<p\> ← capture，adopt 三向合并；同一组合任意两副本：一致？/差在哪/**谁领先**（git diff / merge-base）；成员指纹（truthSha/指针 sha） | 文件层漂移、声明覆盖 |
+| **对账**（scan/reconcile.ts） | 非组合资产的差异视图（文件层：store-drift / content-drift / patch-drift）+ 声明覆盖（missing-on-platform / undeclared-platform / uncovered-assets）+ 名册完整性（ledger-*） | 组合资产版本差异（归版本树） |
 | **适配器**（platforms.d 声明 + adapter 执行） | 读（平台→文件/内容）/写（文件/内容→平台实时生效）的通道规划与执行 | 对比、仲裁、归属判定 |
 | **写执行原语**（executors.ts） | 备份→写文件、{content} 代入→执行命令、store 重写、白名单校验 | 树操作 |
 | **迁移**（@forge/migrate） | 批量投影规划（create/update/skip 三态）、审计回执与回滚 | 单资产裁决 |
@@ -117,3 +135,5 @@
 - [ ] 新 kind 是否声明了 kindFileShape（segments 阶段）+ 读写通道？
 - [ ] 声明/归属语义是否仍在扫描之后？
 - [ ] 是否引入了注册事件钩子（应无）？
+- [ ] 文件层（采集物）是否被当成资产/建了版本树（应无：树只给 registry 组合）？
+- [ ] 新增「资产」是否经人手工注册为组合（registry entry）？

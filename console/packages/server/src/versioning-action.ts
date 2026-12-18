@@ -2,7 +2,7 @@
 // 本层只做仲裁动作（confirm 门）与库基线同步；纯树操作归 @forge/versioning。
 // 端点：GET /api/versioning/assets（列表）/ GET /api/versioning/assets/:assetId（总览+历史+diff）/
 //       POST :assetId/sync-truth | materialize | capture | replay | adopt-truth | delete-pointer（均 confirm 门）
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -16,7 +16,6 @@ import {
   declaredPlatforms as compositionPlatforms,
   primaryPlatform as primaryPlatformOf,
   type CompositionEntry,
-  type ReconcileItem,
 } from '@forge/collectors';
 
 export type RegistryEntryV = CompositionEntry;
@@ -31,8 +30,6 @@ export interface VersioningEnv {
   /** forge ref 注册表路径；缺省 <devforge>/forge-registry.json */
   forgeRegistry?: string;
   versioningDeps: VersioningDeps;
-  /** 采集到的资产摘要（清单 = registry ∪ treeRoot 命中树 ∪ 漂移锚定资产；缺省只列 registry） */
-  knownAssets?: () => Array<{ id: string; kind: string; name: string; platforms: string[] }>;
 }
 
 export interface VersioningEndpointsDeps {
@@ -96,229 +93,56 @@ export interface VersioningAssetView {
   declaredPlatforms: string[];
   truthFiles: string[];
   projRel: string | null;
-  /** 对账锚定到该资产的漂移条数（左侧列表的漂移标记） */
-  driftCount: number;
-}
-
-function sanitizeTreeId(id: string): string {
-  return id.replace(/[^a-zA-Z0-9._-]/g, '_');
-}
-
-// —— 对账（store-drift）→ 资产版本树锚定 ——
-// 两套机制的「比较什么」不同（reconcile = 库内副本指纹 vs 采集实际；版本树 = git truth 分支 vs projection/* 指针），
-// 但「truth 不一致的投影部署」用户只该看到一处：把对账 item 按 assetId 归到对应资产的指针行上，
-// /api/reconcile 里同条目不再单独列（前端用 itemAnchored 判据过滤）。
-
-/**
- * 对账条目锚定的资产 id（多锚：跨平台副本漂移锚定到两侧资产）。
- * 规则：漂移类条目（store/content/patch-drift，即带真源↔生产对比的）按
- *   - store-drift：key = "store:<assetId>"
- *   - 其余：copies[].assetId（排除 custom:/registry: 派生伪资产）
- * 非漂移类（声明/名册/覆盖集）返回 []，仍归 /api/reconcile 通用区。
- */
-export function reconcileItemAssetIds(item: Pick<ReconcileItem, 'key' | 'type' | 'copies'>): string[] {
-  if (item.type !== 'store-drift' && item.type !== 'content-drift' && item.type !== 'patch-drift') return [];
-  const ids = new Set<string>();
-  if (item.type === 'store-drift' && item.key.startsWith('store:')) ids.add(item.key.slice('store:'.length));
-  if (item.type !== 'store-drift') {
-    for (const c of item.copies ?? []) {
-      if (!c.assetId.startsWith('custom:') && !c.assetId.startsWith('registry:')) ids.add(c.assetId);
-    }
-  }
-  return [...ids];
-}
-
-/** 单锚便捷形式（/api/reconcile 的 anchored 标记用；多锚条目任一命中即 anchored） */
-export function reconcileItemAssetId(item: Pick<ReconcileItem, 'key' | 'type' | 'copies'>): string | null {
-  return reconcileItemAssetIds(item)[0] ?? null;
-}
-
-/** 对账条目锚定到哪个平台指针：platform 字段（"multica" / "multica+claude-code"）；local/空 → 无指针（只挂资产级） */
-function reconcileItemPlatforms(item: Pick<ReconcileItem, 'type' | 'platform' | 'key' | 'copies'>): string[] {
-  if (reconcileItemAssetIds(item).length === 0) return [];
-  const p = item.platform ?? '';
-  if (!p || p === 'local') return [];
-  return p.split('+').map((s) => s.trim()).filter(Boolean);
-}
-
-/** 对账条目 → 版本树详情里挂给前端的指针事件（转结构，不再带对账原始字段命名） */
-function toVersioningDrift(item: ReconcileItem): VersioningDriftEvent {
-  const targets = reconcileItemPlatforms(item);
-  return {
-    key: item.key,
-    name: item.name,
-    detail: item.detail,
-    targets,
-    diff: item.diff ?? [],
-    splitRows: item.splitRows,
-    copies: item.copies,
-    actions: item.actions,
-    ...(item.relatedKeys ? { relatedKeys: item.relatedKeys } : {}),
-  };
-}
-
-export interface VersioningDriftEvent {
-  key: string;
-  name: string;
-  detail: string;
-  /** 该漂移影响哪些平台指针（"multica" / 多平台）；空 = 无指针（资产级） */
-  targets: string[];
-  diff: string[];
-  splitRows?: ReconcileItem['splitRows'];
-  copies: ReconcileItem['copies'];
-  actions: ReconcileItem['actions'];
-  relatedKeys?: string[];
 }
 
 /**
- * 版本树资产清单：注册表（forge-registry.json）是核心组合资产（truth_files 闭包）的显式清单；
- * 其余采集资产（skill/agent/hook-registration/...）的版本树由影子/投影采集器按资产 id 建在 treeRoot 下
- * （目录名 = sanitize(assetId)）。清单 = registry ∪ versioningRoot 下的树 ∪ 对账锚定的自建资产。
+ * 版本树资产清单（Asset Model v2）：**只认 registry 组合**（forge-registry.json 的 entries）。
+ * 文件层实体（采集出的文件 / agent·skill·hook-rule 等）不是组合、不建版本树 —— 它们的变动由对账（指纹）呈现。
+ * 每个组合附：truth_files（闭包成员）+ 成员指纹 + 声明平台指针。
  */
-export function listVersioningAssets(env: VersioningEnv, reconcileItems: ReconcileItem[] = []): VersioningAssetView[] {
+export function listVersioningAssets(env: VersioningEnv): VersioningAssetView[] {
   const reg = registryOf(env);
-  const knownById = new Map((env.knownAssets?.() ?? []).map((a) => [a.id, a]));
-  const knownIds = new Set<string>(Object.keys(reg));
-  const treeDir = env.versioningDeps.treeRoot;
-  const treeDirs = existsSync(treeDir)
-    ? new Set(
-        readdirSync(treeDir)
-          .filter((n) => n.endsWith('.git'))
-          .map((n) => n.slice(0, -4))
-      )
-    : new Set<string>();
-
-  const driftCountOf = (id: string) =>
-    reconcileItems.filter((it) => reconcileItemAssetIds(it).includes(id)).length;
-  const fromRegistry = Object.entries(reg).map(([assetId, e]) => ({
-    assetId,
-    kind: e.kind ?? 'unknown',
-    name: e.name ?? assetId,
-    declaredPlatforms: declaredPlatforms(e),
-    truthFiles: e.truth_files ?? [],
-    projRel: e.proj_rel ?? null,
-    driftCount: driftCountOf(assetId),
-  }));
-
-  const extra = new Map<string, VersioningAssetView>();
-  const addExtra = (id: string) => {
-    if (knownIds.has(id) || extra.has(id)) return;
-    const entry = reg[id];
-    const ka = knownById.get(id);
-    extra.set(id, {
-      assetId: id,
-      kind: entry?.kind ?? ka?.kind ?? id.split(':')[0] ?? 'unknown',
-      name: entry?.name ?? ka?.name ?? (id.split(':').slice(1).join(':') || id),
-      declaredPlatforms: entry ? declaredPlatforms(entry) : (ka?.platforms ?? []),
-      truthFiles: entry?.truth_files ?? [],
-      projRel: entry?.proj_rel ?? null,
-      driftCount: driftCountOf(id),
-    });
-  };
-  for (const id of knownById.keys()) {
-    if (treeDirs.has(sanitizeTreeId(id))) addExtra(id);
-  }
-  for (const item of reconcileItems) {
-    for (const id of reconcileItemAssetIds(item)) addExtra(id);
-  }
-  // 未采集到（目录有树但无采集资产）的树不展示，避免与采集视图错位
-  return [...fromRegistry, ...extra.values()].sort((a, b) => a.assetId.localeCompare(b.assetId));
-}
-
-/**
- * 总览：树（truth/指针/漂移）+ 提交历史 + truth↔最大漂移平台之间的 diff + 对账锚定的漂移事件。
- * reconcileItems 中锚定到本资产的条目（store-drift 等）挂在 drifts 里；无 git 树但被对账锚定的资产也返回
- * （drifts 非空；overview 用占位指针，由前端按 drifts 渲染）。
- */
-export function versioningAssetOverview(assetId: string, env: VersioningEnv, reconcileItems: ReconcileItem[] = []): Record<string, unknown> | null {
-  const reg = registryOf(env);
-  const entry = reg[assetId];
-  const exists = AssetTree.exists(assetId, env.versioningDeps);
-  const ownDrifts = reconcileItems.filter((it) => reconcileItemAssetIds(it).includes(assetId)).map(toVersioningDrift);
-  const known = env.knownAssets?.().find((a) => a.id === assetId);
-  if (!entry && !exists && ownDrifts.length === 0) return null;
-  const shadowOnly = !entry;
-
-  if (shadowOnly && !exists) {
-    // 无 git 树、但被对账锚定的自建资产（如 agent/skill/hook 的库副本漂移）：只有漂移事件可看
-    const kind = known?.kind ?? assetId.split(':')[0] ?? 'unknown';
-    const platforms = [...new Set(ownDrifts.flatMap((d) => d.targets))];
-    return {
-      assetId,
-      kind,
-      name: known?.name ?? (assetId.split(':').slice(1).join(':') || assetId),
-      declaredPlatforms: platforms,
-      truthFiles: [],
-      projRel: null,
-      shadowOnly: true,
-      members: [],
-      usage: {},
-      overview: { assetId, truthHash: null, pointers: platforms.map((p) => ({ platform: p, branch: `${PROJECTION_PREFIX}${p}`, hash: null })), branches: [] },
-      commits: [],
-      diff: '',
-      drifts: ownDrifts,
-    };
-  }
-
-  if (shadowOnly) {
-    const tree = AssetTree.open(assetId, env.versioningDeps);
-    const branches = tree.branches();
-    const platforms = branches
-      .filter((b) => b.name.startsWith(PROJECTION_PREFIX))
-      .map((b) => b.name.slice(PROJECTION_PREFIX.length));
-    const overview = tree.overview(platforms);
-    const commits = tree.allCommits(200);
-    let diff = '';
-    for (const p of overview.pointers) {
-      if (p.drifted && p.hash) {
-        diff = tree.diff(TRUTH_BRANCH, p.branch);
-        break;
-      }
-    }
-    const kind = known?.kind ?? (assetId.split(':')[0] || 'unknown');
-    const truthTip = tree.tip(TRUTH_BRANCH);
-    const truthFiles = truthTip ? [...tree.readTree(TRUTH_BRANCH).keys()] : [];
-    return {
-      assetId,
-      kind,
-      name: known?.name ?? (assetId.split(':').slice(1).join(':') || assetId),
-      declaredPlatforms: platforms,
-      truthFiles,
-      projRel: null,
-      shadowOnly: true,
-      members: [],
-      usage: {},
-      overview,
-      commits,
-      diff,
-      drifts: ownDrifts,
-    };
-  }
-
-  const e = entry!;
-  // 平台指针集合：声明平台 ∪ 对账漂移影响的平台（对账可能发现未声明平台的漂移）
-  const declared = declaredPlatforms(e);
-  const platforms = [...new Set([...declared, ...ownDrifts.flatMap((d) => d.targets)])];
-  const usage = memberUsage(env, assetId, e);
-  if (!exists) {
-    return {
+  return Object.entries(reg)
+    .map(([assetId, e]) => ({
       assetId,
       kind: e.kind ?? 'unknown',
       name: e.name ?? assetId,
-      declaredPlatforms: platforms,
+      declaredPlatforms: declaredPlatforms(e),
       truthFiles: e.truth_files ?? [],
+      projRel: e.proj_rel ?? null,
+    }))
+    .sort((a, b) => a.assetId.localeCompare(b.assetId));
+}
+
+/**
+ * 总览（组合资产）：树（truth/指针/漂移）+ 提交历史 + 成员（闭包文件在各 rev 的指纹）+ truth↔漂移投影 diff。
+ * 只认 registry 组合（Asset Model v2）：非组合 id 返回 null；文件层漂移在对账区呈现，不锚进版本树。
+ */
+export function versioningAssetOverview(assetId: string, env: VersioningEnv): Record<string, unknown> | null {
+  const reg = registryOf(env);
+  const entry = reg[assetId];
+  if (!entry) return null;
+  const exists = AssetTree.exists(assetId, env.versioningDeps);
+  const platforms = declaredPlatforms(entry);
+  const usage = memberUsage(env, assetId, entry);
+  if (!exists) {
+    return {
+      assetId,
+      kind: entry.kind ?? 'unknown',
+      name: entry.name ?? assetId,
+      declaredPlatforms: platforms,
+      truthFiles: entry.truth_files ?? [],
       members: [],
       usage,
       overview: { assetId, truthHash: null, pointers: platforms.map((p) => ({ platform: p, branch: `${PROJECTION_PREFIX}${p}`, hash: null })), branches: [] },
       commits: [],
       diff: '',
-      drifts: ownDrifts,
     };
   }
   const tree = AssetTree.open(assetId, env.versioningDeps);
   const overview = tree.overview(platforms);
   const commits = tree.allCommits(200);
-  const memberHashes = treeMembers(tree, e, overview.pointers);
+  const memberHashes = treeMembers(tree, entry, overview.pointers);
   // diff：优先取第一个漂移的投影（truth → projection）
   let diff = '';
   for (const p of overview.pointers) {
@@ -329,17 +153,16 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv, rec
   }
   return {
     assetId,
-    kind: e.kind ?? 'unknown',
-    name: e.name ?? assetId,
+    kind: entry.kind ?? 'unknown',
+    name: entry.name ?? assetId,
     declaredPlatforms: platforms,
-    truthFiles: e.truth_files ?? [],
-    projRel: e.proj_rel ?? null,
+    truthFiles: entry.truth_files ?? [],
+    projRel: entry.proj_rel ?? null,
     members: memberHashes,
     usage,
     overview,
     commits,
     diff,
-    drifts: ownDrifts,
   };
 }
 

@@ -56,12 +56,10 @@ entries:
     meta: { owner: jerry, category: governance, lifecycle: stable, criticality: medium, runtime: multica }
 
   - id: devforge-multica-selfhost
-    # multica 自托管升级脚本（Owner 2026-11-18 账本说了算）：kind 覆盖为 custom（id 前缀同步改写）、
-    # 归 multica 平台——platforms 声明同时解除采集器的 platform=none 机械豁免，采集器零改动；
-    # sha256 指纹核对了才盖：脚本改动后本条声明自动失效并告警，确认新版后更新指纹；
-    # 其余 adapters/ 脚本仍走下方 devforge-adapters 无归属条目
+    # multica 自托管升级脚本（Owner 2026-11-18 账本说了算）：归 multica 平台——platforms 声明同时解除采集器的
+    # platform=none 机械豁免，采集器零改动；sha256 指纹核对了才盖：脚本改动后本条声明自动失效并告警。
+    # 不覆盖 kind：id 前缀保持 adapter:（与 forge-registry.json 组合 key 一致；覆盖 kind 会改写 id 与组合脱节）
     match: { pathPrefix: "/home/jerry/tools/dev-forge/assets/adapters/upgrade-multica-selfhost.sh" }
-    kind: custom
     sha256: 751dfb2762c0abbad6166cfde38001cd04f84b756e148054e077d8193a97c8a5
     platforms: [multica]
     meta: { owner: jerry, category: platform, lifecycle: stable, criticality: medium, runtime: multica }

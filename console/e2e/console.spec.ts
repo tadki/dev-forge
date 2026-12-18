@@ -273,20 +273,18 @@ test('registry: mgmt section shows declared/undeclared/unmatched', async ({ page
   await expect(page.getByText('未登记清单', { exact: false }).first()).toBeVisible(); // fixture 自建未声明 → 有清单
 });
 
-test('registry: reconcile drift lands on the asset pointer (version tree) and executes dry-run after confirm', async ({ page }) => {
-  await page.goto('/assets');
-  // 漂移条目锚定到资产版本树指针区：左侧列表选中 agent:fronti
-  await expect(page.getByText('平台对账', { exact: false }).first()).toBeVisible();
-  await page.getByRole('button', { name: /^agent:fronti/ }).click();
-  // 右栏指针区下方：multica 漂移对照（drift:multica:fronti）
-  const card = page.locator('.panel-flat').filter({ has: page.getByText('drift:multica:fronti', { exact: true }) }).first();
-  await expect(card).toBeVisible();
-  await expect(card.locator('.split-diff-row').first()).toBeVisible(); // 全文对照 diff（SplitDiff 两列）
-  await expect(card.getByRole('button', { name: /以 agent instructions 为准/ })).toBeVisible();
-  await expect(card.getByRole('button', { name: /以物化 CLAUDE.md 为准/ })).toBeVisible();
+test('registry: reconcile section lists drift and executes dry-run after confirm', async ({ page }) => {
+  await page.goto('/assets?tab=registry');
+  // 对账区回到注册表切片：非组合资产的差异（指纹/声明/名册）在此显示
+  const driftRow = page.locator('.panel-flat').filter({ hasText: 'drift:multica:fronti' }).first();
+  await expect(driftRow).toBeVisible();
+  await driftRow.getByText('drift:multica:fronti').click(); // 点 key 文本展开（避开行内动作按钮）
+  await expect(page.locator('.split-diff-row').first()).toBeVisible(); // 全文对照 diff（SplitDiff 两列）
+  await expect(page.getByRole('button', { name: /以 agent instructions 为准/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /以物化 CLAUDE.md 为准/ })).toBeVisible();
 
   // 写操作必须先过页内确认卡；dry-run 服务端只回显计划
-  await card.getByRole('button', { name: /以物化 CLAUDE.md 为准/ }).click();
+  await page.getByRole('button', { name: /以物化 CLAUDE.md 为准/ }).click();
   const confirm = page.locator('.confirm-card');
   await expect(confirm).toBeVisible();
   await expect(confirm.getByText('执行命令', { exact: false }).first()).toBeVisible();
@@ -294,27 +292,26 @@ test('registry: reconcile drift lands on the asset pointer (version tree) and ex
   await expect(page.getByText('multica agent update fronti-1', { exact: false }).first()).toBeVisible();
 
   // 取消确认 → 卡片关闭，不发请求
-  await card.getByRole('button', { name: /以 agent instructions 为准/ }).click();
+  await page.getByRole('button', { name: /以 agent instructions 为准/ }).click();
   const cancelCard = page.locator('.confirm-card');
   await expect(cancelCard).toBeVisible();
   await cancelCard.getByRole('button', { name: '取消', exact: true }).click();
   await expect(cancelCard).not.toBeVisible();
 });
 
-test('registry: store drift（库 vs 生产）adopt/push 双向 dry-run on asset pointer', async ({ page }) => {
-  await page.goto('/assets');
-  // start.mjs 预置了 agent:fronti 的 v2 库内副本（hash 与 fixture 生产指纹不符）→ store-drift 锚定到 agent:fronti
-  await expect(page.getByText('平台对账', { exact: false }).first()).toBeVisible();
-  await page.getByRole('button', { name: /^agent:fronti/ }).click();
-  const card = page.locator('.panel-flat').filter({ has: page.getByText('store:agent:fronti', { exact: true }) }).first();
-  await expect(card).toBeVisible();
-  await expect(card.getByText('库内真源与生产实测分叉', { exact: false })).toBeVisible();
-  await expect(card.getByText('关联差异', { exact: false })).toBeVisible(); // relatedKeys → drift:multica:fronti
-  await expect(card.getByRole('button', { name: /以生产为准/ })).toBeVisible();
-  await expect(card.getByRole('button', { name: /以库为准/ })).toBeVisible();
+test('registry: store drift（库 vs 生产）adopt/push 双向 dry-run', async ({ page }) => {
+  await page.goto('/assets?tab=registry');
+  // start.mjs 预置了 agent:fronti 的 v2 库内副本（hash 与 fixture 生产指纹不符）→ store-drift
+  const panel = page.locator('.panel-flat').filter({ hasText: 'store:agent:fronti' }).first();
+  await expect(panel).toBeVisible();
+  await panel.getByText('store:agent:fronti').click(); // 点 key 文本展开（避开行内动作按钮）
+  await expect(panel.getByText('库内真源与生产实测分叉', { exact: false })).toBeVisible();
+  await expect(panel.getByText('关联差异', { exact: false })).toBeVisible(); // relatedKeys → drift:multica:fronti
+  await expect(panel.getByRole('button', { name: /以生产为准/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /以库为准/ })).toBeVisible();
 
   // push（以库为准）→ dry-run 回显 multica 命令，platformId 从 deployment 解析
-  await card.getByRole('button', { name: /以库为准/ }).click();
+  await panel.getByRole('button', { name: /以库为准/ }).click();
   const pushCard = page.locator('.confirm-card');
   await expect(pushCard).toBeVisible();
   await pushCard.getByRole('button', { name: '确认执行', exact: true }).click();
@@ -322,8 +319,8 @@ test('registry: store drift（库 vs 生产）adopt/push 双向 dry-run on asset
 
   // adopt（以生产为准）→ 页内确认卡 → dry-run 只回显重写库副本，不落盘
   // 放最后：push 动作后整轮重采由 fixture 重建采集态，store-drift 瞬时消失再回来 → 等卡片重新出现
-  await expect(card).toBeVisible({ timeout: 10000 });
-  await card.getByRole('button', { name: /以生产为准/ }).click();
+  await expect(panel).toBeVisible({ timeout: 10000 });
+  await panel.getByRole('button', { name: /以生产为准/ }).click();
   const adoptCard = page.locator('.confirm-card');
   await expect(adoptCard).toBeVisible();
   await adoptCard.getByRole('button', { name: '确认执行', exact: true }).click();

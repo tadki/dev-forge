@@ -362,8 +362,8 @@ describe('versioning HTTP: adopt repo-topology guard', () => {
   });
 });
 
-describe('versioning HTTP: list = registry ∪ treeRoot shadow trees', () => {
-  it('lists collected assets whose trees live in treeRoot (non-registry) and skips unknown tree dirs', async () => {
+describe('versioning HTTP: list = registry compositions only (Asset Model)', () => {
+  it('lists registry entries only; file-level trees in treeRoot are not listed; non-registry detail is 404', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ver-list-'));
     const devforge = join(dir, 'devforge');
     mkdirSync(join(devforge, 'assets'), { recursive: true });
@@ -373,17 +373,13 @@ describe('versioning HTTP: list = registry ∪ treeRoot shadow trees', () => {
       JSON.stringify({ entries: { 'script:demo': { kind: 'script', name: 'demo', truth_files: ['demo.sh'], proj_rel: 'scripts/demo', platforms: ['multica'], primary_platform: 'multica' } } })
     );
     const treeRoot = join(dir, 'home', '.local', 'share', 'dev-forge', 'versioning');
-    // 影子树的目录名 = sanitize(assetId)：'skill:user-recall' → 'skill_user-recall'
+    // 文件层树（不在 registry）：版本树清单不列
     const { AssetTree } = await import('@forge/versioning');
     const deps = { treeRoot };
-    const shadow = AssetTree.open('skill:user-recall', deps);
-    shadow.syncTruth([{ treePath: 'SKILL.md', content: 'hi\n' }], 'sync: from store skill:user-recall');
-    shadow.commitProjection('claude-code', [{ treePath: 'SKILL.md', content: 'hi\n' }], 'base');
-    // 无对应采集资产的孤儿树目录 → 不列
-    AssetTree.open('hook:ghost', deps).syncTruth([{ treePath: 'a', content: 'x' }], 'sync');
+    AssetTree.open('agent:fronti', deps).syncTruth([{ treePath: 'instructions.md', content: 'hi\n' }], 'sync');
 
     const state: RegistryState = {
-      assets: [{ id: 'skill:user-recall' } as never],
+      assets: [{ id: 'agent:fronti', kind: 'agent', name: 'Fronti', platforms: ['multica'] } as never],
       relations: [],
       diagnostics: [],
       collectorStatus: [],
@@ -411,23 +407,16 @@ describe('versioning HTTP: list = registry ∪ treeRoot shadow trees', () => {
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     const b = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
     const list = (await (await fetch(`${b}/api/versioning/assets`)).json()) as { assets: Array<{ assetId: string; kind: string; declaredPlatforms: string[] }> };
-    expect(list.assets.map((a) => a.assetId)).toEqual(['script:demo', 'skill:user-recall']);
-    const shadowRow = list.assets.find((a) => a.assetId === 'skill:user-recall')!;
-    expect(shadowRow.kind).toBe('skill');
-    const ov = (await (await fetch(`${b}/api/versioning/assets/${encodeURIComponent('skill:user-recall')}`)).json()) as {
-      shadowOnly: boolean;
-      overview: { pointers: Array<{ platform: string; hash: string | null }> };
-    };
-    expect(ov.shadowOnly).toBe(true);
-    expect(ov.overview.pointers.map((p) => p.platform)).toEqual(['claude-code']);
-    expect(ov.overview.pointers[0].hash).toBeTruthy();
+    expect(list.assets.map((a) => a.assetId)).toEqual(['script:demo']);
+    const nonReg = await fetch(`${b}/api/versioning/assets/${encodeURIComponent('agent:fronti')}`);
+    expect(nonReg.status).toBe(404);
     srv.close();
     rmSync(dir, { recursive: true, force: true });
   });
 });
 
-describe('versioning HTTP: reconcile store-drift anchors onto asset detail', () => {
-  it('attaches store-drift items to the asset (drifts) and marks them anchored in /api/reconcile', async () => {
+describe('versioning HTTP: store-drift stays in reconcile (no anchoring onto version tree)', () => {
+  it('store-drift items come back from /api/reconcile unfiltered and are not attached to version tree detail', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ver-drift-'));
     const devforge = join(dir, 'devforge');
     mkdirSync(join(devforge, 'assets'), { recursive: true });
@@ -438,10 +427,7 @@ describe('versioning HTTP: reconcile store-drift anchors onto asset detail', () 
     );
     const treeRoot = join(dir, 'home', '.local', 'share', 'dev-forge', 'versioning');
     const state: RegistryState = {
-      assets: [
-        { id: 'script:demo', kind: 'script', name: 'demo', platforms: ['multica'] } as never,
-        { id: 'agent:fronti', kind: 'agent', name: 'Fronti', platforms: ['multica'] } as never,
-      ],
+      assets: [{ id: 'agent:fronti', kind: 'agent', name: 'Fronti', platforms: ['multica'] } as never],
       relations: [],
       diagnostics: [],
       collectorStatus: [],
@@ -459,16 +445,6 @@ describe('versioning HTTP: reconcile store-drift anchors onto asset detail', () 
       actions: [],
       relatedKeys: ['drift:multica:fronti'],
     };
-    const otherItem = {
-      key: 'drift:multica:fronti',
-      type: 'content-drift',
-      severity: 'warn' as const,
-      platform: 'multica',
-      name: 'Fronti · instructions',
-      detail: '平台 instructions 与物化 workdir CLAUDE.md 不一致',
-      copies: [],
-      actions: [],
-    };
     const handler = createHandler({
       getState: () => state,
       token: null,
@@ -480,8 +456,8 @@ describe('versioning HTTP: reconcile store-drift anchors onto asset detail', () 
       serviceAction: async () => ({ ok: true, output: '' }),
       getReconcileReport: () => ({
         generatedAt: '',
-        items: [driftItem, otherItem],
-        summary: { missing: 0, undeclared: 0, drift: 1, store: 1, patch: 0, uncovered: 0, total: 2 },
+        items: [driftItem],
+        summary: { missing: 0, undeclared: 0, drift: 0, store: 1, patch: 0, uncovered: 0, total: 1 },
       }),
       reconcileAction: async () => ({ status: 'gone', ok: false, output: '' }),
       saveAssetContent: async () => ({ status: 'invalid', ok: false, output: '' }),
@@ -495,24 +471,12 @@ describe('versioning HTTP: reconcile store-drift anchors onto asset detail', () 
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     const b = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
 
+    // 非组合资产不在版本树清单（文件层），其漂移在对账区
     const list = (await (await fetch(`${b}/api/versioning/assets`)).json()) as { assets: Array<{ assetId: string }> };
-    expect(list.assets.map((a) => a.assetId)).toContain('agent:fronti');
-
-    const ov = (await (await fetch(`${b}/api/versioning/assets/${encodeURIComponent('agent:fronti')}`)).json()) as {
-      drifts: Array<{ key: string; targets: string[]; diff: string[]; relatedKeys?: string[] }>;
-      declaredPlatforms: string[];
-      overview: { pointers: Array<{ platform: string; hash: string | null }> };
-    };
-    expect(ov.drifts.map((d) => d.key)).toEqual(['store:agent:fronti']);
-    expect(ov.drifts[0].targets).toEqual(['multica']);
-    expect(ov.drifts[0].diff).toEqual(['- old', '+ new']);
-    expect(ov.overview.pointers.map((p) => p.platform)).toEqual(['multica']);
-
-    const rc = (await (await fetch(`${b}/api/reconcile`)).json()) as {
-      items: Array<{ key: string; anchored: boolean }>;
-    };
-    expect(rc.items.find((i) => i.key === 'store:agent:fronti')!.anchored).toBe(true);
-    expect(rc.items.find((i) => i.key === 'drift:multica:fronti')!.anchored).toBe(false);
+    expect(list.assets.map((a) => a.assetId)).toEqual(['script:demo']);
+    const rc = (await (await fetch(`${b}/api/reconcile`)).json()) as { items: Array<{ key: string; anchored?: boolean }> };
+    expect(rc.items.map((i) => i.key)).toEqual(['store:agent:fronti']);
+    expect(rc.items[0].anchored).toBeUndefined();
 
     srv.close();
     rmSync(dir, { recursive: true, force: true });

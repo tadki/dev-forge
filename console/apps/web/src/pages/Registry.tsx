@@ -4,6 +4,7 @@ import { apiGet } from '../api';
 import type { AssetLite } from '../types';
 import { Badge, Chip, DataTable, Panel, SectionHeader } from '../components/ui';
 import { KIND_ORDER } from '../kinds';
+import { ReconcilePanel } from './reconcile-panel';
 
 
 interface StatRow {
@@ -143,6 +144,11 @@ export function RegistryPage() {
               { key: 'src', head: '源', render: (r) => <span className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.source.path}</span> },
             ]}
           />
+
+      {/* 平台对账：非组合资产的差异（指纹/声明/名册）；组合资产的版本差异在版本树标签 */}
+      <div style={{ marginTop: 'var(--sp-4)' }}>
+        <ReconcilePanel />
+      </div>
     </div>
   );
 }

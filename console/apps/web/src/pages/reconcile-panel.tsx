@@ -135,8 +135,7 @@ export function ReconcilePanel({ platform }: { platform?: string }) {
 
   if (rc.isLoading) return <div className="dim">加载中…</div>;
   if (rc.isError) return <div className="dim">对账报告加载失败：{String(rc.error)}</div>;
-  // 锚定到资产版本树指针区的漂移条目（store-drift / content-drift / patch-drift）由版本树渲染，此处只留通用条目
-  const all = (rc.data?.items ?? []).filter((it) => !it.anchored);
+  const all = rc.data?.items ?? [];
   const items = platform ? all.filter((it) => it.platform === platform) : all;
   const counts = reconcileTypeCounts(items);
 
