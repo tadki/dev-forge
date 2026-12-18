@@ -107,7 +107,7 @@ reports "not running" by design — verify liveness with `systemctl --user
 is-active` / `launchctl list`. Neither unit sets a lifetime cap, so the initial
 full scan is never killed mid-flight.
 
-### Hybrid retrieval: Dense + BM25 + RRF (CLI + MCP)
+### Hybrid retrieval: Dense + BM25 + RRF (CLI)
 
 grepai's built-in hybrid is ignored under `--workspace` (and its text channel is
 only substring matching), so `assets/toolchain/hybrid_search/hybrid_search.py` builds a
@@ -139,19 +139,11 @@ Offline smoke test (no DB/Ollama needed): `python3 assets/toolchain/hybrid_searc
 
 #### MCP tool (agent entry)
 
-`assets/toolchain/hybrid_search/hybrid_mcp.py` is a minimal stdio MCP server exposing a
-`hybrid_search` tool (Dense+BM25+RRF; each result carries `dense_rank`, `bm25_rank`,
-`rrf_score`, `dense_timed_out`) alongside the existing `grepai_search`. Register it in `~/.claude.json`
-`mcpServers` — agent runtimes read that at session start and surface the tool as
-`mcp__hybrid__hybrid_search`:
-
-```json
-"hybrid": {
-  "type": "stdio",
-  "command": "python3",
-  "args": ["/home/jerry/tools/dev-forge/assets/toolchain/hybrid_search/hybrid_mcp.py"]
-}
-```
+The standalone `hybrid` MCP server (`hybrid_mcp.py`, surfaced to agents as
+`mcp__hybrid__hybrid_search`) is retired — do not register it in `~/.claude.json`
+`mcpServers`. Hybrid retrieval is already built into grepai's own search tool: agents call
+`mcp__grepai__grepai_search` (it has no `dense_only` / `rrf_k` / `dense_timeout`
+parameters).
 
 历史 cutover 记录（一次性迁移已完成，**不要在当前安装重复执行**）：[`docs/dev-forge-cutover.md`](docs/dev-forge-cutover.md)。
 
