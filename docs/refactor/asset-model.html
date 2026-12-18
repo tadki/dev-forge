@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>forge 资产模型：文件 / 组合 / 版本树</title>
+<style>
+  :root{
+    --bg:#f7f4ee; --ink:#1d1b18; --muted:#6b6459; --rule:#d9d2c4;
+    --paper:#fffdf8; --file:#2f6f6b; --asset:#9a4b2a; --tree:#3d3a6e;
+    --edge:#8a8172; --warn:#a33a2a; --ok:#2c6a3f;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:"Iowan Old Style","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.6;
+    background-image:radial-gradient(rgba(29,27,24,.045) 1px,transparent 1px);background-size:18px 18px;}
+  main{max-width:1120px;margin:0 auto;padding:48px 28px 96px}
+  header h1{font-weight:600;font-size:clamp(1.8rem,1.2rem+2vw,2.9rem);letter-spacing:-.01em;margin:0 0 .2em;line-height:1.15}
+  header p{color:var(--muted);max-width:62ch;margin:.2em 0}
+  .kicker{font-family:var(--mono);font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;color:var(--asset)}
+  section{margin-top:56px}
+  h2{font-size:1.35rem;margin:0 0 6px;font-weight:600}
+  .sub{color:var(--muted);margin:0 0 18px;max-width:72ch}
+  figure{margin:0;padding:26px 22px 18px;background:var(--paper);border:1px solid var(--rule);
+    border-radius:4px;box-shadow:0 1px 0 var(--rule), 0 18px 40px -28px rgba(29,27,24,.45);position:relative;overflow-x:auto}
+  figcaption{font-family:var(--mono);font-size:.76rem;color:var(--muted);margin-top:14px;padding-top:10px;border-top:1px dashed var(--rule)}
+  svg{display:block;width:100%;height:auto;min-width:760px}
+  text{font-family:var(--mono);fill:var(--ink)}
+  .t-s{font-family:var(--sans);font-weight:600}
+  .t-m{font-family:var(--sans)}
+  .t-mut{fill:var(--muted)}
+  .lane-label{font-family:var(--mono);font-size:11px;fill:var(--muted);letter-spacing:.08em}
+  .lane-rule{stroke:var(--rule);stroke-dasharray:2 6}
+  .box{stroke-width:1.4}
+  .box-file{fill:#e6f0ef;stroke:var(--file)}
+  .box-asset{fill:#f8ebdf;stroke:var(--asset)}
+  .box-tree{fill:#ecebf6;stroke:var(--tree)}
+  .ghost{fill:#f4efe6;stroke:#c9c1b2;stroke-dasharray:4 4;stroke-width:1.2}
+  .custom{fill:#fff;stroke:#b3aa9a;stroke-width:1}
+  .edge{fill:none;stroke:var(--edge);stroke-width:1.4}
+  .edge-file{stroke:var(--file)}
+  .edge-asset{stroke:var(--asset)}
+  .edge-tree{stroke:var(--tree)}
+  .edge-dash{stroke-dasharray:5 4}
+  .arrow{fill:var(--edge)}
+  .arrow-file{fill:var(--file)}
+  .arrow-asset{fill:var(--asset)}
+  .arrow-tree{fill:var(--tree)}
+  .commit{fill:#fff;stroke:var(--tree);stroke-width:1.4}
+  .commit-hot{fill:var(--tree);stroke:var(--tree)}
+  .branch{fill:none;stroke:var(--tree);stroke-width:1.4}
+  .tag{font-size:10px;fill:var(--muted)}
+  .badge{font-family:var(--mono);font-size:10px;fill:#fff}
+  .note{font-family:var(--sans);font-size:12.5px;fill:var(--muted)}
+  .cross{stroke:var(--warn);stroke-width:2.2;fill:none;stroke-linecap:round}
+  .col-title{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:600}
+  .legend{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:14px;font-family:var(--mono);font-size:.74rem;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:7px}
+  .sw{width:16px;height:10px;display:inline-block;border:1.4px solid}
+  .sw.f{background:#e6f0ef;border-color:var(--file)} .sw.a{background:#f8ebdf;border-color:var(--asset)} .sw.t{background:#ecebf6;border-color:var(--tree)}
+  table{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:.82rem;background:var(--paper);border:1px solid var(--rule)}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+  th{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  td.y{color:var(--ok)} td.n{color:var(--warn)}
+  .callout{border-left:3px solid var(--asset);padding:4px 0 4px 16px;margin:22px 0 0;max-width:70ch}
+  .callout b{font-family:var(--mono);font-size:.86rem}
+  .steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:10px}
+  .steps li{counter-increment:s;padding:10px 14px 10px 46px;background:var(--paper);border:1px solid var(--rule);position:relative;font-size:.95rem}
+  .steps li::before{content:counter(s);position:absolute;left:12px;top:10px;width:22px;height:22px;border-radius:50%;
+    background:var(--asset);color:#fff;font-family:var(--mono);font-size:.72rem;display:grid;place-items:center}
+  code{font-family:var(--mono);font-size:.86em;background:#efe9dc;padding:1px 5px;border-radius:3px}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <div class="kicker">forge · asset model</div>
+  <h1>文件、组合、版本树</h1>
+  <p>所有文件都 <code>lib</code> 化之后，一个资产不再是"装着文件的壳"，而是"一组文件的钉选"。下面四张图说明：两层身份各管什么、跳过版本树会出什么事故、为什么组合需要树、以及修改走哪条链。</p>
+</header>
+
+<!-- ============ FIG 1 ============ -->
+<section>
+  <h2>1 · 两张画布：身份在哪一层产生</h2>
+  <p class="sub">内容的身份（sha）在真源库这一层就产生了——assets 仓本身就是文件级历史。版本树是在这上面再加的一层：把"某一刻选定的这组内容"固定成一个可指针化的 commit。</p>
+  <figure>
+    <svg viewBox="0 0 1060 430" role="img" aria-label="三层：真源文件、组合、版本树">
+      <line class="lane-rule" x1="0" x2="1060" y1="150" y2="150"/>
+      <line class="lane-rule" x1="0" x2="1060" y1="290" y2="290"/>
+      <text class="lane-label" x="8" y="18">LAYER 1 · 真源库 = 文件级历史（已存在，零新增）</text>
+      <text class="lane-label" x="8" y="168">LAYER 2 · 组合 = 成员清单 + 入口（资产的新定义）</text>
+      <text class="lane-label" x="8" y="308">LAYER 3 · 版本树 = 组合快照（已有机制，不变）</text>
+
+      <!-- LAYER 1 files -->
+      <g id="f-a"><rect class="box box-file" x="30" y="40" width="200" height="66" rx="4"/>
+        <text class="t-s" x="44" y="64" font-size="13">truth_files[0]</text>
+        <text x="44" y="84" font-size="11.5">version_check.py</text>
+        <text class="t-mut" x="44" y="98" font-size="9.5">lib:autopilots/version_check.py</text></g>
+      <g id="f-m"><rect class="box box-file" x="260" y="40" width="200" height="66" rx="4"/>
+        <text class="t-s" x="274" y="64" font-size="13">truth_files[1]</text>
+        <text x="274" y="84" font-size="11.5">multica_helpers.py</text>
+        <text class="t-mut" x="274" y="98" font-size="9">lib:autopilots/multica_helpers.py</text></g>
+      <g id="f-k"><rect class="box box-file" x="490" y="40" width="200" height="66" rx="4"/>
+        <text class="t-s" x="504" y="64" font-size="13">truth_files[2]</text>
+        <text x="504" y="84" font-size="11.5">kill_switch.py</text>
+        <text class="t-mut" x="504" y="98" font-size="9.5">lib:autopilots/kill_switch.py</text></g>
+      <g id="f-hit"><rect class="box box-file" x="750" y="40" width="270" height="66" rx="4"/>
+        <text class="t-s" x="764" y="64" font-size="13">同一文件的另一个时刻</text>
+        <text x="764" y="84" font-size="11.5">multica_helpers.py</text>
+        <text class="t-mut" x="764" y="98" font-size="10.5">assets 仓 git log −− 它 = 全部历史</text></g>
+      <line class="edge edge-file edge-dash" x1="460" y1="73" x2="750" y2="73"/>
+      <text class="note" x="560" y="66" font-size="11.5">↻ 两版一个身份</text>
+
+      <!-- LAYER 2 compositions -->
+      <g id="c-vc"><rect class="box box-asset" x="30" y="196" width="290" height="70" rx="4"/>
+        <text class="t-s" x="44" y="220" font-size="13">组合 autopilot:version_check</text>
+        <text x="44" y="240" font-size="11.5">成员 = [ f-a, f-m, f-k ]</text>
+        <text class="t-mut" x="44" y="256" font-size="10.5">run = python3 version_check.py</text></g>
+      <g id="c-as"><rect class="box box-asset" x="370" y="196" width="290" height="70" rx="4"/>
+        <text class="t-s" x="384" y="220" font-size="13">组合 autopilot:architecture_sweep</text>
+        <text x="384" y="240" font-size="11.5">成员 = [ f-m, f-k, 4 个自有文件 ]</text>
+        <text class="t-mut" x="384" y="256" font-size="10.5">run = bash architecture_sweep.sh</text></g>
+      <g id="c-solo"><rect class="box box-asset" x="700" y="196" width="320" height="70" rx="4"/>
+        <text class="t-s" x="714" y="220" font-size="13">组合 = 共享件的可选包装</text>
+        <text x="714" y="240" font-size="11.5">成员 = [ f-m ]  ·  普通组合之一</text>
+        <text class="t-mut" x="714" y="256" font-size="10.5">不是新对象，不需要"共享库"</text></g>
+      <!-- file -> composition is a list reference -->
+      <path class="edge edge-file" d="M130 106 v34 h-11 v56"/><path class="arrow arrow-file" d="M119 195 l-5 -8 l10 0 z"/>
+      <path class="edge edge-file edge-dash" d="M360 106 V180 H495 V196"/><path class="arrow arrow-file" d="M495 195 l-5 -8 l10 0 z"/>
+      <path class="edge edge-file edge-dash" d="M590 106 V180 H175 V196"/><path class="arrow arrow-file" d="M175 195 l-5 -8 l10 0 z"/>
+      <path class="edge edge-file edge-dash" d="M420 106 V180 H860 V196"/><path class="arrow arrow-file" d="M860 195 l-5 -8 l10 0 z"/>
+
+      <!-- LAYER 3 trees -->
+      <g id="t-vc"><rect class="box box-tree" x="30" y="330" width="290" height="80" rx="4"/>
+        <text class="t-s" x="44" y="354" font-size="13">versioning/autopilot_version_check.git</text>
+        <text x="44" y="376" font-size="11.5">truth ──● c3 (f-a 3.0, f-m 1.4, f-k 1.1)</text>
+        <text x="44" y="394" font-size="11.5" fill="#3d3a6e">projection/claude-code → c3</text></g>
+      <g id="t-as"><rect class="box box-tree" x="370" y="330" width="290" height="80" rx="4"/>
+        <text class="t-s" x="384" y="354" font-size="13">versioning/autopilot_architecture_sweep.git</text>
+        <text x="384" y="376" font-size="11.5">truth ──● d7 (f-m 1.2, f-k 1.0, …)</text>
+        <text x="384" y="394" font-size="11.5" fill="#3d3a6e">projection/multica → d7</text></g>
+      <path class="edge edge-asset" d="M175 266 v64"/><path class="arrow arrow-asset" d="M175 324 l-5 -8 l10 0 z"/>
+      <path class="edge edge-asset" d="M515 266 v64"/><path class="arrow arrow-asset" d="M515 324 l-5 -8 l10 0 z"/>
+      <text class="note" x="700" y="350" font-size="13.5">组合版本 = 树里的一个 commit。</text>
+      <text class="note" x="700" y="372" font-size="13.5">commit 里整个 tree 就是这组文件的快照。</text>
+      <text class="note" x="700" y="394" font-size="13.5">对外只给组合版本号；文件版本隐含在它里面。</text>
+    </svg>
+    <div class="legend">
+      <span><i class="sw f"></i>文件 · 内容身份（sha）</span>
+      <span><i class="sw a"></i>组合 · 引用清单</span>
+      <span><i class="sw t"></i>版本树 · 组合快照链</span>
+    </div>
+    <figcaption>图 1 · 同一个 <code>multica_helpers.py</code> 出现在两个组合里，是"同一文件被两条成员清单引用"，不是两份文件。</figcaption>
+  </figure>
+</section>
+
+<!-- ============ FIG 2 ============ -->
+<section>
+  <h2>2 · 为什么文件不需要自己的版本树</h2>
+  <p class="sub">关键理由藏在图 1 里：两条版本链 <b>已经</b> 各自存了一份 <code>multica_helpers.py</code> 的快照（f-m 不同时刻：1.2 与 1.4）。再加第三棵树，只会多存一份同样的 blob，并多出一条必须与它们对齐的指针。</p>
+  <figure>
+    <svg viewBox="0 0 1060 400" role="img" aria-label="给文件加版本树的代价">
+      <!-- truth store (existing) -->
+      <text class="lane-label" x="8" y="18">已有 ① · assets 仓：文件内容 + 全部历史</text>
+      <rect class="box box-file" x="30" y="34" width="300" height="70" rx="4"/>
+      <text class="t-s" x="44" y="58" font-size="13">multica_helpers.py 的完整历史</text>
+      <text x="44" y="78" font-size="11.5">git log -- autopilots/multica_helpers.py</text>
+      <text class="t-mut" x="44" y="94" font-size="10.5">1.0 → 1.1 → 1.2 → 1.3 → 1.4</text>
+
+      <!-- existing trees carry snapshots already -->
+      <text class="lane-label" x="380" y="18">已有 ② · 每棵组合树里已有一份快照</text>
+      <rect class="box box-tree" x="380" y="34" width="250" height="70" rx="4"/>
+      <text class="t-s" x="394" y="58" font-size="13">version_check.git · truth</text>
+      <text x="394" y="78" font-size="11.5">commit 含 f-m@1.4 的 blob</text>
+      <text class="t-mut" x="394" y="94" font-size="10.5">和主脚本 3.0 钉在一起</text>
+      <rect class="box box-tree" x="660" y="34" width="250" height="70" rx="4"/>
+      <text class="t-s" x="674" y="58" font-size="13">architecture_sweep.git · truth</text>
+      <text x="674" y="78" font-size="11.5">commit 含 f-m@1.2 的 blob</text>
+      <text class="t-mut" x="674" y="94" font-size="10.5">和主脚本 5.0 钉在一起</text>
+      <line class="edge edge-file" x1="330" y1="70" x2="380" y2="70"/><path class="arrow arrow-file" d="M374 70 l-8 -5 l0 10 z"/>
+
+      <!-- what a 3rd tree would cost -->
+      <text class="lane-label" x="8" y="160">如果再加 · 每文件一棵树（越界示意，仅占一半宽度）</text>
+      <rect class="ghost" x="30" y="176" width="300" height="86" rx="4"/>
+      <text class="t-s" x="44" y="200" font-size="13">lib:multica_helpers.git</text>
+      <text x="44" y="220" font-size="11.5">truth ──● h5 ──● h6</text>
+      <text x="44" y="238" font-size="11.5">projection/platform-a → h5</text>
+      <text x="44" y="254" font-size="11.5">projection/platform-b → h6</text>
+
+      <!-- crossed out: pre-combination -->
+      <g>
+        <rect class="box" x="380" y="176" width="500" height="86" rx="4" fill="#fdf3f1" stroke="#d9b3a8"/>
+        <text class="t-s" x="396" y="200" font-size="13" fill="#7a2c1f">它会多出一种能力：按文件挑版本</text>
+        <text x="396" y="220" font-size="11.5">version_check：主脚本 3.0 + helper 1.4（各从自己的树挑）</text>
+        <text x="396" y="240" font-size="11.5">architecture_sweep：主脚本 5.0 + helper 1.2</text>
+        <text class="t-mut" x="396" y="258" font-size="10.5">两种拼法谁测过？没有组合为这组搭配负责——原子性没了。</text>
+      </g>
+
+      <!-- costs list -->
+      <text class="lane-label" x="900" y="176">代价清单</text>
+      <text class="note" x="900" y="200" font-size="11">＋第 3 份 blob 存储</text>
+      <text class="note" x="900" y="220" font-size="11">＋第 3 条要对齐的指针</text>
+      <text class="note" x="900" y="240" font-size="11">＋adopt 三处一致</text>
+      <text class="note" x="900" y="260" font-size="11">＋"用哪版"两个答案</text>
+
+      <!-- arrow from truth store to ghost tree shows what it would add-->
+      <line class="edge edge-asset edge-dash" x1="180" y1="104" x2="180" y2="176"/><path class="arrow arrow-asset" d="M180 175 l-5 -8 l10 0 z"/>
+      <text class="note" x="190" y="144" font-size="11.5">③ 只是把 ① 的内容再链一遍</text>
+
+      <!-- Conclusion bar -->
+      <rect x="30" y="300" width="880" height="76" rx="4" fill="#f8f3e4" stroke="#c9b98a"/>
+      <text class="t-s" x="48" y="328" font-size="13.5">结论：文件的所有历史在 ① 已经有了，每个组合所需的快照在 ② 已随组合一起钉住。</text>
+      <text class="note" x="48" y="352" font-size="12.5">③ 既不补历史（① 已给），也不保原子性（② 在给），只增加必须同步的副本。</text>
+    </svg>
+    <figcaption>图 2 · "每文件一棵树"的三重代价：存储冗余、指针漂移、以及会把未经测试的拼接打开给调用方。</figcaption>
+  </figure>
+</section>
+
+<!-- ============ FIG 3 ============ -->
+<section>
+  <h2>3 · 真事故（版本 1 的断裂）与修法</h2>
+  <p class="sub">版本管理不替代依赖闭包的静态检查。version_check 的 shell 声明只写了 1 个文件，import 的两个库没进清单 —— 树再完整也没有它们。所以规则是"组合的成员清单必须 ⊇ import/source 闭包"，闭包检查进 CI。</p>
+  <figure>
+    <svg viewBox="0 0 1060 300" role="img" aria-label="声明残缺 vs 补全后的闭包">
+      <text class="lane-label" x="8" y="18">修之前 · version_check 的成员清单</text>
+      <rect class="box box-asset" x="30" y="34" width="330" height="58" rx="4"/>
+      <text class="t-s" x="44" y="56" font-size="12.5">组合 autopilot:version_check</text>
+      <text x="44" y="76" font-size="11.5">成员 = [ version_check.py ]</text>
+
+      <rect class="box box-file" x="420" y="34" width="200" height="58" rx="4"/>
+      <text class="t-s" x="434" y="56" font-size="12">version_check.py</text>
+      <text x="434" y="74" font-size="11">import multica_helpers</text>
+      <rect class="ghost" x="660" y="34" width="200" height="58" rx="4"/>
+      <text class="t-s" x="674" y="56" font-size="12">multica_helpers.py</text>
+      <text x="674" y="74" font-size="11">不在清单 → 投影里没有</text>
+      <rect class="ghost" x="900" y="34" width="140" height="58" rx="4"/>
+      <text class="t-s" x="914" y="56" font-size="12">kill_switch.py</text>
+      <text x="914" y="74" font-size="11">不在清单</text>
+
+      <line class="edge edge-file" x1="360" y1="63" x2="420" y2="63"/><path class="arrow arrow-file" d="M414 63 l-8 -5 l0 10 z"/>
+      <line class="edge edge-file edge-dash" x1="620" y1="63" x2="660" y2="63"/><path class="arrow arrow-file" d="M654 63 l-8 -5 l0 10 z"/>
+      <path class="cross" d="M640 48 L660 78 M660 48 L640 78" transform="translate(22,0)"/>
+      <text class="note" x="700" y="112" font-size="11.5" fill="#7a2c1f">forge run → ModuleNotFoundError · 守卫已停（真实观测）</text>
+
+      <text class="lane-label" x="8" y="164">修之后 · 成员清单 = 闭包（+ CI 闭包覆盖率测试）</text>
+      <rect class="box box-asset" x="30" y="180" width="330" height="58" rx="4"/>
+      <text class="t-s" x="44" y="202" font-size="12.5">组合 autopilot:version_check  v2</text>
+      <text x="44" y="222" font-size="11.5">成员 = [ version_check, multica_helpers, kill_switch ]</text>
+
+      <rect class="box box-file" x="420" y="180" width="200" height="58" rx="4"/>
+      <text class="t-s" x="434" y="202" font-size="12">version_check.py</text>
+      <text x="434" y="220" font-size="11">lib:…version_check.py</text>
+      <rect class="box box-file" x="660" y="180" width="200" height="58" rx="4"/>
+      <text class="t-s" x="674" y="202" font-size="12">multica_helpers.py</text>
+      <text x="674" y="220" font-size="11">lib:…multica_helpers.py</text>
+      <rect class="box box-file" x="900" y="180" width="140" height="58" rx="4"/>
+      <text class="t-s" x="914" y="202" font-size="12">kill_switch.py</text>
+      <text x="914" y="220" font-size="11">lib:…kill_switch.py</text>
+      <line class="edge edge-asset" x1="360" y1="209" x2="420" y2="209"/><path class="arrow arrow-asset" d="M414 209 l-8 -5 l0 10 z"/>
+
+      <text class="note" x="30" y="266" font-size="12">CI：对每条组合，用 AST 解析 import、正则解析 source，</text>
+      <text class="note" x="30" y="286" font-size="12">解析到 assets 内的文件必须 ⊆ 成员清单。</text>
+    </svg>
+    <figcaption>图 3 · 同一个文件出现在两个组合的清单里；缺的是"清单声明"，不是"版本树"。</figcaption>
+  </figure>
+</section>
+
+<!-- ============ FIG 4 ============ -->
+<section>
+  <h2>4 · 修改指向哪条链</h2>
+  <p class="sub">归属由物化目录坐标 (组合, 平台) 决定——扫描器逐目录对账；不需要猜。共享文件被改时，沿"组合的投影分支"记一版，再经真源裁决扩散。</p>
+  <figure>
+    <svg viewBox="0 0 1060 420" role="img" aria-label="修改归属流图">
+      <text class="lane-label" x="8" y="18">投影区（每平台一份物化）</text>
+      <text class="lane-label" x="8" y="42">proj/autopilots/version_check/</text>
+      <rect class="box box-file" x="30" y="52" width="300" height="44" rx="4"/>
+      <text x="44" y="72" font-size="11.5">version_check.py · multica_helpers.py · kill_switch.py</text>
+      <text class="t-mut" x="44" y="88" font-size="10.5">被改 = 该组合 · 主平台</text>
+
+      <text class="lane-label" x="380" y="42">proj/autopilots/architecture_sweep/</text>
+      <rect class="box box-file" x="380" y="52" width="300" height="44" rx="4"/>
+      <text x="394" y="72" font-size="11.5">… · multica_helpers.py · …</text>
+      <text class="t-mut" x="394" y="88" font-size="10.5">被改 = 该组合 · 主平台（另一个日期）</text>
+
+      <!-- step 1: capture -->
+      <line class="edge edge-tree" x1="180" y1="96" x2="180" y2="140"/><path class="arrow arrow-tree" d="M180 139 l-5 -8 l10 0 z"/>
+      <text class="note" x="190" y="118" font-size="11.5">① 指纹变 → capture</text>
+
+      <rect class="box box-tree" x="30" y="140" width="320" height="66" rx="4"/>
+      <text class="t-s" x="44" y="162" font-size="12.5">projection/claude-code 分支</text>
+      <text x="44" y="180" font-size="11.5">新 commit（含 multica_helpers 改动）</text>
+      <text class="t-mut" x="44" y="196" font-size="10.5">归属于 version_check 组合</text>
+      <line class="edge edge-tree" x1="530" y1="96" x2="530" y2="140"/><path class="arrow arrow-tree" d="M530 139 l-5 -8 l10 0 z"/>
+      <rect class="box box-tree" x="380" y="140" width="320" height="66" rx="4"/>
+      <text class="t-s" x="394" y="162" font-size="12.5">projection/multica 分支</text>
+      <text x="394" y="180" font-size="11.5">另一 commit（自己那份改动）</text>
+      <text class="t-mut" x="394" y="196" font-size="10.5">归属于 architecture_sweep 组合</text>
+
+      <!-- step 2: diff -->
+      <text class="note" x="760" y="120" font-size="11.5">② 真源 vs 投影 → 漂移项</text>
+      <rect x="720" y="140" width="320" height="66" rx="4" fill="#f8f3e4" stroke="#c9b98a"/>
+      <text class="t-s" x="734" y="162" font-size="12.5">裁决：adopt 还是重投</text>
+      <text x="734" y="180" font-size="11" class="t-mut">diff 里改的是共享件的 path →</text>
+      <text x="734" y="196" font-size="11" class="t-mut">标注"被 N 个组合引用"</text>
+
+      <!-- step 3: adopt to truth -->
+      <line class="edge edge-tree" x1="190" y1="206" x2="190" y2="250"/><path class="arrow arrow-tree" d="M190 249 l-5 -8 l10 0 z"/>
+      <rect class="box box-asset" x="30" y="250" width="460" height="62" rx="4"/>
+      <text class="t-s" x="44" y="272" font-size="12.5">adopt → 真源 assets 仓 commit</text>
+      <text x="44" y="290" font-size="11.5">只 add 该组合的 truth_files（精准 per-file） · 其他组合下次扫描 stale</text>
+      <text class="t-mut" x="44" y="305" font-size="10.5">共享件"谁改谁 adopt，其他壳跟着变"——靠派生提示兜底</text>
+
+      <!-- step 4: other shells -->
+      <line class="edge edge-asset" x1="490" y1="282" x2="560" y2="282"/><path class="arrow arrow-asset" d="M554 282 l-8 -5 l0 10 z"/>
+      <text class="note" x="496" y="274" font-size="11">重投</text>
+      <rect class="box box-tree" x="560" y="250" width="240" height="62" rx="4"/>
+      <text class="t-s" x="574" y="272" font-size="12.5">architecture_sweep 下一次 sync</text>
+      <text x="574" y="290" font-size="11.5">拿到新 helper；若它也改过</text>
+      <text class="t-mut" x="574" y="305" font-size="10.5">→ three-way 冲突 409</text>
+
+      <text class="note" x="30" y="356" font-size="12.5">不是任何一处都"新建一棵文件树"来收这个改动：归属永远是 (组合, 平台)；切换平台版本只需移动该组合的指针（projection/&lt;platform&gt; → 某 commit）。</text>
+      <text class="note" x="30" y="380" font-size="12.5">看历史：组合内 git log -- &lt;path&gt;；跨组合的看 assets 真源的那一行。</text>
+    </svg>
+    <figcaption>图 4 · 修改归属由坐标决定，裁决仍是一套；"共享件"只是派生出的提示，不加对象。</figcaption>
+  </figure>
+
+  <table style="margin-top:22px">
+    <thead><tr><th>身份</th><th>载体</th><th>给谁看</th><th>要不要另建树</th></tr></thead>
+    <tbody>
+      <tr><td>文件内容</td><td>sha256 / blob（assets 仓）</td><td>内部存储</td><td class="n">不需要 —— 历史已在</td></tr>
+      <tr><td>组合版本</td><td>版本树 commit（整棵 tree）</td><td>调用方 / 平台指针</td><td class="y">需要 —— 已有机制</td></tr>
+      <tr><td>平台当前版本</td><td>projection/&lt;platform&gt; 指针</td><td>物化与调用</td><td class="n">同一条树内移动指针</td></tr>
+    </tbody>
+  </table>
+  <p class="callout"><b>一句话</b>　文件只做"可引用的身份"，版本树留给"组合快照"。树的原子性来自它整棵 tree 一次性提交；文件已有内容级历史，不再需要第二份。</p>
+</section>
+
+</main>
+</body>
+</html>

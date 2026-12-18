@@ -210,3 +210,61 @@ scan(platform) → candidates[] → 人工/策略 confirm → create manifest + 
 - assets 仓进远端仍走既有 PR 规则；版本树 truth 分支 commit message 记 `assets@<rev>` 溯源；
 - 并发：server 单进程内树操作天然串行；assets 仓的普通人工提交与本引擎互不感知（真源线冲突
   由既有 store-drift/adopt 裁决语义吸收）。
+
+## 资产模型 v2：文件库 + 组合壳（Owner 2026-12-18 定案）
+
+> 配套图：`docs/refactor/asset-model.html`（四张图：两层身份 / 文件不需要版本树 / 闭包断裂事故 / 修改归属）。
+
+**一句话**：在 assets 文件库上套一层"资产壳"（组合）；版本管理做在壳层；文件的历史与版本 = assets 仓自带。
+
+### 两层身份
+
+| 层 | 是什么 | 载体 | 给谁看 |
+|---|---|---|---|
+| 文件内容身份 | 文件内容本身 | sha256 / git blob（assets 仓；`git log -- <path>` 即全部历史） | 内部存储 |
+| 组合身份（资产版本） | 一组（文件, 内容）的钉选 + 入口 | 版本树一个 commit（整棵 tree） | 调用方 / 平台指针 |
+
+- 单文件壳 = 集合大小 1 的特例（hook-script_*.sh.git 等已有）；多文件壳不需要新模型。
+- **文件不另建版本树**：内容历史在 assets 仓；每个壳的快照已随组合树钉住；再给文件一棵树只会多存一份 blob、多一条要对齐的指针，并打开"主脚本 v3 + helper v4"这类没人测过的逐文件拼搭（破坏闭包原子性）。
+- **对外契约**：调用方只 pin 壳版本（`<ref>@<commit>`），不逐文件 pin。
+
+### 闭包 = 成员清单
+
+- 壳的 `truth_files` = **运行闭包成员清单**：必须 ⊇ 脚本 import / source 图。sync 把闭包整体物化进投影；脚本保持 `$SCRIPT_DIR` 相对引用，运行时零 forge 依赖。
+- 由 `tests/test_forge_registry_closure.sh` 在 CI 守护（成员存在性 / 闭包覆盖率 / 孤儿检测 / registry 一致性）。
+- 事故实证（2026-12-18）：`autopilot:version_check` 曾只声明 1 个文件，import 的 `multica_helpers` / `kill_switch` 不在清单 → `forge run` 得 `ModuleNotFoundError`（真源目录里都在一起所以从未暴露）。
+
+### 共享件无特例
+
+- 共享 = 同一文件被多条壳的成员清单声明（如 `autopilots/multica_helpers.py` 同属 architecture_sweep 与 version_check）。"被谁引用"从清单**派生**（`fileUsageIndex`），不维护独立共享库。
+- 一致性锚在文件库：库上一份，各壳树里的 truth 分支只是派生快照。写回库的唯一通道是 adopt；两个壳同时改同一共享件时 adopt 走三向合并，冲突 409。
+- 修改共享件副本的语义 = 该壳临时用变体 → adopt 后波及所有声明它的壳（扫描器给"共享件"提示，由人裁决）。
+
+### `truth` 分支 = 库基线（语义再定义）
+
+- 分支名保留（机制必需：漂移基线、adopt 三向 merge-base、重投锚点）；语义从"真源/master"改为"**库基线**"= 该壳上次与文件库对齐的快照。"真源=master"的说法退役；分支不改名。
+- 对账口径：**组合成员@库 vs 投影**（不再是"真源 vs 投影"）。
+- 扫描层新信号：missing-member（投影缺成员 → `forge sync <ref>`）/ store-missing（registry 成员在库中缺失）/ shared-drift（共享件漂移 → adopt 波及提示）。
+- 投影线（`projection-git`，set/sync/adopt 记账）与版本树分工：投影线 = 投影位本地历史；版本树 = 组合版本权威。
+
+### 边界契约（四层）
+
+```
+registry 声明（forge-registry.json）            ← 数据契约
+   ↓
+组合解析器 composition resolver（单一实现）      ← @forge/collectors/src/store/composition.ts
+   ↓                                        职责：加载 registry、解析成员（peel）、投影坐标、
+@forge/versioning（纯树操作）                  文件用量索引、缺失成员显式报告
+   ↓                                        不做：树写操作、仲裁、审计
+fs（投影区 / assets 库 / 版本树仓）             ← 状态契约
+```
+
+| 消费方 | 允许 | 不允许 |
+|---|---|---|
+| 扫描层（采集器） | 簿记写：syncTruth + captureExternalChanges / captureShadow；产出诊断 | 仲裁（adopt/replay/指针移动/删指针）、物化、审计 |
+| server（HTTP 面） | 仲裁操作（confirm 门）：sync-truth / materialize / capture / replay / adopt-truth / delete-pointer | 绕过 confirm 门 |
+| CLI（bin/forge） | 镜像 resolver 规则（peel / 坐标 / 缺失=报错） | 自造坐标规则 |
+| 引擎（hooks 类 1） | 框架内部直读库（engine-paths.json） | — |
+
+- 类 1（hooks）：引擎经 engine-paths.json 直读库 = 框架内部消费，不改；类 1 平台落点继续 shadow 版本树。
+- 两个 id 空间（store assetId vs forge ref）现状并存，统一留待后续。

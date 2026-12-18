@@ -133,3 +133,13 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 - console：各包 tsc build + vitest（schema/collectors/server/migrate/versioning）；web build（vite）；e2e（fixture 模式）
 - 注意：本机没有 pnpm 全局二进制（pnpm 不在 PATH），用各包 `node_modules/.bin` 或 `node node_modules/vitest/vitest.mjs`；
   lockfile 更新用 `npx pnpm@9.15.9 install --lockfile-only`
+
+## 资产模型 v2 落地记录（2026-12-18）
+
+- 语义与边界契约见 `docs/refactor/migration.md`「资产模型 v2」节；配图 `docs/refactor/asset-model.html`。
+- 批 A：`autopilot:version_check` 闭包补全（+multica_helpers.py / kill_switch.py / strip_prefix，已 sync 验证 run --dry-run 通过）；收编孤儿 `toolchain:mcp_state_relocate`、`toolchain:hybrid_search`、`hook:declaration`（声明即归属，树在首次 sync-truth 时建）。
+- 批 B：组合解析器 `@forge/collectors/src/store/composition.ts` 单一实现（server / collector 共用）；缺失成员显式化；collectors 静态 import @forge/versioning。
+- 批 C：CLI 文件/平台维度（`get ref@hash[:path]`、`get lib:<rel>[@rev]`、`resolve/run ref@platform`、`list --files`）。
+- 批 D：overview 成员/用量 + `GET /api/versioning/assets/:id/files` + adopt 共享件波及提示。
+- 批 E：扫描器诊断文案（组合成员@库 vs 投影 / 库基线）+ missing-member / store-missing / shared-drift 信号 + payload `usedBy`/`shared`。
+- 批 F：`tests/test_forge_registry_closure.sh`（成员存在性 / 闭包覆盖率 / 孤儿 / registry 一致性），进 run_all。
