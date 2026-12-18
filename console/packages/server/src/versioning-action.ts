@@ -1,21 +1,22 @@
-// 资产版本树服务端动作层（Owner 2026-12-18 语义）：把 @forge/versioning 的核心与
-// forge-registry.json / assets 仓 / 投影区目录接起来。
+// 资产版本树服务端动作层（资产模型 v2）：组合解析归 @forge/collectors 的 composition resolver（单一实现），
+// 本层只做仲裁动作（confirm 门）与库基线同步；纯树操作归 @forge/versioning。
 // 端点：GET /api/versioning/assets（列表）/ GET /api/versioning/assets/:assetId（总览+历史+diff）/
 //       POST :assetId/sync-truth | materialize | capture | replay | adopt-truth | delete-pointer（均 confirm 门）
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { AssetTree, captureExternalChanges, materialize, removeWorktree, worktreePathFor, TRUTH_BRANCH, PROJECTION_PREFIX, type VersioningDeps } from '@forge/versioning';
+import { AssetTree, captureExternalChanges, materialize, removeWorktree, TRUTH_BRANCH, PROJECTION_PREFIX, type VersioningDeps } from '@forge/versioning';
+import {
+  loadCompositionRegistry,
+  memberFileSet,
+  peelMember,
+  projectionDirFor,
+  declaredPlatforms as compositionPlatforms,
+  primaryPlatform as primaryPlatformOf,
+  type CompositionEntry,
+} from '@forge/collectors';
 
-export interface RegistryEntryV {
-  kind?: string;
-  name?: string;
-  truth_files?: string[];
-  proj_rel?: string;
-  strip_prefix?: string;
-  platforms?: string[];
-  primary_platform?: string;
-}
+export type RegistryEntryV = CompositionEntry;
 
 export interface VersioningEnv {
   devforgeRoot: string;
@@ -34,12 +35,7 @@ export interface VersioningEndpointsDeps {
 }
 
 export function loadForgeRegistry(devforgeRoot: string, registryPath?: string): Record<string, RegistryEntryV> {
-  try {
-    const raw = JSON.parse(readFileSync(registryPath ?? join(devforgeRoot, 'forge-registry.json'), 'utf8')) as { entries?: Record<string, RegistryEntryV> };
-    return raw.entries ?? {};
-  } catch {
-    return {};
-  }
+  return loadCompositionRegistry(registryPath ?? join(devforgeRoot, 'forge-registry.json'));
 }
 
 function registryOf(env: VersioningEnv): Record<string, RegistryEntryV> {
@@ -52,20 +48,9 @@ function assetsRootOf(env: VersioningEnv): string {
   return join(env.devforgeRoot, 'assets');
 }
 
-function peelRel(entry: RegistryEntryV, rel: string): string {
-  const strip = entry.strip_prefix ?? '';
-  if (strip && rel.startsWith(strip)) return rel.slice(strip.length);
-  return rel.split('/').pop() ?? rel;
-}
-
 /** 资产声明的平台（指针数 = 声明平台数，Owner 语义）；缺省 platforms → 无指针（truth only） */
 export function declaredPlatforms(entry: RegistryEntryV): string[] {
-  return entry.platforms ?? [];
-}
-
-function primaryPlatformOf(entry: RegistryEntryV): string | undefined {
-  if (entry.primary_platform) return entry.primary_platform;
-  return declaredPlatforms(entry)[0];
+  return compositionPlatforms(entry);
 }
 
 function projRootOf(env: VersioningEnv): string {
@@ -76,17 +61,19 @@ function worktreeDir(env: VersioningEnv, entry: RegistryEntryV, platform: string
   if (!entry.proj_rel) return null;
   const primary = primaryPlatformOf(entry);
   if (!primary) return null;
-  return join(projRootOf(env), worktreePathFor(entry.proj_rel, platform, primary));
+  return projectionDirFor(projRootOf(env), entry.proj_rel, platform, primary);
 }
 
-function truthFileSet(env: VersioningEnv, entry: RegistryEntryV): Array<{ treePath: string; content: Buffer }> {
-  const out: Array<{ treePath: string; content: Buffer }> = [];
-  for (const rel of entry.truth_files ?? []) {
-    const abs = join(assetsRootOf(env), rel);
-    if (!existsSync(abs)) continue;
-    out.push({ treePath: peelRel(entry, rel), content: readFileSync(abs) });
-  }
-  return out;
+/** 库基线文件集：缺失成员显式返回（不静默过滤），调用方决定报错措辞 */
+function truthFileSet(env: VersioningEnv, entry: RegistryEntryV): {
+  files: Array<{ treePath: string; content: Buffer }>;
+  missing: string[];
+} {
+  const missing: string[] = [];
+  const files = memberFileSet(entry, assetsRootOf(env), { onMissing: (rel) => missing.push(rel) }).map(
+    ({ treePath, content }) => ({ treePath, content })
+  );
+  return { files, missing };
 }
 
 function assetsReason(env: VersioningEnv): string {
@@ -173,14 +160,15 @@ function err(message: string, status: VersioningResult['status'] = 'invalid'): V
   return { status, ok: false, output: message };
 }
 
-/** sync-truth：真源文件 → truth 分支；为每个声明平台建指针（缺 → truth tip） */
+/** sync-truth：库基线同步（组合成员@库 → truth 分支）；缺失成员显式报错；为每个声明平台建指针（缺 → truth tip） */
 export function versioningSyncTruth(assetId: string, env: VersioningEnv): VersioningResult {
   const reg = registryOf(env);
   const entry = reg[assetId];
   if (!entry) return err(`unknown asset: ${assetId}`, 'unknown');
+  const { files, missing } = truthFileSet(env, entry);
+  if (missing.length > 0) return err(`registry 成员在库中缺失：${missing.join(', ')}（补齐 assets 仓或修正 forge-registry.json）`);
+  if (files.length === 0) return err('truth_files 为空或全部缺失：assets 仓里没有可同步的成员文件');
   const tree = AssetTree.open(assetId, env.versioningDeps);
-  const files = truthFileSet(env, entry);
-  if (files.length === 0) return err('truth_files 全部缺失：assets 仓里没有可同步的真源文件');
   const truthHash = tree.syncTruth(files, `sync: from truth assets@${assetsReason(env)}`) ?? tree.tip(TRUTH_BRANCH);
   for (const p of declaredPlatforms(entry)) {
     if (tree.tip(`${PROJECTION_PREFIX}${p}`) === null) tree.resetProjectionToTruth(p);
@@ -198,6 +186,9 @@ export function versioningMaterialize(assetId: string, platform: string, env: Ve
   if (!dir) return err('资产缺 proj_rel/声明平台，无法物化');
   const tree = AssetTree.open(assetId, env.versioningDeps);
   if (tree.tip(`${PROJECTION_PREFIX}${platform}`) === null) return err(`投影指针不存在：${platform}（先 sync-truth 或建指针）`);
+  // 闭包完整性：投影分支必须含全部声明成员（缺 = 分支是旧布局/欠声明，显式报错而非物化出残缺投影）
+  const missing = (entry.truth_files ?? []).filter((rel) => !tree.readTree(`${PROJECTION_PREFIX}${platform}`).has(peelMember(entry, rel)));
+  if (missing.length > 0) return err(`投影分支缺少成员：${missing.join(', ')}（先 sync-truth 更新基线再物化）`);
   const n = materialize(tree, platform, dir);
   return { status: 'ok', ok: true, output: `已物化 ${platform} → ${dir}（${n} 文件）`, data: { dir, files: n } };
 }
@@ -253,10 +244,13 @@ export function versioningAdoptTruth(assetId: string, platform: string, env: Ver
   const projTip = tree.tip(branch);
   const assetsRoot = assetsRootOf(env);
   const files = tree.readTree(branch);
+  // 闭包完整性：投影分支必须含全部声明成员（缺 = 分支是旧布局，显式拒绝，防采纳出残缺真源）
+  const missingInBranch = (entry.truth_files ?? []).filter((rel) => !files.has(peelMember(entry, rel)));
+  if (missingInBranch.length > 0) return err(`投影分支缺少成员：${missingInBranch.join(', ')}（先 sync-truth 更新库基线再物化）`);
   const written: string[] = [];
   const writeFrom = (sourceTree: Map<string, Buffer>) => {
     for (const rel of entry.truth_files ?? []) {
-      const treePath = peelRel(entry, rel);
+      const treePath = peelMember(entry, rel);
       const content = sourceTree.get(treePath);
       if (!content) continue;
       const abs = join(assetsRoot, rel);
@@ -316,9 +310,11 @@ export function versioningAdoptTruth(assetId: string, platform: string, env: Ver
     execFileSync('git', ['-C', assetsRoot, '-c', 'user.name=forge', '-c', 'user.email=forge@local', 'commit', '-q', '-m', `adopt: ${assetId} from projection/${platform}${mergeMode === 'three-way' ? ' (three-way merge)' : ''}`]);
     rev = assetsReason(env);
   }
-  // 真源线同步 + 指针归位（merge 后投影内容 = 真源内容 → 指针回 truth tip）
+  // 库基线同步 + 指针归位（merge 后投影内容 = 库基线内容 → 指针回 truth tip）
+  const synced = truthFileSet(env, entry);
+  if (synced.missing.length > 0) return err(`采纳后库基线同步失败，registry 成员缺失：${synced.missing.join(', ')}`);
   const truthHash = tree.syncTruth(
-    truthFileSet(env, entry),
+    synced.files,
     `adopt: ${assetId} from projection/${platform} (assets@${rev})`
   ) ?? tree.tip(TRUTH_BRANCH);
   tree.resetProjectionToTruth(platform);

@@ -67,3 +67,52 @@ describe('devforge-projections collector', () => {
     rmSync(env.root, { recursive: true, force: true });
   });
 });
+
+describe('asset model v2: closure signals', () => {
+  function mkMulti() {
+    const root = mkdtempSync(join(tmpdir(), 'proj-v2-'));
+    const home = join(root, 'home');
+    const devforge = join(root, 'devforge');
+    mkdirSync(join(devforge, 'autopilots'), { recursive: true });
+    writeFileSync(join(devforge, 'autopilots', 'a.py'), 'a\n');
+    writeFileSync(join(devforge, 'autopilots', 'helper.py'), 'h\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({
+        entries: {
+          'autopilot:a': { kind: 'autopilot', truth_files: ['autopilots/a.py', 'autopilots/helper.py'], proj_rel: 'autopilots/a', strip_prefix: 'autopilots/', platforms: ['multica'] },
+          'autopilot:b': { kind: 'autopilot', truth_files: ['autopilots/helper.py'], proj_rel: 'autopilots/b', strip_prefix: 'autopilots/', platforms: ['multica'] },
+        },
+      })
+    );
+    const projA = join(home, '.local', 'share', 'dev-forge', 'projections', 'autopilots', 'a');
+    const projB = join(home, '.local', 'share', 'dev-forge', 'projections', 'autopilots', 'b');
+    mkdirSync(projA, { recursive: true });
+    mkdirSync(projB, { recursive: true });
+    writeFileSync(join(projA, 'a.py'), 'a\n');
+    writeFileSync(join(projA, 'helper.py'), 'h\n');
+    writeFileSync(join(projB, 'helper.py'), 'h\n');
+    const cfg = defaultConfig({ home, devforge });
+    return { root, home, devforge, cfg, projA, projB };
+  }
+
+  it('flags missing member when a projected closure file is absent from projection', async () => {
+    const env = mkMulti();
+    // 删掉 a 投影里的 helper.py（未物化）
+    execFileSync('rm', ['-f', join(env.projA, 'helper.py')]);
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('未物化') && d.message.includes('helper.py'))).toBe(true);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+
+  it('marks shared members in payload and warns about adopt impact for shared drift', async () => {
+    const env = mkMulti();
+    writeFileSync(join(env.projA, 'helper.py'), 'h-edited\n'); // a 投影改了共享件
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    const helperAsset = res.assets.find((x) => (x.payload as { ref: string; truthSha256: string | null }).ref === 'autopilot:a' && (x.payload as { truthPath: string }).truthPath.endsWith('helper.py'));
+    expect(helperAsset).toBeDefined();
+    expect(helperAsset!.payload).toMatchObject({ shared: true, usedBy: 2 });
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('共享件') && d.message.includes('autopilot:b'))).toBe(true);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+});

@@ -80,3 +80,21 @@ export type {
   WriteStep,
   ContentRef,
 } from './scan/reconcile.js';
+export {
+  loadCompositionRegistry,
+  peelMember,
+  resolveComposition,
+  projectionDirFor,
+  memberFileSet,
+  fileUsageIndex,
+  isSharedMember,
+  declaredPlatforms,
+  primaryPlatform,
+} from './store/composition.js';
+export type {
+  CompositionEntry,
+  CompositionRegistry,
+  CompositionMember,
+  ResolvedComposition,
+  MemberFileSetOptions,
+} from './store/composition.js';
