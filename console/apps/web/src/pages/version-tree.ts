@@ -33,6 +33,8 @@ export interface VAssetDetail {
   overview: VOverview;
   commits: VCommit[];
   diff: string;
+  members?: VMember[];
+  usage?: VUsage;
 }
 
 export interface TreeRow {
@@ -87,4 +89,44 @@ export function pointerSummary(p: VPointer): string {
 /** diff 文本拆行（带 + - 前缀，供视图展示） */
 export function diffLines(diff: string): string[] {
   return diff.split('\n').filter((l) => l.length > 0);
+}
+
+// —— v2 批 G 后补（成员/共享 badge）——
+export interface VMember {
+  rel: string;
+  treePath: string;
+  truthSha256: string;
+  pointers: Record<string, string>;
+  missing?: boolean;
+}
+
+export interface VUsage {
+  [rel: string]: { refs: string[]; shared: boolean };
+}
+
+export interface VMemberRow {
+  rel: string;
+  short: string;
+  /** 该成员在各平台指针中的指纹是否与 truth 一致（true = 一致） */
+  consistent: boolean;
+  /** 该成员被多个 ref 共享（组合件波及提示，批 D） */
+  shared: boolean;
+  sharedWith: string[];
+}
+
+/** members + usage → 成员行（rel 排序；consistent = 各指针 truthSha == pointers[p]） */
+export function memberRows(members: VMember[], usage: VUsage, currentRef = ''): VMemberRow[] {
+  const rows = members.map((m) => {
+    const perPlatform = Object.entries(m.pointers ?? {});
+    const consistent = perPlatform.length === 0 ? true : perPlatform.every(([, sha]) => sha === m.truthSha256);
+    const u = usage[m.rel];
+    return {
+      rel: m.rel,
+      short: m.truthSha256.slice(0, 10),
+      consistent,
+      shared: u?.shared ?? false,
+      sharedWith: (u?.refs ?? []).filter((r) => r !== currentRef),
+    };
+  });
+  return rows.sort((a, b) => a.rel.localeCompare(b.rel));
 }

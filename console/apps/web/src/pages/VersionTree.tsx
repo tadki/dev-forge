@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { apiGet, apiPost } from '../api';
 import { Badge, ConfirmCard, Panel, SectionHeader } from '../components/ui';
-import { buildTreeRows, diffLines, pointerSummary, type VAssetDetail } from './version-tree';
+import { buildTreeRows, diffLines, memberRows, pointerSummary, type VAssetDetail } from './version-tree';
 
 interface VAssetList {
   assets: Array<{ assetId: string; kind: string; name: string; declaredPlatforms: string[]; truthFiles: string[] }>;
@@ -178,6 +178,26 @@ export function VersionTreePage() {
                 )}
               </tbody>
             </table>
+            {d.members && d.members.length > 0 && (
+              <>
+                <div className="dim mt" style={{ fontSize: 'var(--fs-label)' }}>成员（{d.members.length}）· 一致性 = 各平台指针指纹 vs truth</div>
+                <table className="tbl">
+                  <thead>
+                    <tr><th>成员</th><th>truth 指纹</th><th>一致性</th><th>共享</th></tr>
+                  </thead>
+                  <tbody>
+                    {memberRows(d.members, d.usage ?? {}, selected ?? '').map((r) => (
+                      <tr key={r.rel}>
+                        <td className="mono">{r.rel}</td>
+                        <td className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.short}</td>
+                        <td><Badge tone={r.consistent ? 'ok' : 'warn'}>{r.consistent ? '一致' : '漂移'}</Badge></td>
+                        <td>{r.shared ? <Badge tone="plain">共享 · {r.sharedWith.join(', ')}</Badge> : <span className="dim">—</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
             {d.diff && (
               <>
                 <div className="dim mt" style={{ fontSize: 'var(--fs-label)' }}>漂移 diff（truth → 漂移投影）</div>
