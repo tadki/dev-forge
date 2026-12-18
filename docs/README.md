@@ -61,6 +61,7 @@
 | [`docs/refactor/inventory.md`](refactor/inventory.md) | Phase 0 冻结盘点（框架/资产/测试/文档/配置去向） | 待迁移 | 收尾后归档 |
 | [`docs/refactor/migration.md`](refactor/migration.md) | 迁移引擎与扫描收编接口草案（Phase 4 口子） | 待迁移 | 收尾后按域并入 `docs/contracts/`；`bin/forge` 头注引用同步 |
 | [`docs/refactor/forge-interface.md`](refactor/forge-interface.md) | forge 统一取用接口（Phase 4 第一批交付） | 待迁移 | 收尾后并入 `docs/contracts/registry.md` 或拆分册 |
+| [`docs/harness-console-plan.md`](harness-console-plan.md) | forge-console 设计方案（已实施 M0+M1；`console/README.md` 以它为设计规格） | 待迁移 | console 在役迭代结束后拆写 `docs/architecture/console.md`（现状架构），实施过程记录归档；期间原件不动 |
 
 ### 3.3 机器契约
 
