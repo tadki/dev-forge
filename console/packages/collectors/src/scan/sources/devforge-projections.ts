@@ -106,18 +106,25 @@ export const devforgeProjectionsCollector: Collector = {
         const pSha = fileSha256(projFile);
         const truthPath = join(ctx.paths.assetRoot, rel);
         const tSha = fileSha256(truthPath);
-        if (pSha === null) {
-          // 缺失信号（G4）：库里有但投影没有（成员未物化）→ 断链风险，显式告警而非静默
-          if (tSha !== null) {
-            ctx.diagnostics.push({
-              level: 'warn',
-              message: `[projection] ${ref} 组合成员未物化：${peelMember(e, rel)}（投影缺文件）——forge sync ${ref} 重物化`,
-              path: projFile,
-            });
-          }
+        if (tSha === null) {
+          // store-missing 信号：registry 成员在库中缺失（清单指向不存在的文件）——先于投影缺失判断
+          ctx.diagnostics.push({
+            level: 'warn',
+            message: `[projection] ${ref} registry 成员在库中缺失：${rel}——补齐 assets 仓或修正 forge-registry.json`,
+            path: truthPath,
+          });
           continue;
         }
-        const drifted = tSha !== null && tSha !== pSha;
+        if (pSha === null) {
+          // 缺失信号（G4）：库里有但投影没有（成员未物化）→ 断链风险，显式告警而非静默
+          ctx.diagnostics.push({
+            level: 'warn',
+            message: `[projection] ${ref} 组合成员未物化：${peelMember(e, rel)}（投影缺文件）——forge sync ${ref} 重物化`,
+            path: projFile,
+          });
+          continue;
+        }
+        const drifted = tSha !== pSha;
         const refs = usage.get(rel) ?? [ref];
         const shared = refs.length > 1;
         if (drifted) {

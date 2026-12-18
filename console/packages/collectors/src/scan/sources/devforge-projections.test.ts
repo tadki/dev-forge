@@ -116,3 +116,23 @@ describe('asset model v2: closure signals', () => {
     rmSync(env.root, { recursive: true, force: true });
   });
 });
+
+describe('asset model v2: store-missing signal', () => {
+  it('warns when a declared member is missing from the assets store', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'proj-storemiss-'));
+    const home = join(root, 'home');
+    const devforge = join(root, 'devforge');
+    mkdirSync(join(devforge, 'autopilots'), { recursive: true });
+    writeFileSync(join(devforge, 'autopilots', 'a.py'), 'a\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({ entries: { 'autopilot:a': { truth_files: ['autopilots/a.py', 'autopilots/gone.py'], proj_rel: 'autopilots/a', strip_prefix: 'autopilots/' } } })
+    );
+    const proj = join(home, '.local', 'share', 'dev-forge', 'projections', 'autopilots', 'a');
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(join(proj, 'a.py'), 'a\n');
+    const res = await devforgeProjectionsCollector.collect(makeContext(defaultConfig({ home, devforge })));
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('库中缺失') && d.message.includes('gone.py'))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
