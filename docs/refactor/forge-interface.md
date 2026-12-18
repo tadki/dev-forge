@@ -59,13 +59,17 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 - [x] **codex 平台占位**：`platforms/codex/{README.md,codex.yaml}`（全 kind applicable:false + 能力矩阵模板 + 三件套步骤）
 - [x] pnpm-lock 增加 packages/migrate importer（CI frozen-lockfile）
 
-### 剩余（Phase 4 批 5+ 与口子实现，按优先级）
+### 剩余（2026-12-18 凌晨收官——计划内工作全部完成）
 
-- [ ] **迁移引擎接 HTTP/UI**：`packages/migrate` 尚未接 server（无 /api/migrate/* 端点）；`applyPlan` 的 exec 为注入式，接 server 需白名单 + confirm 门
-- [ ] **adopt 接续/重锚自动化**：投影线 `synced-to-truth:<v4sha>` 记录已实现（adopt 写投影线指针），真源分叉时三向裁决（merge 语义）未实现
-- [ ] **Console 收编/迁移 UI**（迁移向导页占位；intake 已有 HTTP 面可接）
-- [ ] **dev-forge 仓库是否迁 org**（当前仍在 tadki/dev-forge，Owner 未决）
-- [ ] **「跑完就睡」WSL 唤醒器**（可选）：需 171 上放只读 Actions token 的轮询器；当前常驻在线模式运行中（细节见 machines.md）
+- [x] 迁移引擎接 HTTP/UI：/api/migrate/{plan,apply,rollback} + /migrate 向导页 + /intake 收编页（批 6）
+- [x] adopt 三向裁决 merge 语义：merge-base 判型（fast-forward/nothing/three-way）+ merge-tree
+  自动合成 + 冲突 409 不落盘（批 5/6）
+- [x] Console 收编/迁移 UI：/versions 版本树页 + /migrate + /intake（批 5/6）
+- [x] codex 平台占位（platforms/codex/，批 4）
+- [x] 类 1 影子采集器 devforge-shadow（批 7：72 落点资产逐树影子基线，live 实测 79 树）
+- [x] forge CLI 树集成（get@hash 读树 + tree 子命令，批 6）
+- [x] dev-forge 仓库不迁 org（Owner 2026-12-18 裁决）
+- [ ] 「跑完就睡」唤醒器（Owner 裁决：暂缓，171 关机期间不决；恢复在线模式即维持现状）
 
 ### 关键读入顺序（继续工作时）
 
