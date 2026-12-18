@@ -118,7 +118,8 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 - [x] forge CLI 树集成：`forge get ref@hash` 优先读版本树（回落旧投影线）+ `forge tree <ref>`；
   tests/test_forge_cli_versioning.sh 4 用例（run_all 自动纳入）
 - [x] 类 1 影子 git 核心：`@forge/versioning` captureShadow（不移动平台文件；baseline/capture/dedup）
-- [~] 类 1 采集器接线（扫描平台落点 → captureShadow → projection/<p> 分支）留批 7
+- [x] 类 1 采集器接线（批 7）：devforge-shadow 采集器——扫描 first-party claude-code 绝对路径落点 →
+  每资产一棵树 + shadow baseline/外部改动捕获（live：68 棵树基线落盘）；custom:shadow-summary 汇总
 - 本地闸口：单测 27/177/128/18/22/47 + e2e 29/29 + bash -n/shellcheck/validator 全绿
 
 ### 本地等价 CI 闸口（代替 171 runner）
