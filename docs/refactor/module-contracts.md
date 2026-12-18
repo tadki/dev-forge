@@ -45,7 +45,7 @@
 1. `custom:projection-<ref>-<file>` 观测资产，`payload.drifted` 由**手搓 `fileSha256(projFile) vs fileSha256(truthPath)`** 算出（原指纹层，同文件内 `fileSha256` 定义）；
 2. `payload.treeDrift`（来自 `scanTree` 内的 `tree.drift(p)`，git 口径）。
 
-**两套漂移判定在同一采集器里并存** → 去重后 `drifted` 诊断与观测资产判定取 `treeDrift`（`tree.drift`，`tree.ts:328`）；sha256 仅保留为观测标注（`source.sha256` + `payload.truthSha256/projectionSha256`），不再参与漂移判定。G4 缺失信号（`tSha === null` store-missing / `pSha === null` 未物化）保留为独立的文件存在性告警。
+**两套漂移判定在同一采集器里并存** → 去重后 `drifted` 诊断与观测资产判定取 `treeDrift`（`tree.drift`，`tree.ts:328`）；sha256 仅保留为观测标注（`source.sha256` + `payload.truthSha256/projectionSha256`），不再参与漂移判定。**无树（`scanTree` 返回 null）→ 扫描不建树、不自产判定：`payload.drifted = null`、tag `notree`、不发漂移 warn**。G4 缺失信号（`tSha === null` store-missing / `pSha === null` 未物化）保留为独立的文件存在性告警。
 
 ### §1.3 写侧调用方全清单（4 份备份实现 · 3 套执行器 · 3 处 store 写入）
 

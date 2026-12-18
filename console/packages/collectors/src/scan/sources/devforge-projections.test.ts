@@ -25,45 +25,55 @@ function mkEnv(truthText: string) {
 }
 
 describe('devforge-projections collector', () => {
-  it('reports in-sync projection asset', async () => {
+  async function makeTree(env: ReturnType<typeof mkEnv>, truthText = 'v1', projectionText = truthText) {
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const { materialize } = await import('../../../../versioning/src/layouts.js');
+    const t = AssetTree.open('script:demo', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
+    t.syncTruth([{ treePath: 'demo.sh', content: truthText }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    if (projectionText !== truthText) {
+      t.commitProjection('claude-code', [{ treePath: 'demo.sh', content: projectionText }], 'set: edit');
+    }
+    materialize(t, 'claude-code', env.proj);
+    return t;
+  }
+
+  it('reports an in-sync projection asset when the version tree agrees with truth', async () => {
     const env = mkEnv('v1');
-    const ctx = makeContext(env.cfg);
-    const res = await devforgeProjectionsCollector.collect(ctx);
+    await makeTree(env);
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
     expect(res.assets).toHaveLength(1);
     expect(res.assets[0].payload).toMatchObject({ ref: 'script:demo', drifted: false });
     expect(res.assets[0].tags).toContain('insync');
     rmSync(env.root, { recursive: true, force: true });
   });
 
-  it('detects drift from truth and emits a warn diagnostic (verdict: sync or adopt)', async () => {
+  it('without a version tree, sha256 annotation is kept but no drift verdict is fabricated by the scanner', async () => {
     const env = mkEnv('v1');
     writeFileSync(join(env.proj, 'demo.sh'), 'external-edit');
-    const ctx = makeContext(env.cfg);
-    const res = await devforgeProjectionsCollector.collect(ctx);
-    expect(res.assets[0].payload).toMatchObject({ ref: 'script:demo', drifted: true });
-    expect(res.assets[0].tags).toContain('drifted');
-    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('[projection]'))).toBe(true);
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    expect(res.assets).toHaveLength(1);
+    expect(res.assets[0].payload).toMatchObject({ ref: 'script:demo', drifted: null });
+    expect(res.assets[0].tags).toContain('notree');
+    expect((res.assets[0].source as { sha256?: string }).sha256).toBeTruthy();
+    expect((res.assets[0].payload as { projectionSha256?: string; truthSha256?: string }).projectionSha256).not.toBe(
+      (res.assets[0].payload as { truthSha256?: string }).truthSha256
+    );
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('[projection]'))).toBe(false);
     rmSync(env.root, { recursive: true, force: true });
   });
 
-  it('tree-aware: when the asset has a git version tree, reports branch drift too', async () => {
+  it('detects drift from the version tree and emits a warn diagnostic (verdict: sync or adopt)', async () => {
     const env = mkEnv('v1');
-    // 建版本树：truth + projection/claude-code 分支，投影分支内容与 truth 不同
-    const { AssetTree } = await import('../../../../versioning/src/tree.js');
-    const { materialize } = await import('../../../../versioning/src/layouts.js');
-    const t = AssetTree.open('script:demo', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
-    t.syncTruth([{ treePath: 'demo.sh', content: 'v1' }], 'sync: v1');
-    t.resetProjectionToTruth('claude-code');
-    t.commitProjection('claude-code', [{ treePath: 'demo.sh', content: 'v2-projection' }], 'set: edit');
-    // 投影目录与投影分支一致（扫描器不会误捕「外部改动」）
-    materialize(t, 'claude-code', env.proj);
-
-    const ctx = makeContext(env.cfg);
-    const res = await devforgeProjectionsCollector.collect(ctx);
-    const payload = res.assets[0].payload as { shortcut?: string; treeDrift?: Record<string, unknown> };
+    const t = await makeTree(env, 'v1', 'v2-projection');
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    expect(res.assets[0].payload).toMatchObject({ ref: 'script:demo', drifted: true });
+    expect(res.assets[0].tags).toContain('drifted');
+    const payload = res.assets[0].payload as { treeDrift?: Record<string, unknown> };
     expect(payload.treeDrift).toBeDefined();
     expect(payload.treeDrift!['claude-code']).toMatchObject({ ahead: 1, behind: 0, drifted: true });
-    expect(res.diagnostics.some((d) => d.message.includes('projection/claude-code'))).toBe(true);
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('projection/claude-code'))).toBe(true);
+    expect(t.tip('truth')).not.toBeNull();
     rmSync(env.root, { recursive: true, force: true });
   });
 });
@@ -105,13 +115,19 @@ describe('asset model v2: closure signals', () => {
     rmSync(env.root, { recursive: true, force: true });
   });
 
-  it('marks shared members in payload and warns about adopt impact for shared drift', async () => {
+  it('marks shared members in payload and warns about adopt impact when the tree reports drift', async () => {
     const env = mkMulti();
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const { materialize } = await import('../../../../versioning/src/layouts.js');
+    const t = AssetTree.open('autopilot:a', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
+    t.syncTruth([{ treePath: 'a.py', content: 'a\n' }, { treePath: 'helper.py', content: 'h\n' }], 'sync: v1');
+    t.resetProjectionToTruth('multica');
+    materialize(t, 'multica', env.projA);
     writeFileSync(join(env.projA, 'helper.py'), 'h-edited\n'); // a 投影改了共享件
     const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
     const helperAsset = res.assets.find((x) => (x.payload as { ref: string; truthSha256: string | null }).ref === 'autopilot:a' && (x.payload as { truthPath: string }).truthPath.endsWith('helper.py'));
     expect(helperAsset).toBeDefined();
-    expect(helperAsset!.payload).toMatchObject({ shared: true, usedBy: 2 });
+    expect(helperAsset!.payload).toMatchObject({ shared: true, usedBy: 2, drifted: true });
     expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('共享件') && d.message.includes('autopilot:b'))).toBe(true);
     rmSync(env.root, { recursive: true, force: true });
   });
@@ -206,15 +222,26 @@ describe('asset model v2: capture & stale chains', () => {
     rmSync(env.root, { recursive: true, force: true });
   });
 
-  it('shared-file change in truth marks the other shell drifted at next scan (adopt impact closes the loop)', async ()  => {
+  it('shared-file change in truth marks the other shell drifted at next scan (adopt impact closes the loop)', async () => {
     const env = mkTreeEnv();
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const { materialize } = await import('../../../../versioning/src/layouts.js');
+    // 两壳各自建树并物化（投影分支 = h-v1）
+    const ta = AssetTree.open('autopilot:a', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
+    ta.syncTruth([{ treePath: 'a.py', content: 'a-v1\n' }, { treePath: 'helper.py', content: 'h-v1\n' }], 'sync: v1');
+    ta.resetProjectionToTruth('multica');
+    materialize(ta, 'multica', env.projA);
+    const tb = AssetTree.open('autopilot:b', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
+    tb.syncTruth([{ treePath: 'helper.py', content: 'h-v1\n' }], 'sync: v1');
+    tb.resetProjectionToTruth('multica');
+    materialize(tb, 'multica', env.projB);
     // adopt 已把共享件 helper 推进真源（库 v2），b 壳投影还是 v1 → b 下次扫描必须报 drifted
     writeFileSync(join(env.devforge, 'autopilots', 'helper.py'), 'h-v2\n');
     const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
     const bAsset = res.assets.find((x) => (x.payload as { ref?: string; truthPath?: string }).ref === 'autopilot:b' && (x.payload as { truthPath?: string }).truthPath?.endsWith('helper.py'));
     expect(bAsset).toBeDefined();
-    expect((bAsset!.payload as { drifted: boolean }).drifted).toBe(true);
-    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('autopilot:b') && d.message.includes('不一致'))).toBe(true);
+    expect((bAsset!.payload as { drifted: boolean | null }).drifted).toBe(true);
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('autopilot:b') && d.message.includes('分叉') && d.message.includes('共享件'))).toBe(true);
     rmSync(env.root, { recursive: true, force: true });
   });
 });

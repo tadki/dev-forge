@@ -7,6 +7,8 @@
 
 ## 0. 纠正上一版
 
+模块边界与 owns 的核查基准见 [module-contracts.md](./module-contracts.md)。
+
 上一版把"真源"分成两套载体（assets 仓文件 / store JSON 记录），**这是错的**：
 - 现在 store 记录的 `asset.payload.content/instructions` 字段承载着内容型资产的真源内容，它其实是"底层文件"的一个特例——只是恰好躺在 store JSON 里；
 - 正确的模型只有**一个底层**：`assets/` 仓里的文件（脚本、JSON、Markdown、YAML…），资产 = 文件组合 + 声明；
