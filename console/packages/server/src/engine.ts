@@ -178,6 +178,8 @@ export class Engine {
     this.running = true;
     try {
       const ctx = makeContext(this.config);
+      // 类 1 影子采集：注入上一轮采集的平台落点资产（一轮滞后可接受；影子只增不改平台文件）
+      ctx.shadowAssets = () => this.state.assets;
       let state = await runCollectors(ctx, this.collectors);
       const registryDir = this.config.registryDir ?? join(this.config.devforge, 'console', 'registry.d');
       const loaded = await loadRegistryEntries(registryDir);
