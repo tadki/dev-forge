@@ -331,7 +331,7 @@ test('registry: store drift（库 vs 生产）adopt/push 双向 dry-run', async 
 test('registry: stats table + declared inventory', async ({ page }) => {
   await page.goto('/assets?tab=registry');
   await expect(page.getByText('统计表').first()).toBeVisible();
-  await expect(page.getByText('已声明清单').first()).toBeVisible();
+  await expect(page.getByText('已声明清单').filter({ visible: true }).first()).toBeVisible();
   await expect(page.locator('.table').getByText('hook-rule').first()).toBeVisible();
   await expect(page.locator('.table').getByText('revy-testing-skill-check').first()).toBeVisible(); // 已声明清单含规则
   await expect(page.getByText('未声明', { exact: false }).first()).toBeVisible(); // 统计表有未声明列
