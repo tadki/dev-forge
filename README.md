@@ -85,7 +85,7 @@ script mounts); implementation guide:
 - [docs/contract.md](docs/contract.md) — machine contracts entry (forge registry
   schema, `bin/forge` command surface, deferred domains).
 - [docs/runbook/README.md](docs/runbook/README.md) — task runbooks (console deploy,
-  grepai watcher, hybrid retrieval).
+  grepai watcher).
 - [docs/engineering/README.md](docs/engineering/README.md) — development guides
   (test lanes, run_all conventions, CI).
 - [docs/adr/](docs/adr/) — decision records; [docs/doc-maintenance.md](docs/doc-maintenance.md)

@@ -17,7 +17,7 @@
 | `_comment` | string | 资产模型 v2 的口径说明（唯一事实源即本文件注释 + 本文） |
 | `entries` | object | ref → entry 映射；ref 格式 `<kind>:<name>`（如 `adapter:hindsight-mcp-remote`） |
 
-entry 字段（实测 2026-12-18，11 条 entry）：
+entry 字段（实测 2026-12-18；hybrid sidecar 退役后现存 10 条）：
 
 | 字段 | 必填 | 类型 | 语义 |
 |---|---|---|---|
