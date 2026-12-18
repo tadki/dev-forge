@@ -1,4 +1,5 @@
-# 自建资产注册表 —— 声明即归属：匹配到的资产盖 provenance=first-party + meta（优先于采集器推断）
+# 自建文件注册表 —— 声明即归属：匹配到的记录盖 declared 戳 + meta（声明优先于扫描，ADR-0011；
+# 扫描器不带归属标签，declared 是唯一归属标签，未命中 = 未声明 = 外部）
 # 通用 meta 词汇表：owner / category / lifecycle(stable|experimental|deprecated) /
 #                   criticality(high|medium|low) / runtime(claude-code|multica|both|standalone) / docs / since / notes
 # platforms：声明该资产已应用到的平台（claude-code|multica）。不写 = 不参与平台对账（平台 → 本地 / 本地 → 平台）
@@ -14,19 +15,25 @@ entries:
     match: { idPrefix: "service:systemd-forge-console" }
     meta: { owner: jerry, category: infra, lifecycle: experimental, criticality: low, runtime: standalone, since: "2026-11-03" }
 
+  # 单文件条目（match.ids）= 手动 declare：个案精确认领，不参与平台对账（不写 platforms）
+  - id: svc-grepai-watch-seed
+    match: { ids: ["service:systemd-grepai-watch-seed.service"] }
+    meta: { owner: jerry, category: infra, lifecycle: stable, criticality: low, runtime: standalone }
+
+  - id: svc-multica-telegram-notifier
+    match: { ids: ["service:systemd-multica-telegram-notifier.service"] }
+    meta: { owner: jerry, category: infra, lifecycle: stable, criticality: medium, runtime: standalone }
+
+  - id: svc-toolchain-start-all
+    match: { ids: ["service:systemd-toolchain-start-all.service"] }
+    meta: { owner: jerry, category: infra, lifecycle: stable, criticality: medium, runtime: standalone }
+
   - id: devforge-hooks-engine
     # 平台归属不在此代盖（Owner 2026-11-18）：hook-rule 平台 = 自身 harness 声明；
     # hook-script 平台不自行设置，由使用链继承（derive 框架传递并集）
     # 拆库（2026-12-16）：钩子资产内容在 dev-forge-assets/hooks（匹配资产库根）
     match: { pathPrefix: "/home/jerry/tools/dev-forge/assets/hooks" }
     meta: { owner: atlas, category: governance, lifecycle: stable, criticality: high, runtime: claude-code, notes: "9 挂载点 → 统一引擎（settings.json hooks）" }
-
-  - id: devforge-hook-registrations
-    # 只认 devforge 统一入口的挂载点。hindsight 三钩（SessionStart/UserPromptSubmit/Stop →
-    # ~/.hindsight/coding-agents）是 Hindsight 平台自带旁挂，不算自建（Owner 2026-11-18）。
-    match: { idPrefix: "hook-registration:devforge:" }
-    platforms: [claude-code]
-    meta: { owner: atlas, category: governance, lifecycle: stable, criticality: high, runtime: claude-code }
 
   - id: kol-instructions
     match: { pathPrefix: "/mnt/d/GodotProjects/king-of-likes/CLAUDE.md" }
