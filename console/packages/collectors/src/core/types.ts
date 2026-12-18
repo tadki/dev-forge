@@ -23,6 +23,8 @@ export interface CollectContext {
   now: Date;
   /** 只读探测外部命令（multica CLI 等）— 测试时可注入假实现 */
   exec: (cmd: string, args: string[], timeoutMs: number) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+  /** 类 1 影子采集（devforge-shadow）用：上一轮采集的平台落点资产（缺省 = 空集） */
+  shadowAssets?: () => Asset[];
   diagnostics: Diagnostic[];
 }
 
