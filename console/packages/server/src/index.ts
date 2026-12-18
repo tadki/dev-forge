@@ -9,6 +9,7 @@ import { createRepoSyncAction, DEFAULT_START_TIMEOUT_MS, DEFAULT_STOP_TIMEOUT_MS
 import { executeReconcileAction } from './reconcile-action.js';
 import { executeAssetContentSave } from './asset-content-action.js';
 import { toggleHookRule as toggleHookRuleInFile } from './hook-rule-action.js';
+import { executeMigrate, migrateAuditDir } from './migrate-action.js';
 import { SSEBus } from './sse.js';
 
 const consoleRoot = join(import.meta.dirname, '..', '..', '..');
@@ -111,6 +112,8 @@ const handler = createHandler({
     if (result.status === 'ok') await engine.collectNow();
     return { status: result.status, ok: result.status === 'ok', output: result.output };
   },
+  migrateAction: (input) =>
+    executeMigrate(input, { state: engine.state, auditDir: migrateAuditDir(configRef.current.devforge), exec: (cmd, timeoutMs) => execCapture(cmd[0], cmd.slice(1), timeoutMs) }),
   storeRecords: () => engine.getStoreRecords(),
   projectionLinks: () => engine.getProjectionLinks(),
 });

@@ -25,8 +25,9 @@ live inside individual project repositories. It currently provides:
 - **Installer** — idempotent `bootstrap.sh` to wire the hooks into
   `~/.claude/settings.json`, `doctor.sh` for repeatable health checks, and
   `rollback.sh` to restore the previous registration.
-- **Launch sentinels** — a systemd service template + env-injected start script
-  for keeping daemons alive on a workstation.
+- **Launch sentinels** — systemd/launchd unit templates + env-injected start
+  scripts for keeping daemons alive on a workstation (now under
+  `assets/services/`).
 
 Design principles:
 
@@ -43,15 +44,14 @@ Design principles:
 
 | Directory | Purpose |
 |---|---|
-| `claude-hooks/` | The hooks runtime: `hook-wrapper.sh` → `dispatcher.sh` → `unified/` (engine + rules) → `scripts/` (business hooks + libs) |
+| `packages/engine/` | The hooks runtime: `hook-wrapper.sh` → `dispatcher.sh` → `unified/` (engine + rules) → `scripts/` (business hooks + libs) |
 | `bootstrap/` | `bootstrap.sh` / `doctor.sh` / `rollback.sh` / `registry-patch.js` + declarative registration manifest |
-| `adapters/` | Small, single-purpose adapters for specific external systems (kept intentionally non-generic) |
-| `autopilots/` | Patrol scripts + shared Python helpers + review-prompt builders/templates (`review-prompts/`); scan targets configured via `configs/` |
-| `launch/` | `toolchain-start.sh` + `systemd/toolchain-start-all.service`; managed grepai watcher templates: `systemd/grepai-watch-seed.service` (Linux), `launchd/com.litellm.grepai-watch-seed.plist` (Mac login-time), `macos/` (Mac boot-time system LaunchDaemons + installer) |
-| `toolchain/` | Toolchain daily static checker; `hybrid_search/` = local BM25+RRF sidecar over the grepai index |
-| `scripts/` | Repo working-branch reconciliation helper |
+| `platforms/` | Platform contracts (e.g. `codex/codex.yaml`) |
+| `console/` | forge-console: read-only monitoring console (collectors + server + web UI) |
+| `bin/` | `forge` — unified asset fetch interface (ref → truth in `assets/` → projection) |
 | `docs/` | Hooks implementation guide, usage rules, migration notes; `docs/archive/` for historical snapshots |
-| `tests/` | Shell suites + rule validator |
+| `tests/` | Shell suites + rule validator (hooks engine) |
+| `assets/` | Nested checkout of [dev-forge-assets](https://github.com/Popkit-Games/dev-forge-assets) — `adapters/`, `autopilots/`, `services/` (ex-`launch/`), `toolchain/`, `hooks/`, `docs/`, `tests/` live there now (gitignored here, not tracked by this repo) |
 
 ## Quick start
 
@@ -74,7 +74,7 @@ For a workstation setup with systemd, also write the environment file:
 
 ```bash
 bash bootstrap/bootstrap.sh --write-toolchain-env --target-repo-root /path/to/your/repo
-cp launch/systemd/toolchain-start-all.service ~/.config/systemd/user/
+cp assets/services/systemd/toolchain-start-all.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now toolchain-start-all
 ```
 
@@ -86,19 +86,19 @@ watches its four local projects, the Mac watches only `litellm-gateway`.
 
 ```bash
 # Linux (105): systemd --user, four local projects
-cp launch/systemd/grepai-watch-seed.service ~/.config/systemd/user/
+cp assets/services/systemd/grepai-watch-seed.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now grepai-watch-seed
 # systemctl --user needs XDG_RUNTIME_DIR (e.g. export XDG_RUNTIME_DIR=/run/user/$(id -u))
 
 # Mac (210): launchd, litellm-gateway only
-cp launch/launchd/com.litellm.grepai-watch-seed.plist ~/Library/LaunchAgents/
+cp assets/services/launchd/com.litellm.grepai-watch-seed.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.litellm.grepai-watch-seed.plist
 ```
 
 A *user* LaunchAgent only starts at GUI login, so on a FileVault Mac (no
 auto-login) the watcher would not run after a reboot. To start the Mac stack at
 boot — before any GUI login — use the system LaunchDaemons in
-[`launch/macos/`](launch/macos/README.md) (PostgreSQL@5435 + Ollama + the grepai
+[`assets/services/macos/`](assets/services/macos/README.md) (PostgreSQL@5435 + Ollama + the grepai
 watcher, all running as `jerry`).
 
 Both templates run `grepai watch` in the foreground (supervised by systemd /
@@ -110,7 +110,7 @@ full scan is never killed mid-flight.
 ### Hybrid retrieval: Dense + BM25 + RRF (CLI + MCP)
 
 grepai's built-in hybrid is ignored under `--workspace` (and its text channel is
-only substring matching), so `toolchain/hybrid_search/hybrid_search.py` builds a
+only substring matching), so `assets/toolchain/hybrid_search/hybrid_search.py` builds a
 local BM25 index over the same `chunks` corpus and fuses it with grepai's dense
 results via RRF (k=60). It is an on-demand CLI (no resident service); SQLite FTS5
 `trigram` gives Chinese substring matching without a word segmenter.
@@ -125,21 +125,21 @@ default (`--dense-timeout` to override); each result carries `dense_timed_out` s
 caller can tell when the dense leg was skipped/timed out.
 
 ```bash
-python3 toolchain/hybrid_search/hybrid_search.py index     # full build from chunks
-python3 toolchain/hybrid_search/hybrid_search.py sync      # incremental reconcile
-python3 toolchain/hybrid_search/hybrid_search.py stats     # index vs chunks coverage
-python3 toolchain/hybrid_search/hybrid_search.py search "宿主等待上限 击杀" --project godot-qa-toolkit --limit 10
-python3 toolchain/hybrid_search/hybrid_search.py search "timeout_pinned" --dense-only   # baseline
+python3 assets/toolchain/hybrid_search/hybrid_search.py index     # full build from chunks
+python3 assets/toolchain/hybrid_search/hybrid_search.py sync      # incremental reconcile
+python3 assets/toolchain/hybrid_search/hybrid_search.py stats     # index vs chunks coverage
+python3 assets/toolchain/hybrid_search/hybrid_search.py search "宿主等待上限 击杀" --project godot-qa-toolkit --limit 10
+python3 assets/toolchain/hybrid_search/hybrid_search.py search "timeout_pinned" --dense-only   # baseline
 ```
 
 Requires `psycopg2` (present on 105) or the `psql` binary; the corpus DSN is read
 from `~/.grepai/workspace.yaml` unless `--dsn` is passed.
 
-Offline smoke test (no DB/Ollama needed): `python3 toolchain/hybrid_search/smoke_test.py`.
+Offline smoke test (no DB/Ollama needed): `python3 assets/toolchain/hybrid_search/smoke_test.py`.
 
 #### MCP tool (agent entry)
 
-`toolchain/hybrid_search/hybrid_mcp.py` is a minimal stdio MCP server exposing a
+`assets/toolchain/hybrid_search/hybrid_mcp.py` is a minimal stdio MCP server exposing a
 `hybrid_search` tool (Dense+BM25+RRF; each result carries `dense_rank`, `bm25_rank`,
 `rrf_score`, `dense_timed_out`) alongside the existing `grepai_search`. Register it in `~/.claude.json`
 `mcpServers` — agent runtimes read that at session start and surface the tool as
@@ -148,7 +148,8 @@ Offline smoke test (no DB/Ollama needed): `python3 toolchain/hybrid_search/smoke
 ```json
 "hybrid": {
   "type": "stdio",
-  "command": ["python3", "/home/jerry/tools/dev-forge/toolchain/hybrid_search/hybrid_mcp.py"]
+  "command": "python3",
+  "args": ["/home/jerry/tools/dev-forge/assets/toolchain/hybrid_search/hybrid_mcp.py"]
 }
 ```
 
@@ -160,13 +161,13 @@ Offline smoke test (no DB/Ollama needed): `python3 toolchain/hybrid_search/smoke
 ~/.claude/settings.json   ── 9 hook points (absolute path into this checkout)
         │
         ▼
-claude-hooks/hook-wrapper.sh       audit log + forward
+packages/engine/hook-wrapper.sh       audit log + forward
         ▼
-claude-hooks/dispatcher.sh         route by alias (unknown alias → pass through)
+packages/engine/dispatcher.sh         route by alias (unknown alias → pass through)
         ▼
-claude-hooks/unified/unified-hook.sh
+packages/engine/unified/unified-hook.sh
         ▼
-claude-hooks/unified/engine.js     evaluates rules-v2.json + rules.d/*.json
+packages/engine/unified/engine.js     evaluates rules-v2.json + rules.d/*.json
         │                          mounts scripts/*.sh via run_script
         ▼
 hookSpecificOutput (deny / context / modify) → Claude Code
@@ -182,7 +183,7 @@ hookSpecificOutput (deny / context / modify) → Claude Code
 ```bash
 bash tests/run_all.sh                     # aggregate runner
 node --test tests/validator.test.mjs      # rules validator
-python3 -m pytest tests/autopilots/ -q    # autopilot suites
+python3 -m pytest assets/tests/autopilots/ -q    # autopilot suites（真源在 assets）
 ```
 
 ## Contributing
@@ -192,8 +193,8 @@ python3 -m pytest tests/autopilots/ -q    # autopilot suites
 - Hooks rules live in two non-overlapping lanes: `rules-v2.json` (engine-level)
   and `rules.d/runscript-mounts.json` (script mounts). See
   [dev-forge-assets/docs/hooks-implementation-guide.md](https://github.com/tadki/dev-forge-assets/blob/main/docs/hooks-implementation-guide.md).
-- `adapters/` tools are bound to specific external systems on purpose and are
-  exempt from generalization.
+- `assets/adapters/` tools are bound to specific external systems on purpose and
+  are exempt from generalization.
 
 ## License
 
