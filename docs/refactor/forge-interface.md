@@ -111,12 +111,15 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 10. [x] 事故与防线：e2e 非 git assetsRoot → adopt 误提交进母仓（已 rebase 剔除）→ adopt 守卫
     （assetsRoot 的 git toplevel 必须 === assetsRoot）+ e2e 真源独立 git 仓
 
-### 批 5 遗留（下轮）
+### 批 6（2026-12-18 凌晨，已完成，见后文合并记录）
 
-- [ ] forge CLI 完整树集成（bin/forge 仍用旧 projection-git 布局；`forge get ref@hash` 读版本树）
-- [ ] 类 1 平台落点（~/.claude/...）影子 git 投影（当前 versioning 只接类 2 投影区）
-- [ ] migrate 引擎接 /api/migrate/* HTTP 面 + Console 迁移向导页
-- [ ] 收编 UI（intake 已有 HTTP 面）
+- [x] migrate 引擎接 HTTP：POST /api/migrate/{plan,apply,rollback}（plan 只读 / apply confirm 门 + dryRun / rollback auditId）+ 7 用例
+- [x] Console 迁移向导页 /migrate + 收编页 /intake（Nav 入口；e2e 2 用例）
+- [x] forge CLI 树集成：`forge get ref@hash` 优先读版本树（回落旧投影线）+ `forge tree <ref>`；
+  tests/test_forge_cli_versioning.sh 4 用例（run_all 自动纳入）
+- [x] 类 1 影子 git 核心：`@forge/versioning` captureShadow（不移动平台文件；baseline/capture/dedup）
+- [~] 类 1 采集器接线（扫描平台落点 → captureShadow → projection/<p> 分支）留批 7
+- 本地闸口：单测 27/177/128/18/22/47 + e2e 29/29 + bash -n/shellcheck/validator 全绿
 
 ### 本地等价 CI 闸口（代替 171 runner）
 
