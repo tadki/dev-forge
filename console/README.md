@@ -100,6 +100,10 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 动作结果以 HTTP 200 + `{ok, output}` 返回；业务拒绝（如停用门、身份不匹配）为 `ok:false`，前端直接展示 output。鉴权、注册表和参数校验错误仍用相应非 2xx。UI 在「服务」页给可控行加 ■停止/▶启动/↻ 按钮（停 forge-console 自身有二次警告）。`FORGE_CONSOLE_DRY_ACTIONS=1` 时只回显命令不执行（E2E 用）。「注册表」页给 kind×自建/外部的统计表与自建资产全量清单，外部服务在服务页标 ◇ EXT。
 
+## 版本树（组合资产）
+
+资产页「版本树」标签（`/assets?tab=versions`）**只列 registry 组合**（`forge-registry.json` entries）——左右布局：左栏按 kind 分组的组合列表，右栏平台指针（truth / projection 指针状态、物化、捕获改动、采纳为真源、删除投影、同步真源）+ 历史树（提交、回拨）+ 成员闭包（各 rev 的 truth 指纹/一致性/共享）+ 漂移左右对照。**文件不建版本树**（文件层漂移在对账区）；非组合 id 的版本树详情 404。
+
 ## 平台对账（声明 × 实际 + 双向同步）
 
 资产页「注册表」标签（`/assets?tab=registry`）底部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账（非组合资产的差异视图 — 组合资产的版本差异在「版本树」标签），差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
@@ -129,7 +133,9 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 ## 平台适配（platforms.d）与平台页
 
-每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）；安全校验（路径白名单/备份/dry-run）仍在执行器代码。
+每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）。
+
+**平台适配器**（`collectors/src/platforms/{adapter,plan,executors}.ts`）：每平台一个 `PlatformAdapter { read, planWrite, planFileWrite }`（`getAdapter(id)`，注册表与 `DEFAULT_PLATFORMS` 锁步）——read 委托对应采集器；write 规划走 `plan.ts`（通道取 YAML 声明，command 模板与 YAML `write.cmd` 锁步）；写执行走共享原语 `executors.ts`（`writeFileWithBackup` / `runCommandWithContent` / `resolveContent` / `rewriteStoreRecord` / `trashStoreRecord`），四处调用方（reconcile-action / asset-content-action / intake-action / migrate apply）共用；安全编排（白名单、dry-run）留在各动作。
 
 资产页「平台」标签（`/assets?tab=platforms`）按平台归集实有资产（按 kind 分类，点行看清单），并展示每 kind 的读写契约；`GET /api/platforms` 返回同一视图（payload 不进 JSON），无声明命中的资产（如 `systemd://`）落「未适配」桶。
 
