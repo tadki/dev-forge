@@ -68,16 +68,6 @@
       ],
       "proj_rel": "toolchain/mcp_state_relocate"
     },
-    "toolchain:hybrid_search": {
-      "kind": "toolchain",
-      "name": "grepai hybrid 搜索 sidecar",
-      "truth_files": [
-        "toolchain/hybrid_search/hybrid_search.py",
-        "toolchain/hybrid_search/hybrid_mcp.py",
-        "toolchain/hybrid_search/smoke_test.py"
-      ],
-      "proj_rel": "toolchain/hybrid_search"
-    },
     "hook:declaration": {
       "kind": "hook",
       "name": "钩子声明集（rules + repos + manifest）",
