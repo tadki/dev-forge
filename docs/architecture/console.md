@@ -2,7 +2,7 @@
 
 > **源码边界**：`console/`（pnpm monorepo：`packages/{schema,collectors,server,versioning,migrate}`、`apps/web`、`collectors.d/`、`registry.d/`、`platforms.d/`、`state/`）
 > **关联契约**：[docs/contracts/console.md](../contracts/console.md)（forge-asset/1、API 面）；[versioning.md](../contracts/versioning.md)、[migrate.md](../contracts/migrate.md)、[forge-cli.md](../contracts/forge-cli.md)
-> **关联决策**：[ADR-0003](../adr/0003-forge-console-four-layer-plan.md)
+> **关联决策**：[ADR-0001](../adr/0001-forge-console-four-layer-plan.md)
 > **核对基准**：2026-12-18。本文只写此刻为真的结构，方案取舍见关联决策。
 
 ## 1. 职责边界
@@ -67,7 +67,7 @@ flowchart LR
 
 ## 5. 设计系统
 
-KOL 形制移植（Neo-Brutalism × 打字机档案 · 方案 E 紫调夜幕）：色板/字号/间距/阴影全部 tokens 化于 `apps/web/src/styles/tokens.css`（唯一色板源，禁散值 hex）；组件规格与布局气质见 [ADR-0003](../adr/0003-forge-console-four-layer-plan.md)。
+KOL 形制移植（Neo-Brutalism × 打字机档案 · 方案 E 紫调夜幕）：色板/字号/间距/阴影全部 tokens 化于 `apps/web/src/styles/tokens.css`（唯一色板源，禁散值 hex）；组件规格与布局气质见 [ADR-0001](../adr/0001-forge-console-four-layer-plan.md)。
 
 ## 6. 运行与部署
 

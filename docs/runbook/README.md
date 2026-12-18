@@ -4,9 +4,12 @@ This directory holds task-oriented operation guides: how to run a task end to en
 
 | Booklet | What it covers |
 |---|---|
-| [toolchain.md](toolchain.md) | grepai index watcher (systemd/launchd, split by machine) + hybrid retrieval CLI/MCP (Dense + BM25 + RRF) |
 | [`console/README.md`](../../console/README.md) | forge-console operations: build, local run, systemd deploy, LAN access, HMR dev mode (Chinese, component-local) |
 | root [`README.md`](../../README.md) | Install & quick start: `bootstrap/bootstrap.sh`, `doctor.sh`, `rollback.sh`, `bin/forge` entry tree |
+
+The grepai index watcher and the hybrid retrieval CLI/MCP are asset-library tooling
+(`assets/toolchain/hybrid_search/`, `assets/services/` — dev-forge-assets checkout);
+their usage docs belong to the asset repository. This booklet index only points at them.
 
 ## Conventions
 

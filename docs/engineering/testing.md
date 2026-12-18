@@ -34,6 +34,8 @@ bash tests/test_forge_registry_closure.sh
 
 ## 编写纪律
 
+**归属规则「测谁跟谁走」**：测引擎机制、规则 schema、框架契约的测试落本仓 `tests/`；测某条规则或某业务脚本实际行为的测试落资产库（引擎按 pin ref 作为外部工具安装）——不把资产测试留在框架仓。
+
 以下纪律对新增和修改的全部自动化测试生效（Owner 规则；根 `CLAUDE.md` 同款）：
 
 - **自包含**：每个脚本自带 `before_each` / `after_each` 还原其触达的全部全局状态（autoload 单例、`user://` 存档、场景树、临时目录），不得依赖其他脚本的执行顺序或残留状态。

@@ -1,6 +1,6 @@
 # dev-forge 文档索引
 
-本页是 dev-forge 仓库全部文档的入口：哪篇文档讲什么、归哪一类、按什么规范写。写或改文档之前先读[文档维护指引](doc-maintenance.md)；每一类的写作契约与格式模板在 `doc-specs/`。体系采用 gqt 分层文档标准，见 [ADR-0001](adr/0001-adopt-gqt-layered-doc-system.md)。
+本页是 dev-forge 仓库全部文档的入口：哪篇文档讲什么、归哪一类、按什么规范写。写或改文档之前先读[文档维护指引](doc-maintenance.md)；每一类的写作契约与格式模板在 `doc-specs/`。体系采用 gqt 分层文档标准，见 [ADR-0003](adr/0003-adopt-gqt-layered-doc-system.md)。
 
 ## 1. 按问题找文档
 
@@ -14,7 +14,6 @@
 | 跑某个任务，或排查报错 | [`docs/runbook/README.md`](runbook/README.md) 及其分册 |
 | 参与开发：跑测试、看 CI、加套件 | [`docs/engineering/README.md`](engineering/README.md) |
 | 查结构巡检的历史提报与条目状态 | [`docs/ledger/`](ledger/) |
-| 查历史设计稿与退役快照 | [`docs/archive/README.md`](archive/README.md) |
 | 写或改任何文档 | [`docs/doc-maintenance.md`](doc-maintenance.md)（维护的单一入口） |
 
 ## 2. 文档类别
@@ -31,7 +30,6 @@
 | 操作指南 | 任务怎么跑通、报错怎么排 | `docs/runbook/*.md` | 英文 | 单篇 ≤200 行且 ≤20KB | [runbook.md](doc-specs/runbook.md) |
 | 工程指南 | 怎么参与开发：测试、扩展、CI | `docs/engineering/*.md` | 中文 | 单篇 ≤300 行且 ≤30KB | [engineering-guide.md](doc-specs/engineering-guide.md) |
 | 接入模板 | 给接入方拷贝的骨架 | `docs/templates/*` | 中文说明 | 不设 | [adoption-template.md](doc-specs/adoption-template.md) |
-| 归档 | 不再演进的原件与退役快照 | `docs/archive/` | 不限 | 不设 | [archive.md](doc-specs/archive.md) |
 | 周期台账 | 巡检 autopilot 的按期落账 | `docs/ledger/<域>/YYYY-MM.md` | 中文 | 不设 | [ledger.md](doc-specs/ledger.md) |
 | 文档体系 | 类别、登记、维护方法 | `docs/README.md`、`docs/doc-maintenance.md`、`docs/doc-specs/` | 中文 | 索引 ≤200 行；指引 ≤450 行且 ≤40KB；规范单份 ≤150 行 | [meta.md](doc-specs/meta.md) |
 
@@ -73,16 +71,16 @@
 
 | 编号 | 标题 |
 |---|---|
-| [ADR-0001](adr/0001-adopt-gqt-layered-doc-system.md) | 采用 gqt 分层文档体系（十一类文档 + 唯一索引 + 维护指引） |
+| [ADR-0001](adr/0001-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进（裁决 2026-11-02，补录 2026-12-18） |
 | [ADR-0002](adr/0002-asset-model-v2-files-and-compositions.md) | 资产模型 v2：文件库 + 组合壳，文件不建版本树 |
-| [ADR-0003](adr/0003-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进 |
+| [ADR-0003](adr/0003-adopt-gqt-layered-doc-system.md) | 采用 gqt 分层文档体系（补录：初版为十一类含归档，ADR-0004 撤销归档后为十类） |
+| [ADR-0004](adr/0004-drop-archive-category.md) | 撤销「归档」类别——拆净即删，不设 docs/archive/ |
 
 ### 3.5 操作指南
 
 | 分册 | 讲什么 |
 |---|---|
 | [`runbook/README.md`](runbook/README.md) | runbook 索引、通用约定（服务活性判定、token 文件边界） |
-| [`runbook/toolchain.md`](runbook/toolchain.md) | grepai index watcher（systemd/launchd 分机部署）与 hybrid retrieval CLI/MCP |
 | [`console/README.md`](../console/README.md) | forge-console 运行手册（构建、部署、LAN 访问、HMR；中文，随组件走，此处指针） |
 
 ### 3.6 工程指南
@@ -97,15 +95,7 @@
 
 暂无。规范见 [adoption-template.md](doc-specs/adoption-template.md)；将来落 `docs/templates/`。新平台能力矩阵骨架现随代码走（见第 4 节）。
 
-### 3.8 归档
-
-按目录登记，逐件清单见 [`docs/archive/README.md`](archive/README.md)。
-
-| 位置 | 讲什么 |
-|---|---|
-| [`docs/archive/`](archive/README.md) | 登记表 + 六份历史件（cutover、migration-plan、ci-setup-report、toolchain-history-incident、baseline-20261216、inventory-20261216）；退役代码快照与拆净原件已经 Owner 批准删除（登记表留有注记） |
-
-### 3.9 周期台账
+### 3.8 周期台账
 
 | 位置 | 讲什么 |
 |---|---|
@@ -113,13 +103,13 @@
 | 资产库 `assets/autopilots/review-prompts/architecture/ledger/` | 架构日检台账（assets 树内；与本页互指，统一落点待 Owner 裁决，台账条目 `ba6c350ed1`） |
 | 资产库 `assets/autopilots/review-prompts/toolchain/ledger/` | 工具链周检台账（assets 树内；与本页互指，同上） |
 
-### 3.10 文档体系
+### 3.9 文档体系
 
 | 文档 | 讲什么 |
 |---|---|
 | [`docs/README.md`](README.md) | 本索引 |
 | [`docs/doc-maintenance.md`](doc-maintenance.md) | 文档维护指引：维护者入口表、短路径、全流程六步、耦合检查、自检、交付、例行维护 |
-| `docs/doc-specs/*.md` | 通用写作契约一份，类别规范十一份；入口 [\_common.md](doc-specs/_common.md) |
+| `docs/doc-specs/*.md` | 通用写作契约一份，类别规范十份；入口 [\_common.md](doc-specs/_common.md) |
 
 ## 4. 不属于本文档体系的文本资产
 

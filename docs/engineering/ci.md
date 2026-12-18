@@ -15,6 +15,22 @@
 - `lint`、`engine-tests` 是必需检查（合并远端 main 的门槛，见根 `CLAUDE.md`）；`console` 同 workflow 运行。
 - 本地改动直接 commit 当前分支（含本地 main）；进远端 main 须经 PR，只允许 merge commit，禁止 force-push 与自行合并。
 
+## 仓库端配置（GitHub 实测生效值）
+
+2026-12-10 四仓规则切换（SEE-1725）后的现行仓库设置：
+
+| 项 | 生效值 |
+|---|---|
+| 合并方式 | 仅 merge commit：`allow_merge_commit=true`、`allow_rebase_merge=false`、squash 关闭 |
+| `delete_branch_on_merge` | `true` |
+| main 必需检查 | `["engine-tests","lint"]`（check 名必须与实跑 job 名一致；新增或改名 job 时同一提交更新，否则卡合并） |
+| main 要求 PR | `true`（0 approvals） |
+| force-push / 分支删除 | 服务端均禁止 |
+| `enforce_admins` | `false`（仅 branch protection 层；main ruleset 无 bypass actor，不能据此直推 main） |
+| 线性历史 | ruleset 不要求（merge commit 语义） |
+
+改动这些设置走 GitHub API / 网页（Owner 权限）；改动后同一提交更新本表与根 `CLAUDE.md` 的合并约定。
+
 ## draft PR 省量（SEE-1736 §SPEC-030）
 
 三个 job 全部带同一开关：

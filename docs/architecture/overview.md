@@ -2,7 +2,7 @@
 
 > **源码边界**：`packages/engine/`、`bin/forge`、`bootstrap/`、`console/`、`platforms/`、`tests/`、`.githooks/`
 > **关联契约**：[docs/contract.md](../contract.md)
-> **关联决策**：[ADR-0001](../adr/0001-adopt-gqt-layered-doc-system.md)（文档体系）；[ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)（资产模型）；[ADR-0003](../adr/0003-forge-console-four-layer-plan.md)（console 方案）
+> **关联决策**：[ADR-0003](../adr/0003-adopt-gqt-layered-doc-system.md)（文档体系）；[ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)（资产模型）；[ADR-0001](../adr/0001-forge-console-four-layer-plan.md)（console 方案）
 > **核对基准**：2026-12-18，main `0ffe8a4`。本文只写此刻为真的结构，取舍与沿革见关联决策。
 
 ## 1. 职责边界

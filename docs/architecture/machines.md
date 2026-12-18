@@ -6,6 +6,15 @@
 
 ## 1. 原则
 
+```mermaid
+flowchart LR
+  manifest["资产 manifest.yaml<br/>scope.machines / 逻辑引用"] --> resolve["单一解析点<br/>console.config.yaml（ctx.paths）"]
+  profile["机器 profile 文件<br/>（未实现，只留口子）"] -.-> resolve
+  resolve --> consumers["采集器 / migrate / 安装器"]
+```
+
+读图：本机路径只出现在机器本地配置层；资产与平台契约一律写逻辑引用，由解析点落地。
+
 1. **资产库是单一真源，机器之间不要求同步**：每台机器各自检出 dev-forge 与 dev-forge-assets（或共享真源库的另一份载体），框架不假设机器之间有网络同步。
 2. **资产 manifest / 平台契约不写本机绝对路径**：使用逻辑引用（`<assetRoot>`、`<devforge>` 等），由机器 profile 解析。
 3. **每台机器一套配法**（profile）：本机有哪些检出、启哪些平台适配器/采集器、跑哪些服务，全部在 profile 里声明；同一份资产在不同机器上可以投影不同子集。
@@ -50,6 +59,22 @@ Popkit-Games org Actions 配额耗尽后，assets 与 KOL 两仓的 CI 落到 17
 
 - PR 保护：classic protection required contexts 随 workflow job 名走（`assets-ci`/`ruff`）；org ruleset（id 29778421）已加 RepositoryRole(5) `bypass_mode: always`。
 - 「跑完就睡」唤醒器：Owner 2026-12-18 裁决暂缓（171 关机期间不决）；当前 runner 常驻（`instanceIdleTimeout=-1`）。
+
+### 本机 105（WSL2 Ubuntu）现役服务（2026-12-16 实测）
+
+| 单元 | 级别 |
+|---|---|
+| `forge-console.service` | user |
+| `forge-console-dev.service` | user（HMR 开发模式，:5173） |
+| `grepai-watch-seed.service` | user |
+| `multica-telegram-notifier.service` | user |
+| `toolchain-start-all.service` | system |
+
+```bash
+# 服务活性复核
+systemctl --user is-active forge-console forge-console-dev grepai-watch-seed multica-telegram-notifier
+systemctl is-active toolchain-start-all
+```
 
 ## 5. 已知限制
 

@@ -44,6 +44,28 @@ dev-forge 是**跨 Harness 的资产管理与迁移框架**：
 
 ## 5. 仓库布局（现状）
 
+```mermaid
+flowchart LR
+  subgraph fw["dev-forge（框架仓，本仓跟踪）"]
+    bootstrap["bootstrap/<br/>渲染注册"]
+    engine["packages/engine"]
+    forge["bin/forge + forge-registry.json"]
+    console["console/"]
+  end
+  settings["~/.claude/settings.json<br/>11 挂载点（绝对路径注册）"]
+  subgraph assets["dev-forge-assets（assets/ 嵌套检出，独立 git 仓）"]
+    hooks["hooks/（规则 + 业务脚本）"]
+    rest["autopilots/ adapters/ services/ …"]
+  end
+  bootstrap --> settings
+  settings --> engine
+  engine -- "engine-paths.json 声明根" --> hooks
+  forge -- "truth_files 闭包" --> rest
+  console -- "采集 / 对账 / 版本树" --> assets
+```
+
+读图：框架对资产库的全部接触都经声明根（`engine-paths.json`、`forge-registry.json`、`console.config.yaml assetRoot`），无未声明路径依赖；安装器把引擎挂载点以绝对路径渲染进宿主 settings。
+
 ```
 dev-forge/（框架仓，本仓）
 ├─ packages/
@@ -69,7 +91,7 @@ dev-forge-assets/（资产库，检出在本仓 assets/，外层 gitignore，独
 └─ docs/              # hooks 指南、autopilots.md
 ```
 
-- 资产目录 `manifest.yaml` 最小字段：`id / kind / owner / lifecycle / criticality / platforms / requires`；可选 `scope: { machines: [...] }`、`dependsOn`。
+- 资产目录结构规范与 `manifest.yaml` 契约的真源在资产库（dev-forge-assets）；框架消费面摘要：manifest 最小字段 `id / kind / owner / lifecycle / criticality / platforms / requires`，可选 `scope: { machines: [...] }`、`dependsOn`。
 - 资产库检出在 `assets/`：外层 `.gitignore` 忽略（不跟踪、不 submodule、不钉 SHA）；逻辑两仓，物理收纳一处。
 
 ## 6. 钩子「架构 / 内容」分离（现行机制）
