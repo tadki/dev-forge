@@ -89,7 +89,7 @@
 | 服务动作 | `POST /api/services/actions`（confirm 门） |
 | 规则开关 | `POST /api/hooks/rules/toggle` |
 | 兜底推送 | `POST /api/custom/assets` |
-| 版本树 | `/api/versioning/assets/:id/…`（见 [versioning.md](versioning.md)） |
+| 版本树 | `/api/versioning/assets`（清单只列 registry 组合）、`/api/versioning/assets/:id/…`（见 [versioning.md](versioning.md)） |
 | 迁移 | `POST /api/migrate/{plan,apply,rollback}`（见 [migrate.md](migrate.md)） |
 | 收编 | `GET /api/intake/candidates`、`POST /api/intake/confirm`（见 [migrate.md](migrate.md)） |
 | forge | `/api/forge/assets/:ref[/history|/versions]`、`POST …/sync`、`POST …/adopt`（见 [forge-cli.md](forge-cli.md)） |

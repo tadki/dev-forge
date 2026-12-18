@@ -102,7 +102,7 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 ## 平台对账（声明 × 实际 + 双向同步）
 
-资产页「版本树」标签（`/assets?tab=versions`）顶部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账，差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
+资产页「注册表」标签（`/assets?tab=registry`）底部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账（非组合资产的差异视图 — 组合资产的版本差异在「版本树」标签），差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
 
 **声明**：`registry.d/*.yaml` entry 增加 `platforms: [claude-code, multica]`（不写 = 不参与归属对账），盖戳到资产 `payload.registry.declaredPlatforms`；资产的 `platforms` 保持采集实际值。
 
@@ -122,6 +122,10 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 - `FORGE_CONSOLE_DRY_ACTIONS=1` 时只回显计划不落盘（E2E 用）；沙箱 `ReadWritePaths` 只放行 registry.d、~/.claude、~/multica_workspaces 与项目根（见 deploy/forge-console.service）。
 
 **API**：`GET /api/reconcile`（报告与每条的 actions/steps 预览）；`POST /api/reconcile/actions` `{key, actionId, confirm:true}` → `{ok, output}`（缺 confirm 400、动作不可执行 400、项已变化 409、执行失败 200 + `ok:false`）。每次 collect 后报告入 `state.reconcile`，warn 诊断（前缀 `[reconcile]`）进 Overview 诊断尾部，`/api/overview` 附 `reconcile` 计数。
+
+## 文件切片（扫描器扫出来的文件并集）
+
+资产页「文件」标签（`/assets?tab=files`）列出所有扫描器扫出来的文件（底层文件层，不是资产）：按采集器分组（`claude-global` / `multica` / `devforge-*` …），可按 自建已声明 / 未声明 / 外部 过滤与搜索；行上显示 path、kind、平台与 自建/未声明/外部 徽标。声明（registry.d）只盖在文件上，组合（registry entry）才是资产。
 
 ## 平台适配（platforms.d）与平台页
 
