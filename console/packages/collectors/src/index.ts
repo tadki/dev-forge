@@ -69,6 +69,15 @@ export type {
 export { getAdapter, registeredAdapters, manualApplyNote } from './platforms/adapter.js';
 export type { PlatformAdapter, PlanWriteOpts, WritePlan, WriteChannelTarget, AdapterWriteStep, AdapterContentRef } from './platforms/adapter.js';
 export { planWrite, planFileWrite, defaultContentField } from './platforms/plan.js';
+export {
+  clipOutput,
+  writeFileWithBackup,
+  resolveContent,
+  runCommandWithContent,
+  rewriteStoreRecord,
+  trashStoreRecord,
+} from './platforms/executors.js';
+export type { CommandDeps, CommandOutcome } from './platforms/executors.js';
 export { MULTICA_PREFIX_MARK, extractAgentInstructions, spliceAgentInstructions } from './platforms/multica/multica.js';
 export { buildReconcileReport, reconcileDiagnostics } from './scan/reconcile.js';
 export { buildIntakeCandidates, confirmIntake, appendDeclaration } from './scan/intake.js';
