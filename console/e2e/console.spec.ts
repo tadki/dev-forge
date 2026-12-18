@@ -57,6 +57,7 @@ test('nav: all pages render with header', async ({ page }) => {
     ['/assets', '资产'],
     ['/assets?tab=platforms', '平台'],
     ['/assets?tab=registry', '注册表'],
+    ['/assets?tab=files', '文件'],
   ];
   for (const [route, head] of routes) {
     await page.goto(route);
@@ -334,6 +335,19 @@ test('registry: stats table + first-party inventory', async ({ page }) => {
   await expect(page.locator('.table').getByText('hook-rule').first()).toBeVisible();
   await expect(page.locator('.table').getByText('revy-testing-skill-check').first()).toBeVisible(); // 自建清单含规则
   await expect(page.locator('.table').getByText('EXT', { exact: false }).first()).toBeVisible(); // 统计表有外部列
+});
+
+test('files: all scanner-produced files union grouped by collector, with declared/third filters', async ({ page }) => {
+  await page.goto('/assets?tab=files');
+  await expect(page.locator('.page-head h2')).toContainText('文件');
+  // 采集器分组标题存在（multica 采集器）
+  await expect(page.locator('.mono', { hasText: 'multica' }).first()).toBeVisible();
+  // 行上有自建/外部/未声明徽标之一
+  await expect(page.locator('.badge', { hasText: /自建|未声明|外部/ }).first()).toBeVisible();
+  // 过滤按钮存在
+  await expect(page.getByRole('button', { name: /自建已声明/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /未声明/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /外部/ })).toBeVisible();
 });
 
 test('services: EXT badge on third-party, toggle only on first-party user units', async ({ page }) => {

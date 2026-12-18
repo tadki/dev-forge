@@ -6,6 +6,7 @@ import { assetTabFromSearch, ASSET_TABS, type AssetTab } from './assets-view';
 import { VersionTreePage } from './VersionTree';
 import { PlatformsPage } from './Platforms';
 import { RegistryPage } from './Registry';
+import { FilesPage } from './Files';
 
 function tabCount(tab: AssetTab, platforms?: PlatformsView): string {
   if (!platforms) return '';
@@ -18,6 +19,7 @@ function tabCount(tab: AssetTab, platforms?: PlatformsView): string {
  *  - 版本树（按资产版本看：truth/指针/历史/漂移 + 平台对账左右对照）
  *  - 平台（按平台看：契约 + 该平台资产 + 未归类）
  *  - 注册表（看登记情况：自建/外部统计 + 注册管理 + 自建清单）
+ *  - 文件（所有扫描器扫出来的文件并集：底层文件层，不是资产）
  */
 export function AssetsPage() {
   const [params, setParams] = useSearchParams();
@@ -49,6 +51,7 @@ export function AssetsPage() {
       {tab === 'versions' && <VersionTreePage />}
       {tab === 'platforms' && <PlatformsPage />}
       {tab === 'registry' && <RegistryPage />}
+      {tab === 'files' && <FilesPage />}
     </div>
   );
 }

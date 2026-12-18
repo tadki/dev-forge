@@ -15,6 +15,6 @@ describe('assetTabFromSearch', () => {
   });
 
   it('exposes exactly the three asset slices in nav order', () => {
-    expect(ASSET_TABS.map((t) => t.id)).toEqual(['versions', 'platforms', 'registry']);
+    expect(ASSET_TABS.map((t) => t.id)).toEqual(['versions', 'platforms', 'registry', 'files']);
   });
 });
