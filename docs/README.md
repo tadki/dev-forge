@@ -81,6 +81,7 @@
 | [ADR-0008](adr/0008-segments-file-wrapping.md) | 非文件资产包装成文件（segments / kindFileShape） |
 | [ADR-0009](adr/0009-three-dimension-model.md) | 三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线 |
 | [ADR-0010](adr/0010-reconcile-versioning-unified-base.md) | 对账与版本管理统一基座——Git 为核心，杜绝重复对比/重复写入 |
+| [ADR-0011](adr/0011-provenance-retirement-declared-only.md) | provenance 退役——声明唯一归属，扫描纯化为观测，段改动走清单+通道 |
 
 ### 3.5 操作指南
 
