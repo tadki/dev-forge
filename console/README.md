@@ -80,7 +80,7 @@ token 按 origin 存 localStorage：`localhost:5173` 与 `192.168.1.105:5173` �
 每个资产除基础信封（kind/attach/provenance/owner/tags/source 溯源）外，还有一套**通用 meta 词汇表**：
 `owner` / `category` / `lifecycle(stable|experimental|deprecated)` / `criticality(high|medium|low)` / `runtime(claude-code|multica|both|standalone)` / `docs` / `since` / `notes`。
 
-**声明即归属**：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix}` 声明我们的资产并写 meta；引擎采集后统一盖戳（覆盖采集器对 provenance 的推断）。声明没命中 → 「未匹配声明」；自建但没声明 → 「未登记」。注册表页的「注册管理」区做覆盖核对，服务页等处在 name 上给自建资产标 ◆ 自建（外部 ◇ EXT）。
+**声明即归属**：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix}` 声明我们的资产并写 meta；引擎采集后统一盖戳（覆盖采集器对 provenance 的推断）。声明没命中 → 「未匹配声明」；自建但没声明 → 「未登记」。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给自建资产标 ◆ 自建（外部 ◇ EXT）。
 
 ```yaml
 entries:
@@ -102,7 +102,7 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 ## 平台对账（声明 × 实际 + 双向同步）
 
-注册表页「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账，差异逐条 warning 并可选择方向同步（**写操作逐次确认**）。
+资产页「版本树」标签（`/assets?tab=versions`）顶部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账，差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
 
 **声明**：`registry.d/*.yaml` entry 增加 `platforms: [claude-code, multica]`（不写 = 不参与归属对账），盖戳到资产 `payload.registry.declaredPlatforms`；资产的 `platforms` 保持采集实际值。
 
@@ -127,7 +127,7 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）；安全校验（路径白名单/备份/dry-run）仍在执行器代码。
 
-平台页（`/platforms`）按平台归集实有资产（按 kind 分类，点行看清单），并展示每 kind 的读写契约；`GET /api/platforms` 返回同一视图（payload 不进 JSON），无声明命中的资产（如 `systemd://`）落「未适配」桶。
+资产页「平台」标签（`/assets?tab=platforms`）按平台归集实有资产（按 kind 分类，点行看清单），并展示每 kind 的读写契约；`GET /api/platforms` 返回同一视图（payload 不进 JSON），无声明命中的资产（如 `systemd://`）落「未适配」桶。
 
 **新增平台四步**（如 OpenCode）：① `packages/schema/src/schema.ts` 的 `PLATFORM_IDS` 加 id（registry.d 声明枚举放行）；② 复制一份 `platforms.d/<id>.yaml` 声明 match + 逐 kind read/write，并同步 `platforms.ts` 的 `DEFAULT_PLATFORMS`（锁步单测兜底）；③ 写采集器，发出以 `match.pathPrefix` 开头的 `source.path`；④ 完成——平台页与 `/api/platforms` 自动渲染，对账 adopt/push 自动按声明执行。
 

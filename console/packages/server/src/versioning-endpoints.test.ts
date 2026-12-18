@@ -361,3 +361,67 @@ describe('versioning HTTP: adopt repo-topology guard', () => {
     rmSync(root, { recursive: true, force: true });
   });
 });
+
+describe('versioning HTTP: list = registry ∪ treeRoot shadow trees', () => {
+  it('lists collected assets whose trees live in treeRoot (non-registry) and skips unknown tree dirs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ver-list-'));
+    const devforge = join(dir, 'devforge');
+    mkdirSync(join(devforge, 'assets'), { recursive: true });
+    writeFileSync(join(devforge, 'assets', 'demo.sh'), 'v1\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({ entries: { 'script:demo': { kind: 'script', name: 'demo', truth_files: ['demo.sh'], proj_rel: 'scripts/demo', platforms: ['multica'], primary_platform: 'multica' } } })
+    );
+    const treeRoot = join(dir, 'home', '.local', 'share', 'dev-forge', 'versioning');
+    // 影子树的目录名 = sanitize(assetId)：'skill:user-recall' → 'skill_user-recall'
+    const { AssetTree } = await import('@forge/versioning');
+    const deps = { treeRoot };
+    const shadow = AssetTree.open('skill:user-recall', deps);
+    shadow.syncTruth([{ treePath: 'SKILL.md', content: 'hi\n' }], 'sync: from store skill:user-recall');
+    shadow.commitProjection('claude-code', [{ treePath: 'SKILL.md', content: 'hi\n' }], 'base');
+    // 无对应采集资产的孤儿树目录 → 不列
+    AssetTree.open('hook:ghost', deps).syncTruth([{ treePath: 'a', content: 'x' }], 'sync');
+
+    const state: RegistryState = {
+      assets: [{ id: 'skill:user-recall' } as never],
+      relations: [],
+      diagnostics: [],
+      collectorStatus: [],
+      lastCollectedAt: '',
+    };
+    const handler = createHandler({
+      getState: () => state,
+      token: null,
+      sse: new SSEBus(),
+      workspaces: () => [],
+      pushAssets: () => undefined,
+      platforms: () => [],
+      registryEntries: () => [],
+      serviceAction: async () => ({ ok: true, output: '' }),
+      getReconcileReport: () => ({ generatedAt: '', items: [], summary: { missing: 0, undeclared: 0, drift: 0, store: 0, patch: 0, uncovered: 0, total: 0 } }),
+      reconcileAction: async () => ({ status: 'gone', ok: false, output: '' }),
+      saveAssetContent: async () => ({ status: 'invalid', ok: false, output: '' }),
+      toggleHookRule: async () => ({ status: 'invalid', ok: false, output: '' }),
+      storeRecords: () => new Map(),
+      projectionLinks: () => [],
+      forgeDeps: () => ({ devforgeRoot: devforge, home: join(dir, 'home') }),
+      versioningDeps: () => ({ devforgeRoot: devforge, home: join(dir, 'home'), versioningDeps: { treeRoot } }),
+    });
+    const srv = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const b = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+    const list = (await (await fetch(`${b}/api/versioning/assets`)).json()) as { assets: Array<{ assetId: string; kind: string; declaredPlatforms: string[] }> };
+    expect(list.assets.map((a) => a.assetId)).toEqual(['script:demo', 'skill:user-recall']);
+    const shadowRow = list.assets.find((a) => a.assetId === 'skill:user-recall')!;
+    expect(shadowRow.kind).toBe('skill');
+    const ov = (await (await fetch(`${b}/api/versioning/assets/${encodeURIComponent('skill:user-recall')}`)).json()) as {
+      shadowOnly: boolean;
+      overview: { pointers: Array<{ platform: string; hash: string | null }> };
+    };
+    expect(ov.shadowOnly).toBe(true);
+    expect(ov.overview.pointers.map((p) => p.platform)).toEqual(['claude-code']);
+    expect(ov.overview.pointers[0].hash).toBeTruthy();
+    srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

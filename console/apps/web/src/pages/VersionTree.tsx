@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { apiGet, apiPost } from '../api';
-import { Badge, ConfirmCard, Panel, SectionHeader } from '../components/ui';
+import { Badge, ConfirmCard, Panel, SectionHeader, SplitDiff } from '../components/ui';
+import { ReconcilePanel } from './reconcile-panel';
 import { buildTreeRows, diffLines, memberRows, pointerSummary, type VAssetDetail } from './version-tree';
 
 interface VAssetList {
   assets: Array<{ assetId: string; kind: string; name: string; declaredPlatforms: string[]; truthFiles: string[] }>;
 }
 
-/** 资产版本树页：资产列表 × 平台指针 × 历史树 + 操作（同步真源/物化/捕获/回拨/采纳/删指针） */
+/** 资产版本树切片（资产页默认标签）：资产 × 平台指针 × 历史树 + 平台对账区（左右对照 diff 迁自注册表页） */
 export function VersionTreePage() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
@@ -47,12 +48,7 @@ export function VersionTreePage() {
 
   return (
     <div>
-      <div className="page-head">
-        <div>
-          <h1>版本树</h1>
-          <div className="sub tagline">VERSION TREE · 真源 = master · 投影 = 分支 · 每个声明平台一个指针</div>
-        </div>
-      </div>
+      <ReconcilePanel />
 
       <SectionHeader no="01" title="资产" en="ASSETS" />
       <Panel>
@@ -65,6 +61,7 @@ export function VersionTreePage() {
                 setSelected(a.assetId);
                 setNotice(null);
               }}
+              title={`kind ${a.kind} · 平台 ${a.declaredPlatforms.join(', ') || '—'}`}
             >
               {a.assetId}
             </button>
@@ -200,10 +197,10 @@ export function VersionTreePage() {
             )}
             {d.diff && (
               <>
-                <div className="dim mt" style={{ fontSize: 'var(--fs-label)' }}>漂移 diff（truth → 漂移投影）</div>
-                <pre className="mono" style={{ fontSize: 'var(--fs-label)', overflow: 'auto', maxHeight: 220 }}>
-                  {diffLines(d.diff).join('\n')}
-                </pre>
+                <div className="dim mt" style={{ fontSize: 'var(--fs-label)' }}>漂移左右对照（truth 库基线 ↔ 漂移投影）</div>
+                <div style={{ maxHeight: 320, overflow: 'auto', border: '1px dashed var(--khaki)' }}>
+                  <SplitDiff lines={diffLines(d.diff)} leftLabel="库基线 truth" rightLabel="漂移投影" />
+                </div>
               </>
             )}
           </Panel>

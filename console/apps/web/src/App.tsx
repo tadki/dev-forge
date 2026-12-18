@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { TopBar } from './shell/TopBar';
 import { Nav } from './shell/Nav';
@@ -16,10 +16,8 @@ import { ServicesPage } from './pages/Services';
 import { AutopilotsPage } from './pages/Autopilots';
 import { GraphPage } from './pages/Graph';
 import { CustomPage } from './pages/Custom';
-import { RegistryPage } from './pages/Registry';
-import { PlatformsPage } from './pages/Platforms';
 import { EffectivePage } from './pages/Effective';
-import { VersionTreePage } from './pages/VersionTree';
+import { AssetsPage } from './pages/Assets';
 import { MigratePage } from './pages/Migrate';
 import { IntakePage } from './pages/Intake';
 
@@ -101,10 +99,12 @@ function Shell() {
             <Route path="/autopilots" element={<AutopilotsPage ctx={ctx} />} />
             <Route path="/graph" element={<GraphPage ctx={ctx} />} />
             <Route path="/custom" element={<CustomPage ctx={ctx} />} />
-            <Route path="/registry" element={<RegistryPage ctx={ctx} />} />
-            <Route path="/platforms" element={<PlatformsPage ctx={ctx} />} />
             <Route path="/effective" element={<EffectivePage ctx={ctx} />} />
-            <Route path="/versions" element={<VersionTreePage />} />
+            {/* 资产三视图（版本树/平台/注册表）收在 /assets?tab=；旧路由重定向保留书签 */}
+            <Route path="/assets" element={<AssetsPage />} />
+            <Route path="/versions" element={<Navigate to="/assets?tab=versions" replace />} />
+            <Route path="/platforms" element={<Navigate to="/assets?tab=platforms" replace />} />
+            <Route path="/registry" element={<Navigate to="/assets?tab=registry" replace />} />
             <Route path="/migrate" element={<MigratePage />} />
             <Route path="/intake" element={<IntakePage />} />
           </Routes>

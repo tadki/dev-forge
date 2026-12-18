@@ -2,7 +2,7 @@
 // 本层只做仲裁动作（confirm 门）与库基线同步；纯树操作归 @forge/versioning。
 // 端点：GET /api/versioning/assets（列表）/ GET /api/versioning/assets/:assetId（总览+历史+diff）/
 //       POST :assetId/sync-truth | materialize | capture | replay | adopt-truth | delete-pointer（均 confirm 门）
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -30,6 +30,8 @@ export interface VersioningEnv {
   /** forge ref 注册表路径；缺省 <devforge>/forge-registry.json */
   forgeRegistry?: string;
   versioningDeps: VersioningDeps;
+  /** 采集到的资产 id 全集（版本树清单 = registry ∪ treeRoot 下按这些 id 命中的树；缺省只列 registry） */
+  knownAssetIds?: () => string[];
 }
 
 export interface VersioningEndpointsDeps {
@@ -95,35 +97,105 @@ export interface VersioningAssetView {
   projRel: string | null;
 }
 
+function sanitizeTreeId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+/**
+ * 版本树资产清单：注册表（forge-registry.json）是核心组合资产（truth_files 闭包）的显式清单；
+ * 其余采集资产（skill/agent/hook-registration/...）的版本树由影子/投影采集器按资产 id 建在 treeRoot 下
+ * （目录名 = sanitize(assetId)）。清单 = registry ∪ versioningRoot 下的树，按采集资产 id 还原真实 id。
+ */
 export function listVersioningAssets(env: VersioningEnv): VersioningAssetView[] {
   const reg = registryOf(env);
-  return Object.entries(reg)
-    .map(([assetId, e]) => ({
-      assetId,
-      kind: e.kind ?? 'unknown',
-      name: e.name ?? assetId,
-      declaredPlatforms: declaredPlatforms(e),
-      truthFiles: e.truth_files ?? [],
-      projRel: e.proj_rel ?? null,
-    }))
-    .sort((a, b) => a.assetId.localeCompare(b.assetId));
+  const knownIds = new Set<string>(Object.keys(reg));
+  const treeDir = env.versioningDeps.treeRoot;
+  const treeDirs = existsSync(treeDir)
+    ? new Set(
+        readdirSync(treeDir)
+          .filter((n) => n.endsWith('.git'))
+          .map((n) => n.slice(0, -4))
+      )
+    : new Set<string>();
+
+  const fromRegistry = Object.entries(reg).map(([assetId, e]) => ({
+    assetId,
+    kind: e.kind ?? 'unknown',
+    name: e.name ?? assetId,
+    declaredPlatforms: declaredPlatforms(e),
+    truthFiles: e.truth_files ?? [],
+    projRel: e.proj_rel ?? null,
+  }));
+
+  const extra = new Map<string, VersioningAssetView>();
+  for (const id of env.knownAssetIds?.() ?? []) {
+    const san = sanitizeTreeId(id);
+    if (knownIds.has(id) || !treeDirs.has(san)) continue;
+    const entry = reg[id];
+    extra.set(id, {
+      assetId: id,
+      kind: entry?.kind ?? id.split(':')[0] ?? 'unknown',
+      name: entry?.name ?? (id.split(':').slice(1).join(':') || id),
+      declaredPlatforms: entry ? declaredPlatforms(entry) : [],
+      truthFiles: entry?.truth_files ?? [],
+      projRel: entry?.proj_rel ?? null,
+    });
+  }
+  // 未采集到（目录有树但无采集资产）的树不展示，避免与采集视图错位
+  return [...fromRegistry, ...extra.values()].sort((a, b) => a.assetId.localeCompare(b.assetId));
 }
 
 /** 总览：树（truth/指针/漂移）+ 提交历史 + truth↔最大漂移平台之间的 diff */
 export function versioningAssetOverview(assetId: string, env: VersioningEnv): Record<string, unknown> | null {
   const reg = registryOf(env);
   const entry = reg[assetId];
-  if (!entry) return null;
-  const platforms = declaredPlatforms(entry);
-  const usage = memberUsage(env, assetId, entry);
   const exists = AssetTree.exists(assetId, env.versioningDeps);
+  // 非 registry 资产（影子/投影采集器按资产 id 建的树）：只读展示，指针 = 树内已有 projection/* 分支
+  if (!entry && !exists) return null;
+  const shadowOnly = !entry;
+  if (shadowOnly) {
+    const tree = AssetTree.open(assetId, env.versioningDeps);
+    const branches = tree.branches();
+    const platforms = branches
+      .filter((b) => b.name.startsWith(PROJECTION_PREFIX))
+      .map((b) => b.name.slice(PROJECTION_PREFIX.length));
+    const overview = tree.overview(platforms);
+    const commits = tree.allCommits(200);
+    let diff = '';
+    for (const p of overview.pointers) {
+      if (p.drifted && p.hash) {
+        diff = tree.diff(TRUTH_BRANCH, p.branch);
+        break;
+      }
+    }
+    const kind = assetId.split(':')[0] || 'unknown';
+    const truthTip = tree.tip(TRUTH_BRANCH);
+    const truthFiles = truthTip ? [...tree.readTree(TRUTH_BRANCH).keys()] : [];
+    return {
+      assetId,
+      kind,
+      name: assetId.split(':').slice(1).join(':') || assetId,
+      declaredPlatforms: platforms,
+      truthFiles,
+      projRel: null,
+      shadowOnly: true,
+      members: [],
+      usage: {},
+      overview,
+      commits,
+      diff,
+    };
+  }
+  const e = entry!;
+  const platforms = declaredPlatforms(e);
+  const usage = memberUsage(env, assetId, e);
   if (!exists) {
     return {
       assetId,
-      kind: entry.kind ?? 'unknown',
-      name: entry.name ?? assetId,
+      kind: e.kind ?? 'unknown',
+      name: e.name ?? assetId,
       declaredPlatforms: platforms,
-      truthFiles: entry.truth_files ?? [],
+      truthFiles: e.truth_files ?? [],
       members: [],
       usage,
       overview: { assetId, truthHash: null, pointers: platforms.map((p) => ({ platform: p, branch: `${PROJECTION_PREFIX}${p}`, hash: null })), branches: [] },
@@ -134,7 +206,7 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv): Re
   const tree = AssetTree.open(assetId, env.versioningDeps);
   const overview = tree.overview(platforms);
   const commits = tree.allCommits(200);
-  const memberHashes = treeMembers(tree, entry, overview.pointers);
+  const memberHashes = treeMembers(tree, e, overview.pointers);
   // diff：优先取第一个漂移的投影（truth → projection）
   let diff = '';
   for (const p of overview.pointers) {
@@ -145,11 +217,11 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv): Re
   }
   return {
     assetId,
-    kind: entry.kind ?? 'unknown',
-    name: entry.name ?? assetId,
+    kind: e.kind ?? 'unknown',
+    name: e.name ?? assetId,
     declaredPlatforms: platforms,
-    truthFiles: entry.truth_files ?? [],
-    projRel: entry.proj_rel ?? null,
+    truthFiles: e.truth_files ?? [],
+    projRel: e.proj_rel ?? null,
     members: memberHashes,
     usage,
     overview,

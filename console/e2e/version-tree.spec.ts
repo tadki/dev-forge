@@ -20,8 +20,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('version tree: list → sync truth → materialize → capture edit → drift → adopt → replay', async ({ page }) => {
-  await page.goto('/versions');
-  await expect(page.getByRole('heading', { name: '版本树' })).toBeVisible();
+  await page.goto('/versions'); // 旧路由 → 重定向 /assets?tab=versions
+  await expect(page.locator('.page-head h1')).toContainText('资产');
+  await expect(page.locator('.tab.active')).toContainText('版本树');
 
   // 选择 fixture 资产
   await page.getByRole('button', { name: 'script:demo' }).click();

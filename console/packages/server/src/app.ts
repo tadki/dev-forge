@@ -419,7 +419,7 @@ export function createHandler(deps: AppDeps) {
       const verMatch = path.match(/^\/api\/versioning\/assets(?:\/([^/]+)(?:\/([a-z-]+))?)?$/);
       if (verMatch && req.method === 'GET' && !verMatch[2]) {
         if (!deps.versioningDeps) return json(res, 501, { error: 'versioning 未配置' });
-        const env = deps.versioningDeps();
+        const env = { ...deps.versioningDeps(), knownAssetIds: () => deps.getState().assets.map((a) => a.id) };
         if (!verMatch[1]) return json(res, 200, { assets: listVersioningAssets(env) });
         const assetId = decodeURIComponent(verMatch[1]);
         // 文件级历史模式：?rev=&path= → 树内任意成员任意 commit 内容
