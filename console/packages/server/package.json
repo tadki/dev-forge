@@ -14,7 +14,8 @@
     "@forge/schema": "workspace:*",
     "@forge/collectors": "workspace:*",
     "chokidar": "^4.0.3",
-    "@forge/versioning": "workspace:*"
+    "@forge/versioning": "workspace:*",
+    "@forge/migrate": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.7.3",

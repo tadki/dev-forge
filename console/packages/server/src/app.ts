@@ -11,6 +11,7 @@ import { checkAuth } from './auth.js';
 import { serveStatic } from './static.js';
 import { buildIntakeCandidates } from '@forge/collectors';
 import { executeIntakeConfirm, type IntakeConfirmInput } from './intake-action.js';
+import type { MigrateOpInput, MigrateResult } from './migrate-action.js';
 import {
   listVersioningAssets,
   versioningAssetOverview,
@@ -57,6 +58,8 @@ export interface AppDeps {
   registryFile?: () => string;
   /** 资产版本树（@forge/versioning）依赖：未配置时 /api/versioning/* 返回 501 */
   versioningDeps?: () => VersioningEnv;
+  /** 迁移引擎（@forge/migrate）动作：未配置时 /api/migrate/* 返回 501 */
+  migrateAction?: (input: MigrateOpInput) => Promise<MigrateResult>;
   onAfterAction?: () => void;
 }
 
@@ -396,6 +399,19 @@ export function createHandler(deps: AppDeps) {
         } catch (e) {
           return json(res, 422, { error: String(e).slice(0, 500) });
         }
+      }
+
+      // 迁移引擎（Phase 4 批 6）：plan 只读；apply/rollback 需 confirm（步骤永远服务端生成）
+      if (path.startsWith('/api/migrate/') && req.method === 'POST') {
+        if (!deps.migrateAction) return json(res, 501, { error: 'migrate 未配置' });
+        const op = path.slice('/api/migrate/'.length);
+        if (!['plan', 'apply', 'rollback'].includes(op)) return json(res, 404, { error: `unknown migrate op: ${op}` });
+        let body: Omit<MigrateOpInput, 'op'>;
+        try { body = JSON.parse(await readBody(req, 64 * 1024)) as typeof body; } catch { return json(res, 400, { error: 'invalid json' }); }
+        const r = await deps.migrateAction({ ...body, op: op as MigrateOpInput['op'] });
+        if (r.status === 'not-found') return json(res, 404, { error: r.output });
+        if (r.status === 'invalid') return json(res, 400, { error: r.output });
+        return json(res, 200, { ok: r.ok, output: r.output, ...(r.plan ? { plan: r.plan } : {}), ...(r.result ? { result: r.result } : {}) });
       }
 
       // 资产版本树（Owner 2026-12-18 语义：真源=master，投影=分支；完全用 git）

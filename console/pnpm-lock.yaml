@@ -116,6 +116,9 @@ importers:
       '@forge/collectors':
         specifier: workspace:*
         version: link:../collectors
+      '@forge/migrate':
+        specifier: workspace:*
+        version: link:../migrate
       '@forge/schema':
         specifier: workspace:*
         version: link:../schema
