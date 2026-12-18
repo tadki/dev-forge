@@ -92,7 +92,7 @@ select.search { width: auto; min-width: 110px; padding: 3px 4px; }
 
 /* ===== 页面头 ===== */
 .page-head { display: flex; align-items: flex-start; gap: var(--sp-4); margin-bottom: var(--sp-4); }
-.page-head h2 { font-size: var(--fs-l4); letter-spacing: 1px; }
+.page-head h1, .page-head h2 { font-size: var(--fs-l4); letter-spacing: 1px; }
 .page-head .sub { font-size: var(--fs-l1); margin-top: 2px; }
 .page-actions { margin-left: auto; display: flex; gap: var(--sp-2); align-items: center; }
 
