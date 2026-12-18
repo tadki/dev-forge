@@ -112,7 +112,7 @@ flowchart LR
 
 | 代码变更 | 必须同步的文档 | 决策记录 |
 |---|---|---|
-| `forge-registry.json` 新增、删除、改字段 | `docs/contracts/registry.md`；守卫测试 `tests/test_forge_registry_closure.sh` 同步 | 破坏性变更需要 |
+| `forge-registry.json` 新增、删除、改字段 | `docs/contracts/forge-cli.md`；守卫测试 `tests/test_forge_registry_closure.sh` 同步 | 破坏性变更需要 |
 | `bin/forge` 子命令或行为变化 | `docs/contracts/` 对应分册与入口 `docs/contract.md` 的导航表 | 需要 |
 | hooks 引擎规则结构、fail-open 语义、state 目录变化 | `docs/contracts/` 对应分册；`docs/architecture/overview.md` 的引擎段；assets 库 `hooks-implementation-guide` 由资产库侧同步 | 破坏性变更需要 |
 | console 采集器、资产模型（`forge-asset/1`）或 API 变化 | `docs/contracts/` 对应分册；`console/README.md` 运行手册同步 | 破坏性变更需要 |

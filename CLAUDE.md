@@ -17,7 +17,7 @@
 | 要做什么 | 先读 |
 |---|---|
 | 写或改任何文档 | `docs/doc-maintenance.md`（拆解、耦合、自检、交付）；类别规范在 `docs/doc-specs/` |
-| 改 forge 注册表、`bin/forge` 行为 | `docs/contracts/registry.md` 与入口 `docs/contract.md` |
+| 改 forge 注册表、`bin/forge` 行为 | `docs/contracts/forge-cli.md` 与入口 `docs/contract.md` |
 | 改模块边界、缓存/投影区读写、引擎接线 | `docs/architecture/overview.md` |
 | 做重大取舍或推翻旧设计 | 新增 `docs/adr/NNNN-*.md`，现状文档只留链接 |
 | 改测试车道或 CI | `docs/engineering/testing.md`、`docs/engineering/ci.md` |

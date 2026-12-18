@@ -3,7 +3,7 @@
 > **源码边界**：`packages/`、`bin/forge`、`bootstrap/`、`console/`、`platforms/`（本页讲跨模块的框架级边界，子系统内部见 overview 与各篇）
 > **关联契约**：[docs/contract.md](../contract.md)
 > **关联决策**：[ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)
-> **核对基准**：2026-12-18，main（`module-contracts` 定稿同日）。本文只写此刻为真的边界，取舍见关联决策。
+> **核对基准**：2026-12-18，main（模块边界契约定稿同日）。本文只写此刻为真的边界，取舍见关联决策。
 
 ## 1. 定位
 
