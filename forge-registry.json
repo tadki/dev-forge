@@ -14,6 +14,15 @@
       ],
       "primary_platform": "multica"
     },
+    "adapter:upgrade-multica-selfhost.sh": {
+      "kind": "adapter",
+      "name": "Multica 自托管升级（远端 Mac Docker + 本地 CLI/daemon）",
+      "truth_files": [
+        "adapters/upgrade-multica-selfhost.sh"
+      ],
+      "proj_rel": "adapter/upgrade-multica-selfhost.sh",
+      "run": "bash {proj}/upgrade-multica-selfhost.sh"
+    },
     "autopilot:architecture_sweep": {
       "kind": "autopilot",
       "name": "架构日检（wrapper）",
