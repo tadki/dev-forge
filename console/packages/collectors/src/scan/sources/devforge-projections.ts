@@ -1,22 +1,22 @@
 // 投影区采集器（资产模型 v2，Owner 2026-12-18 语义）：
 // 扫描投影区（类 2 自建可调用资产投影）+ 资产版本树（truth 库基线 / projection 分支）：
+// - 引用 Asset Model：扫描器产出 = 观测/诊断，**不产出「资产」**（资产只能是人工注册的组合 registry entry；
+//   投影文件是资产生效的方式，不是资产）。本采集器只发 diagnostics（缺失/未物化/漂移）并做树簿记写，不 push asset。
 // - 漂移判定单一来源 = 版本树 tree.drift（truth vs projection/<p>，git 口径，tree.ts:328）。
-//   sha256 只作观测标注（source.sha256 / payload.truthSha256 / payload.projectionSha256），
-//   不参与 drifted 判定（模块契约 §1.2：扫描器不自产对比结论，docs/refactor/module-contracts.md）。
 // - capture 钩子（树存在时）：truth（库基线）自动同步（内容无变化不产生提交）+ 外部改动捕获进投影分支
 //   + 漂移计数进 payload.treeDrift 与 warn 诊断 → 走裁决（adopt / 重投）。
-// - 无版本树的 ref：扫描不建树、不自产对比结论 → 观测资产 drifted = null（未判定），无漂移 warn；
+// - 无版本树的 ref：扫描不建树、不自产对比结论（无漂移 warn）；
 //   G4 缺失信号保留（registry 成员库中缺失 / 投影未物化 → 显式 warn；是文件存在性信号，不是内容对比）。
 // - 共享件：组合成员被多个组合声明（usedBy>1）时，分叉 warn 附 adopt 波及面提示。
 // - 边界契约：组合解析归 store/composition（单一实现）；树操作归 @forge/versioning；
 //   扫描层只做簿记写（syncTruth / captureExternalChanges），不做仲裁（adopt/replay/指针移动）。
-import type { Asset, Relation } from '@forge/schema';
+import type { Relation } from '@forge/schema';
 import { AssetTree, captureExternalChanges, worktreePathFor } from '@forge/versioning';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readJson } from '../../core/util.js';
-import { asset, exemptSource, type CollectContext, type Collector } from '../../core/types.js';
+import { type CollectContext, type Collector } from '../../core/types.js';
 import { fileUsageIndex, memberFileSet, peelMember, type CompositionEntry } from '../../store/composition.js';
 
 interface Registry {
@@ -111,39 +111,6 @@ interface MemberObservation {
   refs: string[];
 }
 
-/** 观测资产 custom:projection-<ref>-<file>：drifted / tags 判定取树；sha256 仅作标注 */
-function observationAsset(o: MemberObservation): Asset {
-  const verdict = o.treeInfo === null ? 'notree' : o.drifted ? 'drifted' : 'insync';
-  const shaNote = `projection=${o.pSha.slice(0, 12)} member@lib=${o.tSha.slice(0, 12)}`;
-  const summary =
-    o.treeInfo === null ? `无版本树（未判定） · ${shaNote}` : `${o.drifted ? 'DRIFTED' : 'in-sync'} · ${shaNote}`;
-  return asset({
-    id: `custom:projection-${o.ref.replaceAll(':', '-')}-${(o.rel.split('/').pop() ?? o.rel).replaceAll('.', '-')}`,
-    kind: 'custom',
-    name: `投影 · ${o.ref} · ${o.rel.split('/').pop() ?? o.rel}`,
-    summary,
-    attach: { level: 'user' },
-    enforcement: 'derived',
-    platforms: [],
-    provenance: 'first-party',
-    tags: ['projection', 'devforge', verdict],
-    source: exemptSource('devforge-projections', o.projFile, { sha256: o.pSha, locator: `truth:${o.truthPath}` }),
-    payload: {
-      ref: o.ref,
-      kind: o.entry.kind ?? 'unknown',
-      drifted: o.drifted,
-      truthPath: o.truthPath,
-      truthSha256: o.tSha,
-      projectionSha256: o.pSha,
-      run: o.entry.run ?? null,
-      usedBy: o.refs.length,
-      shared: o.refs.length > 1,
-      usage: o.refs,
-      ...(o.treeInfo ? { treeDrift: o.treeInfo.treeDrift } : {}),
-    },
-  });
-}
-
 /** 树分叉 warn：判定来自 tree.drift；共享件附 adopt 波及面提示 */
 function warnOnTreeDrift(ctx: CollectContext, o: MemberObservation): void {
   if (!o.drifted) return;
@@ -162,7 +129,6 @@ export const devforgeProjectionsCollector: Collector = {
   intervalMs: 60_000,
   watchPaths: (ctx) => [ctx.paths.projectionsRoot],
   async collect(ctx: CollectContext) {
-    const assets: Asset[] = [];
     const relations: Relation[] = [];
     const projRoot = ctx.paths.projectionsRoot;
     const reg = (await readJson<Registry>(ctx.paths.forgeRegistry)) ?? { entries: {} };
@@ -216,9 +182,8 @@ export const devforgeProjectionsCollector: Collector = {
           refs: usage.get(rel) ?? [ref],
         };
         warnOnTreeDrift(ctx, obs);
-        assets.push(observationAsset(obs));
       }
     }
-    return { assets, relations, diagnostics: ctx.diagnostics };
+    return { assets: [], relations, diagnostics: ctx.diagnostics };
   },
 };
