@@ -134,7 +134,9 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 - 注意：本机没有 pnpm 全局二进制（pnpm 不在 PATH），用各包 `node_modules/.bin` 或 `node node_modules/vitest/vitest.mjs`；
   lockfile 更新用 `npx pnpm@9.15.9 install --lockfile-only`
 
-## 资产模型 v2 落地记录（2026-12-18）
+## 资产模型 v2 落地记录（2026-12-18，批 A–G 全部落地）
+
+> 等价闸口：run_all ALL GREEN（含新闭包闸口）+ schema 27 / versioning 22 / collectors 189 / migrate 18 / server 131 + web build + e2e 29/29；生产实弹：version_check run --dry-run 通过、overview members/usage、files@rev、投影 3 文件齐。
 
 - 语义与边界契约见 `docs/refactor/migration.md`「资产模型 v2」节；配图 `docs/refactor/asset-model.html`。
 - 批 A：`autopilot:version_check` 闭包补全（+multica_helpers.py / kill_switch.py / strip_prefix，已 sync 验证 run --dry-run 通过）；收编孤儿 `toolchain:mcp_state_relocate`、`toolchain:hybrid_search`、`hook:declaration`（声明即归属，树在首次 sync-truth 时建）。
