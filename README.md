@@ -146,7 +146,7 @@ python3 -m pytest assets/tests/autopilots/ -q    # autopilot suites（真源在 
   disabled).
 - Hooks rules live in two non-overlapping lanes: `rules-v2.json` (engine-level)
   and `rules.d/runscript-mounts.json` (script mounts). See
-  [dev-forge-assets/docs/hooks-implementation-guide.md](https://github.com/tadki/dev-forge-assets/blob/main/docs/hooks-implementation-guide.md).
+  [dev-forge-assets/docs/hooks-implementation-guide.md](https://github.com/Popkit-Games/dev-forge-assets/blob/main/docs/hooks-implementation-guide.md).
 - `assets/adapters/` tools are bound to specific external systems on purpose and
   are exempt from generalization.
 
