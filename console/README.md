@@ -77,10 +77,10 @@ token 按 origin 存 localStorage：`localhost:5173` 与 `192.168.1.105:5173` �
 
 ## 自建文件注册（registry.d）与通用 metadata
 
-每个扫描记录除基础信封（kind/attach/provenance/owner/tags/source 溯源）外，还有一套**通用 meta 词汇表**：
+每个扫描记录除基础信封（kind/attach/owner/tags/source 溯源）外，声明还会盖上一套**通用 meta 词汇表**：
 `owner` / `category` / `lifecycle(stable|experimental|deprecated)` / `criticality(high|medium|low)` / `runtime(claude-code|multica|both|standalone)` / `docs` / `since` / `notes`。
 
-**声明即归属**：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix}` 声明我们的文件并写 meta；引擎采集后统一盖戳（覆盖采集器对 provenance 的推断）。声明没命中 → 「未匹配声明」；自建但没声明 → 「未登记」。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给自建文件标 ◆ 自建（外部 ◇ EXT）。
+**声明即归属**（ADR-0011）：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix|ids}` 声明我们的文件并写 meta；引擎采集后 overlay 命中 → 盖 `payload.registry = {declared: true, declaredBy}`（声明优先于扫描，扫描器不带归属语义）。声明没命中 → 「未匹配声明」；未命中 = 未声明 = 外部，无中间态。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给已声明文件标 ◆（未声明 ◇）。
 
 ```yaml
 entries:
@@ -93,7 +93,7 @@ entries:
 
 `POST /api/services/actions` `{unit, action: start|stop|restart}` 支持两类资产：
 
-- **systemd**：仅接受注册表内 first-party 且 user 级单元；外部/第三方与 system 级一律 403（system 级需 root）。
+- **systemd**：仅接受已声明（registry.d 盖 declared）且 user 级单元；未声明与 system 级一律 403（system 级需 root）。
 - **repo-sync 进程服务**：按 `repo-sync/repos.d/<name>.json` 实值执行。严格 `enabled === false` 时 start/restart 返回 `ok:false`（输出含 `enabled=false`，且不执行任何进程命令），UI 显示中性停用态并隐藏启动/重启；disabled 时仅 API/服务端 stop 可用于清理残留（UI 不提供 start/stop/restart，调用 `POST /api/services/actions`）。注册必须声明非空 `pid_file`，否则所有动作零 exec 拒绝。停止前核对 `/proc/<pid>/cmdline` 的 daemon 与 config；stale pid 按未运行恢复，活 PID 身份不匹配拒杀。
 
 repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。console 自身保持 `ProtectSystem=strict` / `ProtectHome=read-only` / `ReadWritePaths=`，只通过 `systemd-run --user` 创建**自动命名的 transient oneshot launcher**（不显式指定 `--unit`，由 systemd 分配独立且唯一的 transient unit 名称，具体名称格式由 systemd 决定）越过沙箱；launcher 以 `KillMode=process` + `--collect` 运行并退出，真正 daemon 始终由 `nohup python3 … --config …` 启动，stdout/stderr 追加到注册 `log_dir/repo-sync-daemon.log`，pid/state 由 daemon 按注册文件写入。它**不是**按仓命名的 transient daemon unit，也不会被首个 daemon 钉住共享名；pid_file 自锁与 SIGTERM 才是 daemon 生命周期契约。
@@ -129,7 +129,7 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 ## 文件切片（扫描器扫出来的文件并集）
 
-资产页「文件」标签（`/assets?tab=files`）列出所有扫描器扫出来的文件（底层文件层，不是资产）：按采集器分组（`claude-global` / `multica` / `devforge-*` …），可按 自建已声明 / 未声明 / 外部 过滤与搜索；行上显示 path、kind、平台与 自建/未声明/外部 徽标。声明（registry.d）只盖在文件上，组合（registry entry）才是资产。
+资产页「文件」标签（`/assets?tab=files`）列出所有扫描器扫出来的文件（底层文件层，不是资产）：**按文件坐标去重，一文件一行**（同文件 N 条段级记录折叠为一行，行上显示 kind 构成摘要与扫到它的采集器标签）；可按 已声明 / 未声明 过滤与搜索（文件级 declared = 该路径任一记录 declared）。未声明行有「声明」动作（confirm 门）→ `POST /api/declare` 生成 registry.d 条目（path 模式 `match.pathPrefix` 按文件整领），重采后整行翻已声明。`registry:unmatched-*` 合成诊断不是文件，不进文件层（未匹配声明只在注册表切片呈现）。声明（registry.d）只盖在文件上，组合（registry entry）才是资产。
 
 ## 平台适配（platforms.d）与平台页
 

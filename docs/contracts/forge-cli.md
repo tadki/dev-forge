@@ -77,12 +77,12 @@ entry 字段（实测 2026-12-18；hybrid sidecar 退役后现存 10 条）：
 
 ### 两种消费模式
 
-- **内容模式** `forge get <ref>`：返回标准信封（content + fingerprint + provenance），给「读内容」的调用方。
+- **内容模式** `forge get <ref>`：返回标准信封（content + fingerprint），给「读内容」的调用方。
 - **位置模式** `forge resolve <ref>`：返回该资产本机投影位路径——脚本类资产默认此模式：投影常驻本机、低延迟直调，接口负责解析与指纹校验，不代理内容流。
 
 ### 响应信封
 
-`id / kind / name / content? / projectionPath? / sha256 / hashVersion / provenance / platforms / syncedAt / stale`——**不含真源内部路径**。版本槽：`forge get <ref>@<hash>` 取历史版（版本树语义见 [versioning.md](versioning.md)）。
+`id / kind / name / content? / projectionPath? / sha256 / hashVersion / platforms / syncedAt / stale`——**不含真源内部路径**。版本槽：`forge get <ref>@<hash>` 取历史版（版本树语义见 [versioning.md](versioning.md)）。
 
 ## 5. 投影区布局与同步纪律
 

@@ -18,7 +18,7 @@
 |---|---|
 | [contracts/forge-cli.md](contracts/forge-cli.md) | `forge-registry.json` entry schema、`bin/forge` 子命令面、两类投影、响应信封、投影区布局与同步纪律、forge HTTP 面 |
 | [contracts/versioning.md](contracts/versioning.md) | 组合版本树（git 语义映射、truth=库基线、物化布局、adopt 三向裁决、消费方矩阵） |
-| [contracts/migrate.md](contracts/migrate.md) | 迁移引擎 plan/apply/rollback、intake 收编流程、写入边界与共享原语 |
+| [contracts/migrate.md](contracts/migrate.md) | 迁移引擎 plan/apply/rollback、declare 声明动作、写入边界与共享原语 |
 | [contracts/console.md](contracts/console.md) | `forge-asset/1` 信封与 Asset 字段、kind 枚举、scope lattice、Effective 合并语义、API 面与采集器契约 |
 
 ## 3. deferred 登记
