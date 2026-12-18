@@ -101,6 +101,51 @@ def exempt(rel: str) -> bool:
     return rel in EXEMPT_FILES or any(rel.startswith(p) for p in EXEMPT_PREFIXES)
 
 
+def _check_consistency(ref: str, e: dict, assets: str, fails: list[str]) -> None:
+    tf = e.get("truth_files") or []
+    if not tf:
+        fails.append(f"{ref}: truth_files 非空（组合成员清单）")
+    if not e.get("proj_rel"):
+        fails.append(f"{ref}: proj_rel 必填（目录语义）")
+    for rel in tf:
+        if not os.path.exists(os.path.join(assets, rel)):
+            fails.append(f"成员缺失：{ref} → {rel}")
+
+
+def _sh_deps(abs_path: str, rel_dir: str, tf: set[str], assets: str, ref: str, rel: str, fails: list[str], warns: list[str]) -> None:
+    try:
+        text = open(abs_path, encoding="utf-8", errors="replace").read()
+    except Exception:
+        return
+    for m in SH_SOURCE_RE.finditer(text):
+        tok = m.group(1) or m.group(2) or m.group(3) or ""
+        if tok.startswith(("$", "`", "(")) or "/" not in tok:
+            continue
+        resolved = sh_var_resolve(tok, rel_dir)
+        if resolved is None or resolved in tf:
+            continue
+        if os.path.exists(os.path.join(assets, resolved)):
+            fails.append(f"闭包缺口：{ref} → {rel} source {tok}（应为成员 {resolved}）")
+        else:
+            warns.append(f"source 路径不可解析（skip）：{ref} → {rel} :: {tok}")
+
+
+def _check_closure(ref: str, e: dict, assets: str, idx_paths: set[str], fails: list[str], warns: list[str]) -> None:
+    tf = set(e.get("truth_files") or [])
+    for rel in tf:
+        abs_path = os.path.join(assets, rel)
+        if not os.path.exists(abs_path):
+            continue
+        rel_dir = os.path.dirname(rel)
+        if rel.endswith(".py"):
+            for mod in py_imports(abs_path):
+                target = py_module_to_asset(mod, idx_paths)
+                if target and target not in tf:
+                    fails.append(f"闭包缺口：{ref} → {rel} import {mod}（应为成员 {target}）")
+        elif rel.endswith(".sh"):
+            _sh_deps(abs_path, rel_dir, tf, assets, ref, rel, fails, warns)
+
+
 def run_checks(registry: dict, assets: str) -> tuple[list[str], list[str], list[str]]:
     entries = registry.get("entries", {})
     fails: list[str] = []
@@ -108,49 +153,14 @@ def run_checks(registry: dict, assets: str) -> tuple[list[str], list[str], list[
     info: list[str] = []
 
     for ref, e in entries.items():
-        tf = e.get("truth_files") or []
-        if not tf:
-            fails.append(f"{ref}: truth_files 非空（组合成员清单）")
-        if not e.get("proj_rel"):
-            fails.append(f"{ref}: proj_rel 必填（目录语义）")
-        for rel in tf:
-            if not os.path.exists(os.path.join(assets, rel)):
-                fails.append(f"成员缺失：{ref} → {rel}")
+        _check_consistency(ref, e, assets, fails)
 
     declared = {rel for e in entries.values() for rel in (e.get("truth_files") or [])}
     # import 解析索引 = 全部 asset-like 文件（含未声明的——缺口检测的前提）
     idx_paths = set(asset_like_files(assets))
 
     for ref, e in entries.items():
-        tf = set(e.get("truth_files") or [])
-        for rel in tf:
-            abs_path = os.path.join(assets, rel)
-            if not os.path.exists(abs_path):
-                continue
-            rel_dir = os.path.dirname(rel)
-            if rel.endswith(".py"):
-                for mod in py_imports(abs_path):
-                    target = py_module_to_asset(mod, idx_paths)
-                    if target and target not in tf:
-                        fails.append(f"闭包缺口：{ref} → {rel} import {mod}（应为成员 {target}）")
-            elif rel.endswith(".sh"):
-                try:
-                    text = open(abs_path, encoding="utf-8", errors="replace").read()
-                except Exception:
-                    continue
-                for m in SH_SOURCE_RE.finditer(text):
-                    tok = m.group(1) or m.group(2) or m.group(3) or ""
-                    if tok.startswith(("$", "`", "(")) or "/" not in tok:
-                        continue
-                    resolved = sh_var_resolve(tok, rel_dir)
-                    if resolved is None:
-                        continue
-                    if resolved in tf:
-                        continue
-                    if os.path.exists(os.path.join(assets, resolved)):
-                        fails.append(f"闭包缺口：{ref} → {rel} source {tok}（应为成员 {resolved}）")
-                    else:
-                        warns.append(f"source 路径不可解析（skip）：{ref} → {rel} :: {tok}")
+        _check_closure(ref, e, assets, idx_paths, fails, warns)
 
     for rel in asset_like_files(assets):
         if rel in declared or exempt(rel):
