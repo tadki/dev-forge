@@ -1,0 +1,41 @@
+#!/bin/bash
+# forge-registry 闭包与清单一致性闸口（资产模型 v2 / 批 F）。
+# 硬门禁（FAIL 会挂 CI）：成员存在性 / 闭包覆盖率（.py import / .sh source）/ registry 一致性。
+# WARN 级：孤儿（intake 收编候选）；INFO：版本树存在性。
+# 实现主体：tests/registry_closure_check.py；本套件再加一个负样本（闭包缺口必须被抓到）。
+set -uo pipefail
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+fail=0
+
+# 1) 真实仓闸口
+python3 "$REPO_ROOT/tests/registry_closure_check.py" \
+  "$REPO_ROOT/forge-registry.json" "$REPO_ROOT/assets" >/dev/null 2>&1
+if [ $? -ne 0 ]; then
+  echo "FAIL: forge-registry 闭包/成员闸口未过（详见 python3 tests/registry_closure_check.py）"
+  fail=1
+else
+  echo "PASS: forge-registry 闭包/成员闸口（真实仓）"
+fi
+
+# 2) 负样本：闭包缺口必须被抓到（合成 registry + 合成 assets，scratch 内）
+SCRATCH=$(mktemp -d)
+trap 'rm -rf "$SCRATCH"' EXIT
+A="$SCRATCH/assets"
+mkdir -p "$A/autopilots/lib"
+printf 'from helper import x\n' > "$A/autopilots/main.py"
+printf 'x=1\n' > "$A/autopilots/lib/helper.py"
+printf '. "$SCRIPT_DIR/lib/missing.sh"\n' > "$A/autopilots/run.sh"
+cat > "$SCRATCH/registry.json" <<'JSON'
+{"entries":{
+  "script:main":{"truth_files":["autopilots/main.py","autopilots/run.sh"],"proj_rel":"scripts/main"}
+}}
+JSON
+# 预期 FAIL：main.py import helper（lib/helper.py）未声明
+python3 "$REPO_ROOT/tests/registry_closure_check.py" "$SCRATCH/registry.json" "$A" >"$SCRATCH/out.txt" 2>&1
+if grep -q '闭包缺口' "$SCRATCH/out.txt"; then
+  echo "PASS: negative sample caught (import not declared)"
+else
+  echo "FAIL: negative sample NOT caught"
+  cat "$SCRATCH/out.txt"
+  fail=1
+fi
