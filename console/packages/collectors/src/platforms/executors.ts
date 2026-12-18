@@ -1,6 +1,6 @@
 // 写执行原语（Owner 2026-12-18 契约 docs/refactor/module-contracts.md）：
 // 备份→写文件 / {content} 代入→执行命令 / store 重写与清册——4 处调用方（reconcile-action / asset-content-action /
-// intake-action / migrate apply）不再各自实现备份与命令代入；安全校验（白名单、preserveMulticaPrefix、dry-run 语义）仍在调用方。
+// declare-action / migrate apply）不再各自实现备份与命令代入；安全校验（白名单、preserveMulticaPrefix、dry-run 语义）仍在调用方。
 import { copyFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';

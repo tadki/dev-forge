@@ -1,20 +1,23 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import {
   appendDeclaration,
-  buildIntakeCandidates,
   writeFileWithBackup,
   confirmIntake,
   loadRegistryEntries,
+  type DeclareTarget,
   type RegistryEntry,
 } from '@forge/collectors';
 import type { Asset } from '@forge/schema';
 
 /**
- * 收编确认的动作层（Phase 4 批 4 intake MVP）：
- * 候选 key → confirmIntake（纯逻辑校验/渲染）→ 备份 registry 文件 → 追加声明 → 读回校验（loadRegistryEntries）
- * → 校验失败回滚。写回后 engine 重采，候选自然消失、资产带上 declared 归属。
+ * 声明动作（ADR-0011：intake 收编退役为 declare）：
+ * assetId / path 目标 → confirmIntake（纯逻辑校验/渲染）→ 备份 registry 文件 → 追加声明 → 读回校验（loadRegistryEntries）
+ * → 校验失败回滚。写回后 engine 重采，目标文件/资产带上 declared 归属。
+ * assetId 模式 = 单文件条目 match.ids [assetId]（现状行为）；
+ * path 模式 = 按文件整领 match.pathPrefix <精确路径>（认领该文件当前与未来全部段记录）。
+ * 不再有候选概念：asset/path 直接对当前采集 state 校验存在性。
  */
-export interface IntakeExecDeps {
+export interface DeclareExecDeps {
   assets: Asset[];
   entries: RegistryEntry[];
   /** 目标 registry.d 文件（默认 owned.yaml：console/registry.d/owned.yaml） */
@@ -23,8 +26,9 @@ export interface IntakeExecDeps {
   verify?: (text: string, truthId: string) => Promise<boolean>;
 }
 
-export interface IntakeConfirmInput {
-  key?: unknown;
+export interface DeclareInput {
+  assetId?: unknown;
+  path?: unknown;
   truthId?: unknown;
   kind?: unknown;
   platforms?: unknown;
@@ -32,18 +36,21 @@ export interface IntakeConfirmInput {
   confirm?: unknown;
 }
 
-export interface IntakeResult {
+export interface DeclareResult {
   status: 'ok' | 'invalid' | 'gone' | 'failed';
   ok: boolean;
   output: string;
   truthId?: string;
 }
 
-function parseInput(input: IntakeConfirmInput):
-  | { ok: true; key: string; truthId?: string; kind?: string; platforms?: string[]; meta?: Record<string, unknown> }
+function parseInput(input: DeclareInput):
+  | { ok: true; assetId?: string; path?: string; truthId?: string; kind?: string; platforms?: string[]; meta?: Record<string, unknown> }
   | { ok: false; error: string } {
-  const key = typeof input.key === 'string' ? input.key.trim() : '';
-  if (!key) return { ok: false, error: 'key 必填（候选 key，见 GET /api/intake/candidates）' };
+  const assetId = typeof input.assetId === 'string' && input.assetId.trim() ? input.assetId.trim() : undefined;
+  const path = typeof input.path === 'string' && input.path.trim() ? input.path.trim() : undefined;
+  if ((assetId !== undefined) === (path !== undefined)) {
+    return { ok: false, error: 'assetId 与 path 必须二选一（assetId = 单条目声明，path = 按文件整领）' };
+  }
   const truthId = typeof input.truthId === 'string' && input.truthId.trim() ? input.truthId.trim() : undefined;
   const kind = typeof input.kind === 'string' && input.kind.trim() ? input.kind.trim() : undefined;
   if (input.platforms !== undefined && (!Array.isArray(input.platforms) || input.platforms.some((p) => typeof p !== 'string'))) {
@@ -52,14 +59,7 @@ function parseInput(input: IntakeConfirmInput):
   if (input.meta !== undefined && (typeof input.meta !== 'object' || input.meta === null || Array.isArray(input.meta))) {
     return { ok: false, error: 'meta 必须是对象' };
   }
-  return {
-    ok: true,
-    key,
-    truthId,
-    kind,
-    platforms: input.platforms as string[] | undefined,
-    meta: input.meta as Record<string, unknown> | undefined,
-  };
+  return { ok: true, assetId, path, truthId, kind, platforms: input.platforms as string[] | undefined, meta: input.meta as Record<string, unknown> | undefined };
 }
 
 async function defaultVerify(registryFile: string, truthId: string): Promise<boolean> {
@@ -70,28 +70,44 @@ async function defaultVerify(registryFile: string, truthId: string): Promise<boo
   return landed && clean;
 }
 
-export async function executeIntakeConfirm(input: IntakeConfirmInput, deps: IntakeExecDeps): Promise<IntakeResult> {
+/** assetId 模式目标：资产在当前采集中 → 声明目标（match.ids 单条目）；否则 null（调用方回 gone） */
+function nullableTarget(assetId: string, assets: Asset[]): DeclareTarget | null {
+  const asset = assets.find((a) => a.id === assetId);
+  return asset ? { assetId: asset.id, kind: asset.kind, platforms: [...asset.platforms].sort() } : null;
+}
+
+export async function executeDeclare(input: DeclareInput, deps: DeclareExecDeps): Promise<DeclareResult> {
   if (input.confirm !== true) {
     return { status: 'invalid', ok: false, output: '写操作需要显式确认：confirm=true' };
   }
   const parsed = parseInput(input);
   if (!parsed.ok) return { status: 'invalid', ok: false, output: parsed.error };
 
-  const candidates = buildIntakeCandidates(deps.assets, deps.entries);
-  const candidate = candidates.find((c) => c.key === parsed.key);
-  if (!candidate) {
-    return { status: 'gone', ok: false, output: `候选不存在或已被声明：${parsed.key}（重取 /api/intake/candidates）` };
+  // 目标解析：assetId 模式对 state.assets 按 id 查；path 模式按 source.path 精确查（认领该文件全部记录）
+  const atPath = parsed.assetId === undefined ? deps.assets.filter((a) => a.source.path === parsed.path) : [];
+  const target: DeclareTarget | null = parsed.assetId !== undefined
+    ? nullableTarget(parsed.assetId, deps.assets)
+    : atPath.length > 0
+      ? {
+          path: parsed.path,
+          // 文件可能装多条记录（段级/平台副本）：platforms 缺省 = 路径下全部记录平台的并集
+          platforms: [...new Set(atPath.flatMap((a) => a.platforms))].sort(),
+        }
+      : null;
+  if (!target) {
+    return parsed.assetId !== undefined
+      ? { status: 'gone', ok: false, output: `资产不在当前采集中（可能已被移除）：${parsed.assetId}` }
+      : { status: 'invalid', ok: false, output: `path 不在当前采集中（必须是已采集文件的精确路径）：${parsed.path}` };
   }
+
   const confirmed = confirmIntake(
     {
-      key: candidate.key,
-      truthId: parsed.truthId ?? candidate.assetId.slice(candidate.assetId.indexOf(':') + 1).replace(/[^a-zA-Z0-9._-]+/g, '-'),
+      ...(parsed.truthId !== undefined ? { truthId: parsed.truthId } : {}),
       ...(parsed.kind !== undefined ? { kind: parsed.kind } : {}),
       ...(parsed.platforms !== undefined ? { platforms: parsed.platforms } : {}),
       ...(parsed.meta !== undefined ? { meta: parsed.meta } : {}),
     },
-    candidate,
-    deps.assets,
+    target,
     deps.entries
   );
   if (!confirmed.ok) return { status: 'invalid', ok: false, output: confirmed.error };
@@ -113,7 +129,7 @@ export async function executeIntakeConfirm(input: IntakeConfirmInput, deps: Inta
   return {
     status: 'ok',
     ok: true,
-    output: `已收编 ${candidate.key} → truthId=${declaration.id}（追加到 ${deps.registryFile}，备份 ${backup?.split('/').pop() ?? '无'}）`,
+    output: `已声明 ${parsed.assetId ?? parsed.path} → truthId=${declaration.id}（追加到 ${deps.registryFile}，备份 ${backup?.split('/').pop() ?? '无'}）`,
     truthId: declaration.id,
   };
 }

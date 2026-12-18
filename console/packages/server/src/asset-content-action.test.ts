@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Asset, RegistryState } from '@forge/collectors';
 import { DEFAULT_PLATFORMS, contentFingerprint, loadFirstPartyStore, writeStoreRecord } from '@forge/collectors';
-import { CONTENT_MAX_CHARS, executeAssetContentSave, planAssetContentSync } from './asset-content-action.js';
+import { CONTENT_MAX_CHARS, executeAssetContentSave, planAssetContentSync, relatedSkillInstances } from './asset-content-action.js';
 
 let dir: string;
 beforeAll(async () => {
@@ -15,6 +15,7 @@ afterAll(async () => {
 });
 
 function mk(id: string, over: Partial<Asset> = {}): Asset {
+  const { payload, ...rest } = over;
   return {
     id,
     kind: 'skill',
@@ -23,13 +24,20 @@ function mk(id: string, over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'advisory',
     platforms: ['claude-code'],
-    provenance: 'first-party',
     tags: ['skill'],
     enabled: true,
     source: { collector: 'test', path: `/tmp/skills/${id}/SKILL.md` },
-    payload: { content: 'old body' },
-    ...over,
+    // 缺省 = registry.d 已声明（declared 是唯一归属标签，ADR-0011）；payload 覆盖浅合并保留盖章
+    payload: { content: 'old body', registry: { declared: true }, ...payload },
+    ...rest,
   };
+}
+
+/** 未声明变体：剥掉 registry 盖章（外部/未声明，ADR-0011：declared 是唯一归属标签） */
+function undeclared(a: Asset): Asset {
+  const payload = { ...(a.payload as Record<string, unknown>) };
+  delete payload.registry;
+  return { ...a, payload };
 }
 
 function stateWith(assets: Asset[]): RegistryState {
@@ -110,42 +118,51 @@ describe('planAssetContentSync', () => {
     expect(storeTargets.map((t) => t.assetId)).toEqual([local.id, twinMultica.id]);
   });
 
-  it('同名但 provenance 不同的第三方技能不是部署位置，不产出通道目标', () => {
-    const thirdPartyTwin = mk('skill:user-demo-vendor', {
+  it('同名但 declared 状态不同（一方声明一方未声明）不配对，不产出通道目标', () => {
+    const undeclaredTwin = undeclared(mk('skill:user-demo-vendor', {
       name: 'demo',
-      provenance: 'third-party',
       attach: { level: 'user' },
       payload: { content: 'vendor body' },
-    });
-    const state = stateWith([local, twinMultica, thirdPartyTwin]);
+    }));
+    const state = stateWith([local, twinMultica, undeclaredTwin]);
     const { targets } = planAssetContentSync(local, state, DEFAULT_PLATFORMS);
-    expect(targets.every((t) => t.path !== thirdPartyTwin.source.path)).toBe(true);
-    // 自建同名 multica 实例仍正常产出
+    expect(targets.every((t) => t.path !== undeclaredTwin.source.path)).toBe(true);
+    // 已声明同名 multica 实例仍正常产出
     expect(targets.some((t) => t.kind === 'command')).toBe(true);
   });
 
-  it('第三方技能不入库：无 store 目标，仅更新其部署通道', () => {
-    const vendor = mk('skill:user-vendor', {
+  it('都未声明的同名技能仍配对（与退役前 third-party↔third-party 配对行为一致，ADR-0011）', () => {
+    const a = undeclared(mk('skill:user-vendor-a', { name: 'vendor' }));
+    const b = undeclared(mk('skill:user-vendor-b', { name: 'vendor' }));
+    const instances = relatedSkillInstances(a, stateWith([a, b]));
+    expect(instances.map((i) => i.id)).toEqual([b.id]);
+  });
+
+  it('都声明的同名技能配对', () => {
+    const instances = relatedSkillInstances(local, stateWith([local, twinMultica]));
+    expect(instances.map((i) => i.id)).toEqual([twinMultica.id]);
+  });
+
+  it('未声明技能不入库：无 store 目标，仅更新其部署通道', () => {
+    const vendor = undeclared(mk('skill:user-vendor', {
       name: 'vendor',
-      provenance: 'third-party',
       payload: { content: 'vendor body' },
-    });
+    }));
     const { blocked, targets } = planAssetContentSync(vendor, stateWith([vendor]), DEFAULT_PLATFORMS);
     expect(blocked).toBeUndefined();
     expect(targets.some((t) => t.kind === 'store')).toBe(false);
     expect(targets[0]).toMatchObject({ platform: 'claude-code', kind: 'file', path: vendor.source.path });
   });
 
-  it('第三方技能且无可执行通道 → 无事可做，invalid', () => {
-    const vendor = mk('skill:multica-vendor', {
+  it('未声明技能且无可执行通道 → 无事可做，invalid', () => {
+    const vendor = undeclared(mk('skill:multica-vendor', {
       name: 'vendor-x',
-      provenance: 'third-party',
       platforms: ['multica'],
       source: { collector: 'multica', path: 'multica://skills/v' },
       payload: {},
-    });
+    }));
     const { blocked } = planAssetContentSync(vendor, stateWith([vendor]), DEFAULT_PLATFORMS);
-    expect(blocked).toContain('第三方技能不入库');
+    expect(blocked).toContain('未声明技能不入库');
   });
 
   it('无可执行平台通道 → blocked（但编辑侧库目标仍产出）', () => {
@@ -282,11 +299,11 @@ describe('executeAssetContentSave', () => {
     expect(r.output).toContain('storeDir');
   });
 
-  it('第三方技能保存：只写部署文件，不创建库记录', async () => {
+  it('未声明技能保存：只写部署文件，不创建库记录', async () => {
     const { asset: vendor, path: skillPath } = await realSkill('vendor-demo', 'vendor');
-    const thirdParty = { ...vendor, provenance: 'third-party' as const };
+    const undeclaredVendor = undeclared(vendor);
     const storeDir = join(dir, 'store-vendor');
-    const r = await executeAssetContentSave(thirdParty.id, 'new vendor body', stateWith([thirdParty]), {
+    const r = await executeAssetContentSave(undeclaredVendor.id, 'new vendor body', stateWith([undeclaredVendor]), {
       platforms: DEFAULT_PLATFORMS,
       storeDir,
       exec: execOk,

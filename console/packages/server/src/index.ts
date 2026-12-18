@@ -46,7 +46,7 @@ const handler = createHandler({
   sse,
   workspaces: () => configRef.current.workspaces,
   forgeDeps: () => ({ devforgeRoot: configRef.current.devforge, home: configRef.current.home }),
-  registryFile: () => join(configRef.current.devforge, 'console', 'registry.d', 'owned.yaml'),
+  declareRegistryFile: () => join(configRef.current.devforge, 'console', 'registry.d', 'owned.yaml'),
   versioningDeps: () => ({
     devforgeRoot: configRef.current.devforge,
     home: configRef.current.home,

@@ -9,6 +9,7 @@ import {
   runCommandWithContent,
   writeFileWithBackup,
 } from '@forge/collectors';
+import { isDeclared } from './declared.js';
 
 /**
  * 技能编辑保存并同步（Owner 2026-11-10，方向：以库为准）：
@@ -145,12 +146,14 @@ function normName(s: string): string {
  * 本技能的全部部署位置：注册表里同名的其他 skill 实例（本地文件 / 各平台登记副本）。
  * 语义（Owner 2026-11-10）：技能修改后，所有部署了这条技能的生产位置都对照入库的新内容更新；
  * 「部署了」的判定就是采集注册到的实例本身，本地与平台实例同口径处理，无平台特判。
- * 归属须同源：同名但 provenance 不同（如第三方依赖技能）是另一个资产，不是本技能的部署位置。
+ * 同源判定按 declared 状态相同（ADR-0011 决策 6）：都声明或都未声明才配对——本地副本 declare 后
+ * 自动与平台同名副本配对（修复 grepai 这类本地/平台跨声明的错配）；同名未声明的外部技能与
+ * 未声明的自建技能仍会配对（与退役前 third-party↔third-party 配对行为一致）。
  */
 export function relatedSkillInstances(asset: Asset, state: RegistryState): Asset[] {
   const want = normName(asset.name);
   return state.assets.filter(
-    (a) => a.id !== asset.id && a.kind === 'skill' && a.provenance === asset.provenance && normName(a.name) === want
+    (a) => a.id !== asset.id && a.kind === 'skill' && isDeclared(a) === isDeclared(asset) && normName(a.name) === want
   );
 }
 
@@ -211,9 +214,9 @@ export function planAssetContentSync(
   const instances = relatedSkillInstances(asset, state);
   for (const inst of instances) targets.push(channelTarget(inst, state, platforms, file));
 
-  // 库内真源只收自建资产：第三方技能不入库（store 是 first-party 真源，create-only 不回收，
-  // 写进去会永久污染对账配对）；第三方编辑仅更新其部署位置（本地文件即其源头）
-  if (asset.provenance === 'first-party') {
+  // 库内真源只收已声明资产：未声明（外部）技能不入库（store 是已声明自建的真源，create-only 不回收，
+  // 写进去会永久污染对账配对）；未声明技能编辑仅更新其部署位置（本地文件即其源头）
+  if (isDeclared(asset)) {
     targets.push({ platform: 'library', kind: 'store', assetId: asset.id, executable: true, label: `更新库内真源 ${asset.id}${file ? ` · ${file}` : ''}` });
   }
   for (const inst of instances) {
@@ -229,7 +232,7 @@ export function planAssetContentSync(
     ? undefined
     : hasStore
       ? '无任何可执行的平台同步通道'
-      : '无任何可执行的同步通道（第三方技能不入库，也无平台写通道）';
+      : '无任何可执行的同步通道（未声明技能不入库，也无平台写通道）';
   return { blocked, targets };
 }
 

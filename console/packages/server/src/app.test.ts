@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Asset } from '@forge/schema';
 import { createHandler } from './app.js';
 import { SSEBus } from './sse.js';
@@ -15,7 +18,6 @@ function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/${id}` },
@@ -39,10 +41,10 @@ const state: RegistryState = {
       payload: { basename: 'CLAUDE.md', lines: 144, content: '# KOL\nlong content...', contentHash: 'aaaa1111' },
     }),
     mk('hook-rule:push-guard-master-gate', 'hook-rule', {
-      payload: { whenHuman: '工具 Bash 且 命令(当前) ~git push', actions: [{ op: 'deny' }] },
+      payload: { whenHuman: '工具 Bash 且 命令(当前) ~git push', actions: [{ op: 'deny' }], registry: { declared: true } },
     }),
     mk('custom:toolchain-latest', 'custom', { payload: { health: 'GREEN', generatedAt: '2026-11-03T04:00:00+08:00', redlineCount: 0 } }),
-    mk('skill:ecc-deep-research', 'skill', { provenance: 'third-party' }),
+    mk('skill:ecc-deep-research', 'skill'),
     mk('skill:user-editable', 'skill', {
       name: 'editable',
       payload: { content: 'original body' },
@@ -55,11 +57,10 @@ const state: RegistryState = {
       name: 'grepai-watch',
       platforms: [],
       source: { collector: 'test', path: 'systemd://user/grepai-watch.service', platform: 'none' },
-      payload: { scope: 'user', active: 'active' },
+      payload: { scope: 'user', active: 'active', registry: { declared: true } },
     }),
     mk('service:systemd-external-thing.service', 'service', {
       name: 'external-thing',
-      provenance: 'third-party',
       platforms: [],
       source: { collector: 'test', path: 'systemd://user/external-thing.service', platform: 'none' },
       payload: { scope: 'user', active: 'active' },
@@ -68,17 +69,17 @@ const state: RegistryState = {
       name: 'toolchain-start-all',
       platforms: [],
       source: { collector: 'test', path: 'systemd://system/toolchain-start-all.service', platform: 'none' },
-      payload: { scope: 'system', active: 'active' },
+      payload: { scope: 'system', active: 'active', registry: { declared: true } },
     }),
     mk('service:repo-sync-gqt', 'service', {
       name: 'repo-sync · gqt',
       source: { collector: 'test', path: '/tmp/repo-sync/repos.d/gqt.json' },
-      payload: { active: 'dead', config: { enabled: true } },
+      payload: { active: 'dead', config: { enabled: true }, registry: { declared: true } },
     }),
     mk('service:repo-sync-devforge', 'service', {
       name: 'repo-sync · devforge',
       source: { collector: 'test', path: '/tmp/repo-sync/repos.d/devforge.json' },
-      payload: { active: 'disabled', config: { enabled: false } },
+      payload: { active: 'disabled', config: { enabled: false }, registry: { declared: true } },
     }),
   ],
   relations: [{ from: 'hook-rule:push-guard-master-gate', to: 'hook-script:x.sh', type: 'mounts' }],
@@ -92,14 +93,20 @@ const actionLog: Array<{ unit: string; action: string }> = [];
 const ruleToggles: Array<{ name: string; enabled: boolean }> = [];
 let server: Server;
 let base = '';
+let declareRoot = '';
+let declareOwnedYaml = '';
 
 beforeAll(async () => {
   const sse = new SSEBus();
   const pushed: Asset[] = [];
+  declareRoot = mkdtempSync(join(tmpdir(), 'forge-declare-route-'));
+  declareOwnedYaml = join(declareRoot, 'owned.yaml');
+  writeFileSync(declareOwnedYaml, '# 声明路由测试夹具\nentries:\n');
   const handler = createHandler({
     getState: () => state,
     token: TOKEN,
     sse,
+    declareRegistryFile: () => declareOwnedYaml,
     workspaces: () => [
       { id: 'kol', name: 'King of Likes', projects: [{ path: '/mnt/d/GodotProjects/king-of-likes', harnesses: ['claude'] }], residents: ['Fronti'] },
       { id: 'devforge', name: 'dev-forge 工具链', projects: [] },
@@ -180,7 +187,10 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 
-afterAll(() => server.close());
+afterAll(() => {
+  server.close();
+  rmSync(declareRoot, { recursive: true, force: true });
+});
 
 async function get(path: string, token?: string): Promise<{ status: number; body: any }> {
   const res = await fetch(base + path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -225,7 +235,9 @@ describe('api endpoints', () => {
     const r = await get('/api/overview', TOKEN);
     expect(r.body.total).toBe(13);
     expect(r.body.counts['hook-rule']).toBe(1);
-        expect(r.body.health.status).toBe('GREEN');
+    // ADR-0011：declared 是唯一归属标签——夹具 5 条盖章（hook-rule + systemd 服务 ×4）
+    expect(r.body.declaredTotal).toBe(5);
+    expect(r.body.health.status).toBe('GREEN');
   });
 
   it('assets list filters by kind and strips heavy payload fields', async () => {
@@ -242,16 +254,30 @@ describe('api endpoints', () => {
     expect(r.body.assets.some((a: Asset) => a.id.includes('push-guard'))).toBe(true);
   });
 
-  it('provenance filter separates dependency shelf', async () => {
-    const r = await get('/api/assets?provenance=third-party', TOKEN);
-    expect(r.body.assets.every((a: Asset) => a.provenance === 'third-party')).toBe(true);
-    expect(r.body.assets.length).toBeGreaterThan(0);
+  it('declared filter separates the undeclared shelf', async () => {
+    const declared = await get('/api/assets?declared=true', TOKEN);
+    expect(declared.body.assets.map((a: Asset) => a.id).sort()).toEqual([
+      'hook-rule:push-guard-master-gate',
+      'service:repo-sync-devforge',
+      'service:repo-sync-gqt',
+      'service:systemd-grepai-watch.service',
+      'service:systemd-toolchain-start-all.service',
+    ]);
+    const undeclared = await get('/api/assets?declared=false', TOKEN);
+    expect(undeclared.body.assets.length).toBeGreaterThan(0);
+    expect(undeclared.body.assets.every((a: Asset) => (a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true)).toBe(true);
+    expect(undeclared.body.assets.some((a: Asset) => a.id === 'skill:ecc-deep-research')).toBe(true);
   });
 
-  it('graph returns nodes and cross-referenced edges only', async () => {
+  it('graph returns nodes with declared flag and cross-referenced edges only', async () => {
     const r = await get('/api/graph?kind=hook-rule', TOKEN);
     expect(r.body.nodes).toHaveLength(1);
+    expect(r.body.nodes[0]).toMatchObject({ id: 'hook-rule:push-guard-master-gate', declared: true });
+    expect(r.body.nodes[0]).not.toHaveProperty('provenance');
     expect(r.body.edges).toHaveLength(0); // hook-script:x.sh 被过滤后不再连边
+    const mixed = await get('/api/graph', TOKEN);
+    const undeclaredNode = mixed.body.nodes.find((n: { id: string }) => n.id === 'skill:ecc-deep-research');
+    expect(undeclaredNode.declared).toBe(false);
   });
 
   it('effective resolves project + agent', async () => {
@@ -279,9 +305,9 @@ describe('api endpoints', () => {
     const ccRule = cc.kinds.find((k: { kind: string }) => k.kind === 'hook-rule');
     expect(ccRule.discovery.registry).toBe('devforge-hooks-engine');
     expect(ccRule.registryPlatforms).toEqual(['claude-code']);
-    // 自建数：全量计数（不受清单截断影响）
-    expect(ccRule.firstPartyCount).toBeGreaterThan(0);
-    expect(ccRule.firstPartyCount).toBeLessThanOrEqual(ccRule.assetCount);
+    // 已声明数：全量计数（不受清单截断影响；ADR-0011 归属唯一标签 = payload.registry.declared）
+    expect(ccRule.declaredAssetCount).toBeGreaterThan(0);
+    expect(ccRule.declaredAssetCount).toBeLessThanOrEqual(ccRule.assetCount);
     expect(r.body.unadapted.assetCount).toBe(3);
     expect(r.body.unadapted.kinds[0].kind).toBe('service');
     expect(r.body.declaredCount).toBe(10); // 唯一声明资产：cc 10（含库内注册的 store-only）；deployment fixture 已移除
@@ -318,7 +344,6 @@ describe('api endpoints', () => {
             name: 'my-thing',
             attach: { level: 'user' },
             enforcement: 'advisory',
-            provenance: 'first-party',
             source: { collector: 'push', path: '/tmp/x' },
           },
         ],
@@ -328,7 +353,7 @@ describe('api endpoints', () => {
     expect((await good.json()).accepted).toBe(1);
   });
 
-  it('service actions: only first-party user units', async () => {
+  it('service actions: only declared user units', async () => {
     const post = (body: unknown) =>
       fetch(base + '/api/services/actions', {
         method: 'POST',
@@ -446,6 +471,52 @@ describe('api endpoints', () => {
     // 非法 URI 编码 → 400（客户端错误），不是 500
     expect((await post({ confirm: true, content: 'x' }, '%')).status).toBe(400);
     expect((await get('/api/assets/%', TOKEN)).status).toBe(400);
+  });
+
+  it('POST /api/declare: confirm 门、assetId 模式追加声明并触发重采', async () => {
+    const post = (body: unknown) =>
+      fetch(base + '/api/declare', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await post({ assetId: 'skill:ecc-deep-research', truthId: 'ecc-research' })).status).toBe(400); // 缺 confirm
+
+    const ok = await post({ assetId: 'skill:ecc-deep-research', truthId: 'ecc-research', meta: { owner: 'jerry' }, confirm: true });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, truthId: 'ecc-research' });
+    const text = readFileSync(declareOwnedYaml, 'utf8');
+    expect(text).toContain('id: "ecc-research"');
+    expect(text).toContain('ids: ["skill:ecc-deep-research"]');
+    expect(text).toContain('meta: { owner: "jerry" }');
+    // 追加的条目能被真实 registry 加载读回（schema 合法、无诊断）
+    const { loadRegistryEntries } = await import('@forge/collectors');
+    const loaded = await loadRegistryEntries(declareRoot);
+    expect(loaded.entries.some((e) => e.id === 'ecc-research')).toBe(true);
+    expect(loaded.diagnostics).toHaveLength(0);
+  });
+
+  it('POST /api/declare: path 模式生成 pathPrefix 条目；path 不存在 400、assetId 不存在 409', async () => {
+    const post = (body: unknown) =>
+      fetch(base + '/api/declare', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const badPath = await post({ path: '/tmp/never-collected.md', confirm: true });
+    expect(badPath.status).toBe(400);
+    expect(String((await badPath.json()).error)).toContain('path 不在当前采集中');
+
+    const ghost = await post({ assetId: 'skill:ghost', truthId: 'ghost', confirm: true });
+    expect(ghost.status).toBe(409);
+
+    const ok = await post({ path: '/tmp/instruction:king-of-likes/CLAUDE.md', truthId: 'kol-claude-md', confirm: true });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, truthId: 'kol-claude-md' });
+    const text = readFileSync(declareOwnedYaml, 'utf8');
+    expect(text).toContain('pathPrefix: "/tmp/instruction:king-of-likes/CLAUDE.md"');
+    const backups = readdirSync(declareRoot).filter((f) => f.startsWith('owned.yaml.forge-bak-'));
+    expect(backups.length).toBeGreaterThanOrEqual(1);
   });
 
   it('unknown path 404s as json', async () => {
