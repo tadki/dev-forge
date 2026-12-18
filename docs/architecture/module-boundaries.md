@@ -2,13 +2,13 @@
 
 > Owner 2026-12-18 定稿。本文件是**后续开发的核查基准**：做完任何改动，照着 §4 核查清单审计一遍。
 > 核心原则：**Git 为核心**——版本树是唯一对比/合并/历史基座；一个东西不扫多遍做同样的事；写面同样用共同基座。
-> 语义背景见 [segments-model.md](./segments-model.md)（三维模型、声明后果族、平台落点闭环、对账条目退役映射）。
-> 代码锚点行号对应 2026-12-18 的 main（f8bfb63 之后）；函数名/路径优先于行号。
+> 语义背景见 [ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)（三维模型、声明后果族、平台落点闭环、对账条目退役映射的决策由来）。
+> 代码锚点行号对应 2026-12-18 的 main；函数名/路径优先于行号。
 
 ## §0 文件 / 资产（Asset Model 定稿，2026-12-18 复核）
 
-> 以 [asset-model.html](./asset-model.html) 为准：**文件只做「可引用的身份」（sha），版本树留给「组合快照」；
-> 文件已有内容级历史，不再需要第二份。** 下列条文以这一版为准，此前的「文件级树 / 对账漂移锚定进版本树」做法已废除。
+> **文件只做「可引用的身份」（sha），版本树留给「组合快照」；
+> 文件已有内容级历史，不再需要第二份。** 决策与配图说明见 [ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)，下列条文以该定稿为准。
 
 - **文件（底层文件）= 扫描面扫出来的东西**（脚本 / JSON / Markdown / 平台配置的文件化产物）。
   文件有指纹（sha256）与内容级历史（assets 仓 git 或真源库）；**文件不建版本树**，文件的变动
@@ -56,14 +56,13 @@
 
 所有采集器输出统一进 `state.assets`；归属由 overlay（`console/packages/collectors/src/store/overlay.ts`，registry.d 盖戳）在采集后判定，采集器不自判归属。
 
-### §1.2 「projection 观测资产」去重细节
+### §1.2 投影观测不是资产（Asset Model 修正 2026-12-18）
 
-`devforge-projections.ts` 原本产出两类东西：
+`devforge-projections` 原先产出 `custom:projection-<ref>-<file>` 一条条"观测资产"——把组合成员的投影 sha vs 真源 sha 塞进 `kind: custom` 的资产列表。
+**这违反 Asset Model**：资产只能是人工注册的组合（registry entry）；投影文件是资产生效的方式、不是资产；而且这些信息与组合版本树的 `tree.drift` + `members` 完全重复、无任何消费者。
 
-1. `custom:projection-<ref>-<file>` 观测资产，`payload.drifted` 由**手搓 `fileSha256(projFile) vs fileSha256(truthPath)`** 算出（原指纹层，同文件内 `fileSha256` 定义）；
-2. `payload.treeDrift`（来自 `scanTree` 内的 `tree.drift(p)`，git 口径）。
-
-**两套漂移判定在同一采集器里并存** → 去重后 `drifted` 诊断与观测资产判定取 `treeDrift`（`tree.drift`，`tree.ts:328`）；sha256 仅保留为观测标注（`source.sha256` + `payload.truthSha256/projectionSha256`），不再参与漂移判定。**无树（`scanTree` 返回 null）→ 扫描不建树、不自产判定：`payload.drifted = null`、tag `notree`、不发漂移 warn**。G4 缺失信号（`tSha === null` store-missing / `pSha === null` 未物化）保留为独立的文件存在性告警。
+处置：采集器**不再 push asset**，只发 diagnostics（缺失 / 未物化 / 树漂移 warn），树簿记写（syncTruth / captureExternalChanges）保留。
+漂移判定单一来源 = 版本树 `tree.drift`（`tree.ts:328`）；G4 缺失信号（tSha/pSha null）保留为独立存在性 warn。
 
 ### §1.3 写侧调用方全清单（4 份备份实现 · 3 套执行器 · 3 处 store 写入）
 
@@ -137,3 +136,9 @@
 - [ ] 是否引入了注册事件钩子（应无）？
 - [ ] 文件层（采集物）是否被当成资产/建了版本树（应无：树只给 registry 组合）？
 - [ ] 新增「资产」是否经人手工注册为组合（registry entry）？
+
+## §5 已知限制
+
+- **两个 id 空间并存**（批 G 决定 2，2026-12-18）：store assetId（shadow 树，如 `hook-script_*.sh.git`）与 forge ref（类 2 组合树）并行，统一留待后续；孤儿检测因此是 WARN 级（孤儿清单 = intake 收编候选，不是错误）。
+- **跨投影对比基座待补**：`tree.ts:328` 现只算 truth vs 单投影；`projection/<a>` vs `projection/<b>`（content-drift 的树内落点）待实现。
+- **类 1 直读库**：hooks 引擎经 `engine-paths.json` 直读资产库 = 框架内部消费，不经 forge 接口；类 1 平台落点继续 shadow 版本树（批 G 决定 1）。

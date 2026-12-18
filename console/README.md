@@ -1,8 +1,8 @@
 # forge-console
 
-dev-forge harness 的只读监控台：采集器（12 个内置）→ 标准资产模型（`forge-asset/1`）→ builtin-http API（token + SSE）→ React Web UI（KOL Neo-Brutalism 设计系统 · 方案 E 紫调夜幕）。
+dev-forge harness 的只读监控台：采集器（14 个内置）→ 标准资产模型（`forge-asset/1`）→ builtin-http API（token + SSE）→ React Web UI（KOL Neo-Brutalism 设计系统 · 方案 E 紫调夜幕）。
 
-设计规格：[`../docs/harness-console-plan.md`](../docs/harness-console-plan.md)（四层架构 / 作用域 lattice / 平台适配）。
+架构现状：[`../docs/architecture/console.md`](../docs/architecture/console.md)；契约：[`../docs/contracts/console.md`](../docs/contracts/console.md)；方案决策：ADR-0003。
 
 ## 快速开始
 

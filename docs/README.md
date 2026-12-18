@@ -50,18 +50,13 @@
 
 ### 3.2 架构现状
 
-| 文档 | 讲什么 | 状态 | 备注 |
-|---|---|---|---|
-| [`docs/architecture/overview.md`](architecture/overview.md) | 全局三条主链、模块边界、依赖红线、关键状态读写矩阵 | 就位 | — |
-| [`docs/refactor/architecture.md`](refactor/architecture.md) | 框架边界与目标架构（Phase 0 冻结） | 待迁移 | 重构收尾后并入 `docs/architecture/`（框架边界篇） |
-| [`docs/refactor/module-contracts.md`](refactor/module-contracts.md) | 模块边界契约与核查清单（Owner 2026-12-18 定稿） | 待迁移 | 收尾后改为 `docs/architecture/module-boundaries.md`；源码注释引用同步 |
-| [`docs/refactor/segments-model.md`](refactor/segments-model.md) | 非文件资产纳入版本树的三维模型（Owner 2026-12-18 纠正） | 待迁移 | 取舍部分改写为 ADR，模型部分并入 `docs/architecture/` |
-| [`docs/refactor/machines.md`](refactor/machines.md) | 跨机器口子（机器 profile）结构占位 | 待迁移 | 收尾后并入 `docs/architecture/` |
-| [`docs/refactor/baseline.md`](refactor/baseline.md) | Phase 0 生产基线快照与各阶段对照 | 待迁移 | 收尾后归档 |
-| [`docs/refactor/inventory.md`](refactor/inventory.md) | Phase 0 冻结盘点（框架/资产/测试/文档/配置去向） | 待迁移 | 收尾后归档 |
-| [`docs/refactor/migration.md`](refactor/migration.md) | 迁移引擎与扫描收编接口草案（Phase 4 口子） | 待迁移 | 收尾后按域并入 `docs/contracts/`；`bin/forge` 头注引用同步 |
-| [`docs/refactor/forge-interface.md`](refactor/forge-interface.md) | forge 统一取用接口（Phase 4 第一批交付） | 待迁移 | 收尾后并入 `docs/contracts/registry.md` 或拆分册 |
-| [`docs/harness-console-plan.md`](harness-console-plan.md) | forge-console 设计方案（已实施 M0+M1；`console/README.md` 以它为设计规格） | 待迁移 | console 在役迭代结束后拆写 `docs/architecture/console.md`（现状架构），实施过程记录归档；期间原件不动 |
+| 文档 | 讲什么 |
+|---|---|
+| [`docs/architecture/overview.md`](architecture/overview.md) | 全局三条主链、模块边界、依赖红线、关键状态读写矩阵 |
+| [`docs/architecture/framework-boundaries.md`](architecture/framework-boundaries.md) | 框架边界铁律、契约面、测试三层、双仓布局、钩子架构/内容分离机制 |
+| [`docs/architecture/module-boundaries.md`](architecture/module-boundaries.md) | 模块边界契约与核查清单（Owner 2026-12-18 定稿；owns 矩阵、数据流锚点、重复地图、核查清单） |
+| [`docs/architecture/machines.md`](architecture/machines.md) | 机器 profile 口子、console.config 配置分层、171 CI runner 现状与坑 |
+| [`docs/architecture/console.md`](architecture/console.md) | forge-console 四层结构、动作面、安全边界、设计系统、运行部署指针 |
 
 ### 3.3 机器契约
 
@@ -69,13 +64,18 @@
 
 | 分册 | 管什么 |
 |---|---|
-| [`contracts/registry.md`](contracts/registry.md) | `forge-registry.json` entry schema、`bin/forge` 子命令面、环境变量、写入边界与闭包守护 |
+| [`contracts/forge-cli.md`](contracts/forge-cli.md) | `forge-registry.json` entry schema、`bin/forge` 子命令面、两类投影、响应信封、投影区布局与同步纪律、forge HTTP 面 |
+| [`contracts/versioning.md`](contracts/versioning.md) | 组合版本树（git 语义映射、truth=库基线、物化布局、adopt 三向裁决、消费方矩阵） |
+| [`contracts/migrate.md`](contracts/migrate.md) | 迁移引擎 plan/apply/rollback、intake 收编流程、写入边界与共享原语 |
+| [`contracts/console.md`](contracts/console.md) | `forge-asset/1` 信封与 Asset 字段、kind 枚举、scope lattice、Effective 合并语义、API 面与采集器契约 |
 
 ### 3.4 决策记录
 
 | 编号 | 标题 |
 |---|---|
 | [ADR-0001](adr/0001-adopt-gqt-layered-doc-system.md) | 采用 gqt 分层文档体系（十一类文档 + 唯一索引 + 维护指引） |
+| [ADR-0002](adr/0002-asset-model-v2-files-and-compositions.md) | 资产模型 v2：文件库 + 组合壳，文件不建版本树 |
+| [ADR-0003](adr/0003-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进 |
 
 ### 3.5 操作指南
 
@@ -103,7 +103,7 @@
 
 | 位置 | 讲什么 |
 |---|---|
-| [`docs/archive/`](archive/README.md) | 登记表 + 四份历史件（cutover、migration-plan、ci-setup-report、toolchain-history-incident）与两棵退役代码快照（backup-see1333、hooks-old） |
+| [`docs/archive/`](archive/README.md) | 登记表 + 六份历史件（cutover、migration-plan、ci-setup-report、toolchain-history-incident、baseline-20261216、inventory-20261216）；退役代码快照与拆净原件已经 Owner 批准删除（登记表留有注记） |
 
 ### 3.9 周期台账
 
@@ -131,7 +131,7 @@
 | `console/packages/schema/` | `forge-asset/1` schema 定义 | schema 是事实源；契约分册与之对齐 |
 | `platforms/codex/README.md` + `codex.yaml` | 平台口子说明与能力矩阵骨架（接入模板性质），随代码走 | platforms 组件 |
 | `.githooks/README.md` | 本仓 git hooks 约定说明 | 随代码走 |
-| `packages/engine/engine-paths.json`、`forge-registry.json`、`packages/engine/contract.json` | 机器面真源文件 | 契约分册与它们对齐；`forge-registry.json` 见 [`contracts/registry.md`](contracts/registry.md) |
+| `packages/engine/engine-paths.json`、`forge-registry.json`、`packages/engine/contract.json` | 机器面真源文件 | 契约分册与它们对齐；`forge-registry.json` 见 [`contracts/forge-cli.md`](contracts/forge-cli.md) |
 | `.github/workflows/ci.yml` | CI 工作流真源 | 事实源；说明见 [`docs/engineering/ci.md`](engineering/ci.md) |
 
 ## 5. 登记规则

@@ -19,9 +19,9 @@ repository, checked out at `assets/` (gitignored here); this repo owns the
 
 ## Why dev-forge
 
-- **Hooks engine.** One JSON-configured rules engine wired into Claude Code's nine
-  hook points; fail-open by design — any internal error passes the original payload
-  through instead of blocking the host tool.
+- **Hooks engine.** One JSON-configured rules engine wired into Claude Code's eleven hook
+  points (measured 2026-12-18); fail-open by design — any internal error passes the
+  original payload through instead of blocking the host tool.
 - **`forge` fetch CLI.** One ref-based interface to every asset: resolve, project,
   verify, read/write/run — no consumer ever imports asset internals.
 - **forge-console.** Read-only monitoring console: collectors → standard asset model
@@ -57,7 +57,7 @@ gh repo clone tadki/dev-forge ~/tools/dev-forge
 gh repo clone Popkit-Games/dev-forge-assets ~/tools/dev-forge/assets
 
 # 3. One-time install: backs up the current hooks section,
-#    renders the 9 hook-point registrations, verifies idempotency
+#    renders the hook-point registrations, verifies idempotency
 bash bootstrap/bootstrap.sh
 
 # 4. Health check (repeatable) / roll back if needed

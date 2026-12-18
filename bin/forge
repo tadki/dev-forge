@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # forge — dev-forge 资产统一取用接口（Phase 4 v1，Owner 2026-12-17 定案）
 # 职责：ref → 解析（真源 assets/）→ 投影区物化 → 指纹校验 → 读/写/执行。
-# 设计文档：docs/refactor/migration.md「资产统一取用接口 v2」。
+# 契约文档：docs/contracts/forge-cli.md（取用接口 v2 与注册表 schema）。
 # 投影区（类 2 自建可调用资产）：~/.local/share/dev-forge/projections/
 # 审计：~/.local/share/dev-forge/projections/.audit.jsonl
 set -euo pipefail

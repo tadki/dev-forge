@@ -1,6 +1,6 @@
 # platforms/codex —— 平台占位（Phase 4 口子，不实现）
 
-> 架构约定（docs/refactor/architecture.md §2）：资产按类别组织，适配代码按平台组织；
+> 架构约定（docs/architecture/framework-boundaries.md §2）：资产按类别组织，适配代码按平台组织；
 > Codex 只留口子，不实现。本目录是那口子的物理占位。
 
 ## 位置约定
