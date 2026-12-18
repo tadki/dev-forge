@@ -128,6 +128,24 @@ describe('AssetTree: git-backed per-asset version tree', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('drift is content-based: same tree on diverged commit graph is NOT drifted', () => {
+    const { root, deps } = tmpRoot();
+    const t = AssetTree.open('script:same', deps);
+    t.syncTruth([{ treePath: 'demo.sh', content: 'v1' }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    // truth 前进到 v2；投影侧捕获出同内容（v2）的提交 → 提交图分叉但内容一致
+    t.syncTruth([{ treePath: 'demo.sh', content: 'v2' }], 'sync: v2');
+    t.commitProjection('claude-code', [{ treePath: 'demo.sh', content: 'v2' }], 'capture: external change');
+    const d = t.drift('claude-code');
+    expect(d).not.toBeNull();
+    expect(d!.ahead + d!.behind).toBeGreaterThan(0); // 提交图确实分叉
+    expect(d!.drifted).toBe(false); // 但内容一致 → 不算漂移
+    // 内容真不同 → drifted
+    t.commitProjection('claude-code', [{ treePath: 'demo.sh', content: 'v3-variant' }], 'capture: real change');
+    expect(t.drift('claude-code')!.drifted).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it('mergeBase finds the common ancestor and mergeTrees auto-merges disjoint changes', () => {
     const { root, deps } = tmpRoot();
     const t = AssetTree.open('script:merge', deps);

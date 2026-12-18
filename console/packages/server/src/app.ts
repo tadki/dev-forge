@@ -21,6 +21,7 @@ import {
   versioningReplay,
   versioningAdoptTruth,
   versioningDeletePointer,
+  versioningFileAtRev,
   type VersioningEnv,
 } from './versioning-action.js';
 import { CONTENT_MAX_CHARS } from './asset-content-action.js';
@@ -420,8 +421,18 @@ export function createHandler(deps: AppDeps) {
         if (!deps.versioningDeps) return json(res, 501, { error: 'versioning 未配置' });
         const env = deps.versioningDeps();
         if (!verMatch[1]) return json(res, 200, { assets: listVersioningAssets(env) });
-        const overview = versioningAssetOverview(decodeURIComponent(verMatch[1]), env);
-        if (!overview) return json(res, 404, { error: `unknown versioning asset: ${decodeURIComponent(verMatch[1])}` });
+        const assetId = decodeURIComponent(verMatch[1]);
+        // 文件级历史模式：?rev=&path= → 树内任意成员任意 commit 内容
+        const fileRev = url.searchParams.get('rev');
+        const filePath = url.searchParams.get('path');
+        if (fileRev && filePath) {
+          const fr = versioningFileAtRev(assetId, fileRev, filePath, env);
+          if (fr.status === 'unknown') return json(res, 404, { error: fr.output });
+          if (fr.status === 'invalid') return json(res, 400, { error: fr.output });
+          return json(res, 200, fr.data);
+        }
+        const overview = versioningAssetOverview(assetId, env);
+        if (!overview) return json(res, 404, { error: `unknown versioning asset: ${assetId}` });
         return json(res, 200, overview);
       }
       if (verMatch && req.method === 'POST') {

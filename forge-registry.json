@@ -1,5 +1,5 @@
 {
-  "_comment": "forge 统一取用接口的 ref 注册表（Phase 4 v1）。truth_files 相对 assets/ 根；proj_rel 相对投影区根；run 里的 {proj} 会被替换为投影根。新增资产 = 落一条 entry。",
+  "_comment": "forge 统一取用接口的 ref 注册表（资产模型 v2）。每条 entry = 一个资产壳（组合）：truth_files = 运行闭包成员清单（必须 ⊇ 脚本 import/source 图；相对 assets/ 根；同一文件可被多条 entry 声明 = 合法共享）；proj_rel 必须是目录（相对投影区根，非主平台物化在 proj_rel@<platform>）；run 里的 {proj} 会被替换为投影根。新增资产 = 落一条 entry；闭包覆盖与孤儿检测由 tests/test_forge_registry_closure.sh 守护。",
   "entries": {
     "adapter:hindsight-mcp-remote": {
       "kind": "adapter",
@@ -38,10 +38,13 @@
       "kind": "autopilot",
       "name": "Multica 更新 watchdog（脚本）",
       "truth_files": [
-        "autopilots/version_check.py"
+        "autopilots/version_check.py",
+        "autopilots/multica_helpers.py",
+        "autopilots/kill_switch.py"
       ],
       "proj_rel": "autopilots/version_check",
       "run": "python3 {proj}/version_check.py",
+      "strip_prefix": "autopilots/",
       "platforms": [
         "multica"
       ],
@@ -55,6 +58,45 @@
       ],
       "proj_rel": "toolchain/toolchain_daily_check",
       "run": "python3 {proj}/toolchain_daily_check.py"
+    },
+    "toolchain:mcp_state_relocate": {
+      "kind": "toolchain",
+      "name": "MCP 状态中性目录迁移工具",
+      "truth_files": [
+        "toolchain/mcp_state_relocate.py",
+        "toolchain/toolchain_daily_check.py"
+      ],
+      "proj_rel": "toolchain/mcp_state_relocate"
+    },
+    "toolchain:hybrid_search": {
+      "kind": "toolchain",
+      "name": "grepai hybrid 搜索 sidecar",
+      "truth_files": [
+        "toolchain/hybrid_search/hybrid_search.py",
+        "toolchain/hybrid_search/hybrid_mcp.py",
+        "toolchain/hybrid_search/smoke_test.py"
+      ],
+      "proj_rel": "toolchain/hybrid_search"
+    },
+    "hook:declaration": {
+      "kind": "hook",
+      "name": "钩子声明集（rules + repos + manifest）",
+      "truth_files": [
+        "hooks/rules-v2.json",
+        "hooks/rules.d/plan-mode-auto-allow.json",
+        "hooks/rules.d/push-guard-gates.json",
+        "hooks/rules.d/runscript-mounts.json",
+        "hooks/rules.d/stop-guard-background-tasks.json",
+        "hooks/rules.d/stop-guard-subagents.json",
+        "hooks/rules.d/taskstop-sidecar-sync.json",
+        "hooks/repos.json",
+        "hooks/manifest.yaml"
+      ],
+      "proj_rel": "hook/declaration",
+      "platforms": [
+        "claude-code"
+      ],
+      "primary_platform": "claude-code"
     },
     "script:reconcile-working-branch": {
       "kind": "script",

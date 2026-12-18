@@ -39,11 +39,29 @@ resolve_ref() {
 }
 
 cmd_resolve() {
-  local ref="${1:?usage: forge resolve <ref>}"
+  # forge resolve <ref>[@<platform>]：组合 → 成员/坐标 JSON（平台 → 投影坐标；主平台 proj_rel，其余 proj_rel@<platform>）
+  local spec="${1:?usage: forge resolve <ref>[@<platform>]}"
+  local ref="${spec%%@*}" platform=""
+  [[ "$spec" == *@* ]] && platform="${spec##*@}"
   local entry; entry=$(resolve_ref "$ref")
-  local proj; proj=$(echo "$entry" | jq -r '.proj_rel')
-  local truth; truth=$(truth_files "$entry" | fingerprints_of)
-  jq -n --arg ref "$ref" --arg kind "$(echo "$entry" | jq -r .kind)"         --arg proj "$PROJ_ROOT/$proj" --argjson sha "$truth"         '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$sha}'
+  if [ -n "$platform" ] && ! platform_allowed "$entry" "$platform"; then
+    die "平台未声明：$platform（declared: $(platforms_of "$entry" | tr '\n' ' ')）"
+  fi
+  local proj; proj=$(proj_dir "$entry" "$platform")
+  # 闭包完整性：成员缺失显式报错（与 resolver 同口径）
+  local missing; missing=$(echo "$entry" | jq -r '.truth_files[]' | while read -r f; do [ -f "$ASSETS_ROOT/$f" ] || echo "$f"; done)
+  [ -z "$missing" ] || die "registry 成员在库中缺失：$(echo "$missing" | tr '\n' ' ')"
+  local pin=""
+  local tree; tree=$(tree_of "$ref")
+  if [ -d "$tree" ] && [ -n "$platform" ]; then
+    pin=$(GIT_DIR="$tree" git rev-parse --verify -q "refs/heads/projection/$platform" 2>/dev/null || true)
+  fi
+  jq -n --arg ref "$ref" --arg kind "$(echo "$entry" | jq -r .kind)" --arg platform "$platform" --arg proj "$proj" \
+        --argjson pin "${pin:-\"\"}" \
+        --argjson platforms "$(echo "$entry" | jq '.platforms // []')" \
+        --argjson truth "$(truth_files "$entry" | fingerprints_of)" \
+        '{ref:$ref, kind:$kind, platform:($platform | if . == "" then null else . end), projection:$proj,
+          pin:($pin | if . == "" then null else . end), platforms:$platforms, truth_sha256:$truth}'
 }
 
 # peel_rel <entry> <truth_rel>：truth 文件相对投影根的位置（= truth_rel 去掉 assets/<类别>/ 前缀后的部分）
@@ -57,6 +75,32 @@ peel_rel() {
   fi
 }
 
+# ---- 组合解析镜像（与 @forge/collectors composition resolver 同口径）----
+platforms_of() { echo "$1" | jq -r '.platforms[]? // empty'; }
+primary_of() { echo "$1" | jq -r '(.primary_platform // (.platforms[0]? // "")) // ""'; }
+
+# platform_allowed <entry> <platform>：声明平台校验（缺省声明 → 只许主投影 / 空平台）
+platform_allowed() {
+  local entry="$1" p="$2"
+  echo "$entry" | jq -e --arg p "$p" '(.platforms // []) | index($p)' >/dev/null 2>&1
+}
+
+# proj_dir <entry> <platform?>：投影物化目录（主平台 proj_rel；其余 proj_rel@<platform>）
+proj_dir() {
+  local entry="$1" p="${2:-}"
+  local rel; rel=$(echo "$entry" | jq -r '.proj_rel // empty')
+  [ -n "$rel" ] || die "entry 缺 proj_rel"
+  local primary; primary=$(primary_of "$entry")
+  if [ -n "$p" ] && [ -n "$primary" ] && [ "$p" != "$primary" ]; then
+    echo "$PROJ_ROOT/$rel@$p"
+  else
+    echo "$PROJ_ROOT/$rel"
+  fi
+}
+
+# tree_of <ref>：版本树 bare 仓路径
+tree_of() { echo "$HOME/.local/share/dev-forge/versioning/${1//:/_}.git"; }
+
 truth_files() {
   # entry.truth_files = [relpath...]（相对 assets 根）；逐个输出 "abs\trel"
   local entry="$1" f
@@ -67,7 +111,7 @@ truth_files() {
 
 fingerprints_of() {
   # <path>\t<rel> 流 → sha256 映射 JSON
-  local line p r
+  local p r
   echo -n '{'
   local first=1
   while IFS=$'\t' read -r p r; do
@@ -84,7 +128,8 @@ cmd_sync() {
   local ref="${1:?usage: forge sync <ref>}"
   local entry
   entry=$(resolve_ref "$ref")
-  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local proj
+  proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   mkdir -p "$(dirname "$proj")"
   truth_files "$entry" | while IFS=$'\t' read -r p r; do
     # 投影内保持资产内相对层级（去掉 truth_files 顶部前缀 → 相对 proj_rel 之后的部分）：
@@ -101,34 +146,69 @@ cmd_sync() {
 }
 
 cmd_get() {
-  # 支持 <ref>[@<hash>]：带 hash 时从投影线 git 读历史版本内容；不带则读当前投影信封
-  local spec="${1:?usage: forge get <ref>[@<hash>]}"
-  local ref="${spec%%@*}" hash=""
-  [[ "$spec" == *@* ]] && hash="${spec##*@}"
-  local entry
-  entry=$(resolve_ref "$ref")
-  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  # forge get lib:<rel>[@<rev>]                —— 文件模式：从 assets 库（或其历史 rev）读文件内容
+  # forge get <ref>[@<rev>[:<treePath>]]      —— 组合模式：带 :path 读该 commit 树内成员；带 rev 读历史版（版本树优先，回落投影线）；
+  #                                              不带 rev 读当前投影信封（含 files 清单 = 成员 treePath → sha）
+  local spec="${1:?usage: forge get <ref>[@<rev>[:<treePath>]] | lib:<rel>[@<rev>]}"
+  if [[ "$spec" == lib:* ]]; then
+    local body="${spec#lib:}" rev="HEAD"
+    if [[ "$body" == *@* ]]; then
+      local left="${body%%@*}"; rev="${body##*@}"; body="$left"
+    fi
+    # 库内相对路径（取最后 @ 之后；路径本身可能含 @ 前缀非法，按最后 @ 拆）
+    local content
+    content=$(git -C "$ASSETS_ROOT" show "$rev:$body" 2>/dev/null) || die "lib 内容读取失败：$spec（assets 仓无此文件或 rev）"
+    local sha; sha=$(printf '%s' "$content" | sha256sum | awk '{print $1}')
+    jq -n --arg ref "lib:$body" --arg rev "$rev" --arg content "$content" --arg sha "$sha" \
+      '{ref:$ref, kind:"lib", lib:true, rev:$rev, content:$content, sha256:$sha, source:"assets"}'
+    return
+  fi
+
+  local ref_spec="${spec%%@*}" rest=""
+  [[ "$spec" == *@* ]] && rest="${spec##*@}"
+  local hash="" tree_path=""
+  if [ -n "$rest" ]; then
+    if [[ "$rest" == *:* ]]; then
+      hash="${rest%%:*}"; tree_path="${rest#*:}"
+    else
+      hash="$rest"
+    fi
+  fi
+  local ref="$ref_spec"
+  local entry; entry=$(resolve_ref "$ref")
+  local proj
+  proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   local kind; kind=$(echo "$entry" | jq -r .kind)
+
   if [ -n "$hash" ]; then
     # 版本树优先（@forge/versioning：truth/projection 分支可达即树 hash）；回落旧投影线
-    local tree="$HOME/.local/share/dev-forge/versioning/${ref//:/_}.git"
-    if [ -d "$tree" ]; then
-      local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
-      local peeled; peeled=$(peel_rel "$entry" "$rel")
+    local tree; tree=$(tree_of "$ref")
+    local resolved_tree=0
+    if [ -d "$tree" ]; then resolved_tree=1; fi
+    local rel peeled
+    if [ -n "$tree_path" ]; then
+      peeled="$tree_path"
+    else
+      rel=$(echo "$entry" | jq -r '.truth_files[0]')
+      peeled=$(peel_rel "$entry" "$rel")
+    fi
+    local files_json='{}'
+    local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
+    if [ "$resolved_tree" = "1" ]; then
+      # 成员清单：该 commit 树内全部文件 → sha
+      files_json=$(GIT_DIR="$tree" git ls-tree -r "$hash" 2>/dev/null | awk '{print $3"\t"$4}' | while IFS=$'\t' read -r _blob p; do
+        printf '%s\t%s\n' "$p" "$(GIT_DIR="$tree" git show "$hash:$p" 2>/dev/null | sha256sum | awk '{print $1}')"
+      done | jq -R -s 'split("\n") | map(select(length>0)) | map(split("\t")) | map({key: .[0], value: .[1]}) | from_entries')
       if content=$(GIT_DIR="$tree" git show "$hash:$peeled" 2>/dev/null); then
-        jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" \
-          '{ref:$ref, kind:$kind, historical:true, hash:$hash, content:$content, source:"version-tree"}'
+        jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" --argjson files "$files_json" --arg tp "$peeled" \
+          '{ref:$ref, kind:$kind, historical:true, hash:$hash, treePath:$tp, content:$content, files:$files, source:"version-tree"}'
         return
       fi
     fi
-    local gdir="$PROJ_GIT_ROOT/${ref//:/--}.git"
-    [ -d "$gdir" ] || die "no version history for $ref（版本树或旧投影线都没有）"
-    local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
-    local peeled; peeled=$(peel_rel "$entry" "$rel")
-    local content
-    content=$(GIT_DIR="$gdir" git show "$hash:$peeled" 2>/dev/null) || die "hash $hash not found in history of $ref"
-    jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" \
-      '{ref:$ref, kind:$kind, historical:true, hash:$hash, content:$content, source:"projection-line"}'
+    [ -d "$gdir" ] || die "hash $hash not found in history of $ref（版本树或旧投影线都没有该提交）"
+    content=$(GIT_DIR="$gdir" git show "$hash:$peeled" 2>/dev/null) || die "hash $hash 在 $ref 的投影线/版本树中找不到 $peeled"
+    jq -n --arg ref "$ref" --arg hash "$hash" --arg content "$content" --arg kind "$kind" --arg tp "$peeled" \
+      '{ref:$ref, kind:$kind, historical:true, hash:$hash, treePath:$tp, content:$content, files:{}, source:"projection-line"}'
     return
   fi
   [ -e "$proj" ] || { cmd_sync "$ref"; }
@@ -136,13 +216,16 @@ cmd_get() {
   fps=$(truth_files "$entry" | fingerprints_of)
   local stale
   stale=$(proj_fingerprints "$entry" | jq --argjson t "$fps" '
-    ([.to_entries[] | select(.key as $k | $t[$k] != .value)] | length) > 0')
+    ([to_entries[] | select(.key as $k | $t[$k] != .value)] | length) > 0')
+  local files_json
+  files_json=$(echo "$entry" | jq --argjson t "$fps" '[.truth_files[] | {key: ., value: $t[.]}] | from_entries')
   jq -n --arg ref "$ref" \
         --arg kind "$kind" \
         --arg proj "$proj" \
         --argjson truth_sha "$fps" \
+        --argjson files "$files_json" \
         --argjson stale "$stale" \
-        '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$truth_sha, stale:$stale}'
+        '{ref:$ref, kind:$kind, projection:$proj, truth_sha256:$truth_sha, files:$files, stale:$stale}'
 }
 
 proj_fingerprints() {
@@ -184,12 +267,14 @@ cmd_adopt() {
   # 真源旧内容不另备份：真源线 git 本身就是历史（可 revert）；投影线指针写进 commit message。
   local ref="${1:?usage: forge adopt <ref>}"
   local entry; entry=$(resolve_ref "$ref")
-  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local proj
+  proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   [ -d "$proj" ] || die "projection not materialized: $proj（先 forge sync $ref）"
   local changed=0
   # 进程替换喂 while（在当前 shell 执行——管道会让 while 进子 shell，丢掉 changed 标志）
   while IFS=$'\t' read -r p r; do
-    local src="$proj/$(peel_rel "$entry" "$r")"
+    local src
+    src="$proj/$(peel_rel "$entry" "$r")"
     [ -f "$src" ] || continue
     if [ -f "$p" ] && [ "$(sha256sum "$p" | awk '{print $1}')" = "$(sha256sum "$src" | awk '{print $1}')" ]; then
       continue
@@ -220,9 +305,15 @@ cmd_adopt() {
 }
 
 cmd_run() {
-  local ref="${1:?usage: forge run <ref> [-- args...]}"
+  # forge run <ref>[@<platform>] [-- args...]
+  # 不带平台 = 跑"库基线最新"（stale → 先重物化，语义 = run latest truth）
+  # 带平台   = 跑"该平台指针钉住的组合版本"：有版本树且指针存在 → 物化指针 tip 到该平台坐标再执行；
+  #            无版本树 / 指针不存在 → 回落基线路径（并提示）
+  local spec="${1:?usage: forge run <ref>[@<platform>] [-- args...]}"
   shift || true
-  # 文档接口 forge run <ref> [-- args...]：只消费 ref 后第一个位置上的 `--`，
+  local ref="${spec%%@*}" platform=""
+  [[ "$spec" == *@* ]] && platform="${spec##*@}"
+  # 文档接口 forge run <ref>[@<platform>] [-- args...]：只消费 ref 后第一个位置上的 `--`，
   # 其后参数原样透传；不带 `--`、无参数、不在首位的 `--` 行为不变
   if [ "${1:-}" = "--" ]; then
     shift
@@ -231,15 +322,39 @@ cmd_run() {
   local runner
   runner=$(echo "$entry" | jq -r '.run // empty')
   [ -n "$runner" ] || die "ref $ref has no run command"
-  # 确保投影最新（真源变了就重物化）
-  local st; st=$(cmd_status "$ref" | tail -n +1)
-  if echo "$st" | jq -e '.drifted' >/dev/null; then
-    info "projection stale → re-syncing from truth"
-    cmd_sync "$ref" >/dev/null
+  local proj sha
+  if [ -n "$platform" ]; then
+    platform_allowed "$entry" "$platform" || die "平台未声明：$platform（declared: $(platforms_of "$entry" | tr '\n' ' ')）"
+    proj=$(proj_dir "$entry" "$platform")
+    local tree; tree=$(tree_of "$ref")
+    local pin=""
+    [ -d "$tree" ] && pin=$(GIT_DIR="$tree" git rev-parse --verify -q "refs/heads/projection/$platform" 2>/dev/null || true)
+    if [ -n "$pin" ]; then
+      # 物化该平台指针 tip（整棵组合树）到平台坐标目录
+      mkdir -p "$proj"
+      local f rel
+      while IFS=$'\t' read -r f rel; do
+        [ -n "$rel" ] || continue
+        mkdir -p "$(dirname "$proj/$rel")"
+        GIT_DIR="$tree" git show "$pin:$rel" > "$proj/$rel" 2>/dev/null || die "指针 $pin 树内缺 $rel（组合闭包不完整）"
+      done < <(GIT_DIR="$tree" git ls-tree -r --name-only "$pin" | while read -r x; do printf '%s\t%s\n' "$x" "$x"; done)
+      sha="$pin"
+      audit run "$ref" "$sha" "platform=$platform runner=$runner"
+    else
+      info "平台 $platform 无版本树指针 → 回落基线投影（先经 Console/versions 建树并 sync-truth）"
+    fi
   fi
-  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
-  local sha; sha=$(echo "$st" | jq -r '.truth_sha256 | to_entries[0].value')
-  audit run "$ref" "$sha" "runner=$runner"
+  if [ -z "${proj:-}" ]; then
+    # 基线路径：确保投影最新（真源变了就重物化）
+    local st; st=$(cmd_status "$ref" | tail -n +1)
+    if echo "$st" | jq -e '.drifted' >/dev/null; then
+      info "projection stale → re-syncing from truth"
+      cmd_sync "$ref" >/dev/null
+    fi
+    proj=$(proj_dir "$entry" "")
+    sha=$(echo "$st" | jq -r '.truth_sha256 | to_entries[0].value')
+    audit run "$ref" "$sha" "runner=$runner"
+  fi
   # runner 模板：{proj} 占位符替换为投影根
   eval "${runner/\{proj\}/$proj} \"\$@\""
 }
@@ -257,7 +372,8 @@ cmd_set() {
     esac
   done
   local entry; entry=$(resolve_ref "$ref")
-  local proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
+  local proj
+  proj="$PROJ_ROOT/$(echo "$entry" | jq -r '.proj_rel')"
   local rel; rel=$(echo "$entry" | jq -r '.truth_files[0]')
   local target; target="$proj/$(peel_rel "$entry" "$rel")"
   mkdir -p "$(dirname "$target")"
@@ -311,9 +427,19 @@ cmd_history() {
 
 cmd_list() {
   need_registry
-  jq -r '.entries | to_entries[] | "\(.key)\t\(.value.kind)\t\(.value.name // "")"' "$REGISTRY"
+  if [ "${1:-}" = "--files" ]; then
+    # 派生用量索引：成员 rel → 引用它的 ref 列表 + 计数（共享件 = count > 1）
+    jq -r '
+      .entries as $e |
+      [ $e | to_entries[] | .key as $ref | (.value.truth_files // [])[] | {file: ., ref: $ref} ]
+      | group_by(.file)
+      | map({file: .[0].file, refs: map(.ref), count: length})
+      | .[] | "\(.file)\t\(.count)\t\(.refs | join(","))"
+    ' "$REGISTRY" | sort
+    return
+  fi
+  jq -r '.entries | to_entries | sort_by(.key) | .[] | "\(.key)\t\(.value.kind)\t\(.value.name // "")"' "$REGISTRY"
 }
-
 cmd_tree() {
   # forge tree <ref> —— 版本树总览：truth/指针分支 + 漂移 + 最近提交
   local ref="${1:?usage: forge tree <ref>}"
@@ -347,25 +473,33 @@ case "${1:-}" in
   adopt)   shift; cmd_adopt "$@" ;;
   list)    shift; cmd_list "$@" ;;
   ""|help|-h|--help)
-    cat <<'EOF'
-forge — dev-forge 资产统一取用接口
+    cat <<'HEOF'
+forge — dev-forge 资产统一取用接口（资产模型 v2：文件库 + 组合壳）
 
 用法:
-  forge list                     列出已注册资产 ref
-  forge resolve <ref>            ref → 投影区路径（JSON）
-  forge status <ref>             真源 vs 投影指纹比对（drifted?）
-  forge history <ref>            投影线提交历史（git）
-  forge tree <ref> [N]           版本树总览（truth/指针/漂移/最近提交）
-  forge adopt <ref>              以投影为准采纳进真源（assets commit + 重投）
-  forge sync <ref>               真源 → 投影区（物化/重投）
-  forge get <ref>[@hash]         内容模式信封（带 hash 读版本树/投影线历史版）
-  forge run <ref> [-- args...]   解析 → 校验 → 执行（类 2 可调用资产）
+  forge list [--files]                 列出已注册组合 ref；--files = 派生文件用量索引（file → count → refs）
+  forge resolve <ref>[@<platform>]     组合 → 成员指纹 + 投影坐标（主平台 proj_rel；其余 proj_rel@<platform>）+ pin
+  forge status <ref>                   库基线 vs 投影指纹比对（drifted?）
+  forge history <ref>                  投影线提交历史（git）
+  forge tree <ref> [N]                 版本树总览（truth 库基线/指针/漂移/最近提交）
+  forge adopt <ref>                    以投影为准采纳进库（assets commit + 重投）
+  forge sync <ref>                     库 → 投影区（物化/重投闭包）
+  forge get <ref>[@<rev>[:<treePath>]] 组合内容信封；带 :treePath 读该 commit 树内成员；带 rev 读历史版（含 files 清单）
+  forge get lib:<rel>[@<rev>]          文件模式：从 assets 库（或其历史 rev）读文件内容
+  forge run <ref>[@<platform>] [-- args...]
+                                       执行组合入口；带平台 = 物化并跑该平台指针钉住的版本；
+                                       不带平台 = 跑库基线最新（stale 先重物化）
+
+@<x> 语义:
+  get     : @<rev>（commit hash / 分支）；lib: @<assets-rev>
+  resolve ：@<platform>（平台维度）
+  run     : @<platform>（平台维度）
 
 环境变量:
   DEVFORGE_ROOT            默认 /home/jerry/tools/dev-forge
   FORGE_ASSETS_ROOT        默认 $DEVFORGE_ROOT/assets
   FORGE_PROJECTIONS_ROOT   默认 ~/.local/share/dev-forge/projections
-EOF
+HEOF
     ;;
   *) die "unknown command: $1（forge help）" ;;
 esac

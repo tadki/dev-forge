@@ -330,7 +330,16 @@ export class AssetTree {
     if (!this.hasBranch(branch) || !this.hasBranch(TRUTH_BRANCH)) return null;
     const out = this.git(['rev-list', '--left-right', '--count', `${TRUTH_BRANCH}...${branch}`]).trim();
     const [behind, ahead] = out.split(/\s+/).map(Number);
-    return { ahead, behind, drifted: ahead + behind > 0 };
+    // 漂移 = 内容差异（git diff 无输出即内容一致）；ahead/behind 只是提交图计数（信息展示用）。
+    // 场景：投影捕获的同内容提交（capture 后真源已采纳）→ 提交图分叉但内容一致 → 不算漂移。
+    let drifted: boolean;
+    try {
+      this.git(['diff', '--quiet', TRUTH_BRANCH, branch]);
+      drifted = false;
+    } catch {
+      drifted = true; // git diff --quiet 有差异时以 1 退出
+    }
+    return { ahead, behind, drifted };
   }
 
   /** 两个 rev 间的 textual diff（unified，供 UI 展示与漂移说明） */

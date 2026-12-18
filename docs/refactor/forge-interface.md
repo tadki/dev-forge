@@ -133,3 +133,54 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 - console：各包 tsc build + vitest（schema/collectors/server/migrate/versioning）；web build（vite）；e2e（fixture 模式）
 - 注意：本机没有 pnpm 全局二进制（pnpm 不在 PATH），用各包 `node_modules/.bin` 或 `node node_modules/vitest/vitest.mjs`；
   lockfile 更新用 `npx pnpm@9.15.9 install --lockfile-only`
+
+## 资产模型 v2 落地记录（2026-12-18，批 A–G 全部落地）
+
+> 等价闸口：run_all ALL GREEN（含新闭包闸口）+ schema 27 / versioning 22 / collectors 189 / migrate 18 / server 131 + web build + e2e 29/29；生产实弹：version_check run --dry-run 通过、overview members/usage、files@rev、投影 3 文件齐。
+
+- 语义与边界契约见 `docs/refactor/migration.md`「资产模型 v2」节；配图 `docs/refactor/asset-model.html`。
+- 批 A：`autopilot:version_check` 闭包补全（+multica_helpers.py / kill_switch.py / strip_prefix，已 sync 验证 run --dry-run 通过）；收编孤儿 `toolchain:mcp_state_relocate`、`toolchain:hybrid_search`、`hook:declaration`（声明即归属，树在首次 sync-truth 时建）。
+- 批 B：组合解析器 `@forge/collectors/src/store/composition.ts` 单一实现（server / collector 共用）；缺失成员显式化；collectors 静态 import @forge/versioning。
+- 批 C：CLI 文件/平台维度（`get ref@hash[:path]`、`get lib:<rel>[@rev]`、`resolve/run ref@platform`、`list --files`）。
+- 批 D：overview 成员/用量 + `GET /api/versioning/assets/:id/files` + adopt 共享件波及提示。
+- 批 E：扫描器诊断文案（组合成员@库 vs 投影 / 库基线）+ missing-member / store-missing / shared-drift 信号 + payload `usedBy`/`shared`。
+- 批 F：`tests/test_forge_registry_closure.sh`（成员存在性 / 闭包覆盖率 / 孤儿 / registry 一致性），进 run_all。
+
+## 迁移完整性审计（2026-12-18 午，Owner 指令）
+
+> 结论：**迁移完毕，生产链路健康**。审计中修了 2 个 bug + 1 个前端补齐项。
+
+### ① 资产盘点与入库
+- assets 仓 10 类目录 ×93 文件；registry 10 ref 全部 in-sync（审计时发现 3 个新收编 ref 未同步，
+  已 `forge sync` 补齐并全部建树）；store 190 记录；版本树 79+10=89 棵（影子 68 + 组合 10 + 旧投影线 3）
+- 未覆盖文件（adapters/telegram 包、hooks/scripts、patches、services、repo-sync 等）= 两个 id 空间
+  的既有现实（批 G 决定 2/5：孤儿清单 = intake 候选，不是错误）
+
+### ② 平台投影合理性
+- 类 1：devforge-shadow 72 落点资产逐树影子基线（68 分支），平台文件不动；类 2：10 ref 投影全 in-sync
+- multica 侧 6 条 `forge run` autopilot 全部 in-sync；hindsight 桥投影与真源 byte-identical
+- autopilot d655880c（local repo check）已暂停 + 引用已删脚本（描述自带失效守卫）——清理候选，需 Owner 裁决
+
+### ③ 生产入口命令实测
+- `forge list/resolve/status/sync/get/run` 全部实测通过；**审计发现并修复 `forge get` 存量 jq bug**
+  （`.to_entries[]` 字段访问→null，改为内置函数 `to_entries[]`——此前对任何 ref 都抛错）
+- 从真实 agent workdir（multica_workspaces/...）实测 `forge status/run/resolve` 全通
+- multica Agent 侧「forge 命令无效」问题：本机 workdir 场景已验证可用（Owner/并行会话今早修复
+  = 资产模型 v2 批 A–G，含 version_check 闭包拆雷 + 组合解析器单一实现 + closure 闸口）
+- HTTP 面抽检 4 端点 200；从 agent workdir 的 login-shell 场景 forge 全通（~/.local/bin 符号链接）
+
+### ④ 前端适配检查（实弹 Playwright 探针 + 修复）
+- /versions 页：资产列表/指针/历史树/操作实弹验证（adapter 双平台指针、hook:declaration 9 成员）
+- 发现前端未展示批 D 的 members/usage（批 G 决定 UI deferred）→ **本次补齐**：成员表（一致性
+  = 各平台指针指纹 vs truth；共享 badge + 波及 ref 清单）+ 2 用例；实弹验证 hook:declaration
+  9 成员全一致 + 共享 badge
+- /migrate /intake /registry /platforms 实弹 200 + 内容断言通过
+
+### 审计修复清单
+1. `forge get` jq 表达式 bug（存量，审计发现）——`to_entries[]` 函数形式修复
+2. `AssetTree.drift` 漂移判定：提交图计数 → git diff 内容判定（capture-then-adopt 场景不误报）
+3. 前端 members/usage 表（批 G deferred 项补齐）+ 实弹验证
+
+### 遗留清理候选（需 Owner 裁决）
+- autopilot d655880c（local repo check）：已暂停 + 引用已删脚本；建议平台侧删除该注册
+- 4669e3e9（repo structure review）模板未进 registry（可注册为组合资产纳版本管理）——可选
