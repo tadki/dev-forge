@@ -3,10 +3,12 @@
 // 端点：GET /api/versioning/assets（列表）/ GET /api/versioning/assets/:assetId（总览+历史+diff）/
 //       POST :assetId/sync-truth | materialize | capture | replay | adopt-truth | delete-pointer（均 confirm 门）
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { AssetTree, captureExternalChanges, materialize, removeWorktree, TRUTH_BRANCH, PROJECTION_PREFIX, type VersioningDeps } from '@forge/versioning';
 import {
+  fileUsageIndex,
   loadCompositionRegistry,
   memberFileSet,
   peelMember,
@@ -113,6 +115,7 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv): Re
   const entry = reg[assetId];
   if (!entry) return null;
   const platforms = declaredPlatforms(entry);
+  const usage = memberUsage(env, assetId, entry);
   const exists = AssetTree.exists(assetId, env.versioningDeps);
   if (!exists) {
     return {
@@ -120,6 +123,9 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv): Re
       kind: entry.kind ?? 'unknown',
       name: entry.name ?? assetId,
       declaredPlatforms: platforms,
+      truthFiles: entry.truth_files ?? [],
+      members: [],
+      usage,
       overview: { assetId, truthHash: null, pointers: platforms.map((p) => ({ platform: p, branch: `${PROJECTION_PREFIX}${p}`, hash: null })), branches: [] },
       commits: [],
       diff: '',
@@ -128,6 +134,7 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv): Re
   const tree = AssetTree.open(assetId, env.versioningDeps);
   const overview = tree.overview(platforms);
   const commits = tree.allCommits(200);
+  const memberHashes = treeMembers(tree, entry, overview.pointers);
   // diff：优先取第一个漂移的投影（truth → projection）
   let diff = '';
   for (const p of overview.pointers) {
@@ -143,10 +150,45 @@ export function versioningAssetOverview(assetId: string, env: VersioningEnv): Re
     declaredPlatforms: platforms,
     truthFiles: entry.truth_files ?? [],
     projRel: entry.proj_rel ?? null,
+    members: memberHashes,
+    usage,
     overview,
     commits,
     diff,
   };
+}
+
+/** 共享件用量：成员 rel → 声明它的 ref 列表（从 registry 派生，不手写） */
+function memberUsage(env: VersioningEnv, assetId: string, entry: RegistryEntryV): Record<string, { refs: string[]; shared: boolean }> {
+  const idx = fileUsageIndex(registryOf(env));
+  const out: Record<string, { refs: string[]; shared: boolean }> = {};
+  for (const rel of entry.truth_files ?? []) {
+    const refs = idx.get(rel) ?? [assetId];
+    out[rel] = { refs, shared: refs.length > 1 };
+  }
+  return out;
+}
+
+/** 成员清单：每个 treePath 在 truth（库基线）与各指针 tip 的 sha256（空 = 该 rev 无此成员） */
+function treeMembers(
+  tree: AssetTree,
+  entry: RegistryEntryV,
+  pointers: Array<{ platform: string; branch: string; hash: string | null }>
+): Array<{ rel: string; treePath: string; truthSha256: string | null; pointers: Record<string, string | null> }> {
+  const sha = (content: Buffer) => createHash('sha256').update(content).digest('hex');
+  const out: Array<{ rel: string; treePath: string; truthSha256: string | null; pointers: Record<string, string | null> }> = [];
+  const truthTip = tree.tip(TRUTH_BRANCH);
+  for (const rel of entry.truth_files ?? []) {
+    const treePath = peelMember(entry, rel);
+    const truthBlob = truthTip ? tree.readFile(TRUTH_BRANCH, treePath) : null;
+    const ptr: Record<string, string | null> = {};
+    for (const p of pointers) {
+      const blob = p.hash ? tree.readFile(p.branch, treePath) : null;
+      ptr[p.platform] = blob ? sha(blob) : null;
+    }
+    out.push({ rel, treePath, truthSha256: truthBlob ? sha(truthBlob) : null, pointers: ptr });
+  }
+  return out;
 }
 
 export interface VersioningResult {
@@ -318,11 +360,15 @@ export function versioningAdoptTruth(assetId: string, platform: string, env: Ver
     `adopt: ${assetId} from projection/${platform} (assets@${rev})`
   ) ?? tree.tip(TRUTH_BRANCH);
   tree.resetProjectionToTruth(platform);
+  // 共享件波及提示：被采纳的成员里若有被其他组合声明的文件 → 提示其他壳会 stale/需重投
+  const usage = memberUsage(env, assetId, entry);
+  const impacted = written.filter((rel) => usage[rel]?.shared).flatMap((rel) => usage[rel]!.refs.filter((r) => r !== assetId));
+  const impactNote = impacted.length > 0 ? `；共享件波及：${[...new Set(impacted)].join(', ')} 将 stale（重投或各自 adopt）` : '';
   return {
     status: 'ok',
     ok: true,
-    output: `已采纳 ${platform}（${mergeMode}）→ assets@${rev}；truth=${truthHash?.slice(0, 12)}` ,
-    data: { rev, truthHash, merge: mergeMode },
+    output: `已采纳 ${platform}（${mergeMode}）→ assets@${rev}；truth=${truthHash?.slice(0, 12)}${impactNote}`,
+    data: { rev, truthHash, merge: mergeMode, ...(impacted.length > 0 ? { impacted: [...new Set(impacted)] } : {}) },
   };
 }
 
@@ -335,4 +381,33 @@ export function versioningDeletePointer(assetId: string, platform: string, env: 
   const dir = worktreeDir(env, entry, platform);
   const dirRemoved = dir ? removeWorktree(dir) : false;
   return { status: 'ok', ok: true, output: `删除投影 ${platform}：分支=${removed ? '删' : '无'} 目录=${dirRemoved ? '删' : '无'}`, data: { branchRemoved: removed, dirRemoved } };
+}
+
+/** 文件级历史：树内任意成员在任意 commit 的内容（组合壳的 files@rev 读面） */
+export function versioningFileAtRev(
+  assetId: string,
+  rev: string,
+  treePath: string,
+  env: VersioningEnv
+): { status: 'ok' | 'invalid' | 'unknown'; ok: boolean; output: string; data?: Record<string, unknown> } {
+  const reg = registryOf(env);
+  const entry = reg[assetId];
+  if (!entry) return { status: 'unknown', ok: false, output: `unknown asset: ${assetId}` };
+  const tree = AssetTree.open(assetId, env.versioningDeps);
+  if (!tree.hasBranch(TRUTH_BRANCH) && tree.branches().length === 0) {
+    return { status: 'invalid', ok: false, output: `该资产还没有版本树（先 sync-truth 建树）` };
+  }
+  const commit = tree.findCommit(rev);
+  if (!commit) return { status: 'invalid', ok: false, output: `rev 不存在或不可达：${rev}` };
+  const content = tree.readFile(commit, treePath);
+  if (content === null) {
+    return { status: 'invalid', ok: false, output: `成员不存在：${treePath}@${commit.slice(0, 12)}` };
+  }
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  return {
+    status: 'ok',
+    ok: true,
+    output: `${treePath}@${commit.slice(0, 12)}（${content.length} bytes）`,
+    data: { assetId, rev: commit, treePath, sha256, contentBase64: content.toString('base64') },
+  };
 }
