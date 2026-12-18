@@ -2,7 +2,7 @@
 
 # dev-forge
 
-**A self-hosted development toolchain: a JSON-configured hooks engine for Claude Code, scheduled patrol autopilots, and a bootstrap/doctor/rollback installer.**
+**A self-hosted development toolchain: a JSON-configured hooks engine for Claude Code, a unified asset fetch CLI, a monitoring console, and an idempotent bootstrap/doctor/rollback installer.**
 
 [![ci](https://github.com/tadki/dev-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/tadki/dev-forge/actions/workflows/ci.yml)
 ![license](https://img.shields.io/badge/license-MIT-blue)
@@ -11,47 +11,41 @@
 
 ---
 
-## What is this
+dev-forge hosts development tooling for projects that don't want toolchain code
+inside their own repositories. The asset **content** (hook rules, autopilots, adapters, service
+units) lives in the separate [dev-forge-assets](https://github.com/Popkit-Games/dev-forge-assets)
+repository, checked out at `assets/` (gitignored here); this repo owns the
+**framework**: engine runtime, fetch CLI, console, installer, tests and CI.
 
-dev-forge is a standalone repository that hosts development tooling which used to
-live inside individual project repositories. It currently provides:
+## Why dev-forge
 
-- **Hooks engine** — a single JSON-configured rules engine wired into Claude Code's
-  nine hook points. Rules are data (`rules-v2.json` + `rules.d/*.json`), business
-  scripts are pluggable, and the engine is fail-open by design: any internal error
-  passes the original payload through instead of blocking the host tool.
-- **Autopilots** — scheduled patrol scripts (issue hygiene, repo checks, release
-  watching) that emit structured JSON for an agent to act on.
-- **Installer** — idempotent `bootstrap.sh` to wire the hooks into
-  `~/.claude/settings.json`, `doctor.sh` for repeatable health checks, and
-  `rollback.sh` to restore the previous registration.
-- **Launch sentinels** — systemd/launchd unit templates + env-injected start
-  scripts for keeping daemons alive on a workstation (now under
-  `assets/services/`).
+- **Hooks engine.** One JSON-configured rules engine wired into Claude Code's nine
+  hook points; fail-open by design — any internal error passes the original payload
+  through instead of blocking the host tool.
+- **`forge` fetch CLI.** One ref-based interface to every asset: resolve, project,
+  verify, read/write/run — no consumer ever imports asset internals.
+- **forge-console.** Read-only monitoring console: collectors → standard asset model
+  (`forge-asset/1`) → token+SSE HTTP API → React UI.
+- **Installer.** Idempotent `bootstrap.sh` wires the hooks into `~/.claude/settings.json`;
+  `doctor.sh` re-checks; `rollback.sh` restores the previous registration.
 
-Design principles:
+## Entrypoints
 
-- **Single source of truth** — register the hook entry by absolute path into this
-  checkout; editing a file here takes effect immediately. No deployment copying,
-  no symlinks.
-- **Decoupled** — no machine- or project-specific paths in code; target
-  repositories are provided via environment (`TARGET_REPO_ROOT`). Repo-scoped
-  behavior lives in rule `when` conditions, not in the engine.
-- **Data-driven** — adding or changing a rule is a JSON edit; adding a hook is
-  dropping a script and a rule mount.
+```text
+dev-forge
+├─ bootstrap/            # bootstrap.sh / doctor.sh / rollback.sh + registry-patch.js
+├─ packages/engine/      # hooks runtime: hook-wrapper.sh → dispatcher.sh → unified/engine.js
+├─ bin/forge             # unified asset fetch CLI (registry: forge-registry.json)
+├─ console/              # forge-console (collectors + server + web)
+├─ platforms/            # platform contract placeholders (e.g. codex)
+├─ docs/                 # documentation system (index: docs/README.md)
+└─ tests/                # shell suites + validator + python + registry closure guard
+```
 
-## Repository layout
-
-| Directory | Purpose |
-|---|---|
-| `packages/engine/` | The hooks runtime: `hook-wrapper.sh` → `dispatcher.sh` → `unified/` (engine + rules) → `scripts/` (business hooks + libs) |
-| `bootstrap/` | `bootstrap.sh` / `doctor.sh` / `rollback.sh` / `registry-patch.js` + declarative registration manifest |
-| `platforms/` | Platform contracts (e.g. `codex/codex.yaml`) |
-| `console/` | forge-console: read-only monitoring console (collectors + server + web UI) |
-| `bin/` | `forge` — unified asset fetch interface (ref → truth in `assets/` → projection) |
-| `docs/` | Hooks implementation guide, usage rules, migration notes; `docs/archive/` for historical snapshots |
-| `tests/` | Shell suites + rule validator (hooks engine) |
-| `assets/` | Nested checkout of [dev-forge-assets](https://github.com/Popkit-Games/dev-forge-assets) — `adapters/`, `autopilots/`, `services/` (ex-`launch/`), `toolchain/`, `hooks/`, `docs/`, `tests/` live there now (gitignored here, not tracked by this repo) |
+Design principle in one line: register by absolute path into this checkout (no
+deployment copying, no symlinks), keep machine-specific behavior in rule `when`
+conditions, and treat rules as data — see
+[docs/architecture/overview.md](docs/architecture/overview.md) for the full map.
 
 ## Quick start
 
@@ -59,96 +53,54 @@ Design principles:
 # 1. Clone to a stable location
 gh repo clone tadki/dev-forge ~/tools/dev-forge
 
-# 2. One-time install: backs up the current hooks section,
+# 2. Check out the asset library (gitignored nested checkout; engine rules live there)
+gh repo clone Popkit-Games/dev-forge-assets ~/tools/dev-forge/assets
+
+# 3. One-time install: backs up the current hooks section,
 #    renders the 9 hook-point registrations, verifies idempotency
 bash bootstrap/bootstrap.sh
 
-# 3. Health check (repeatable)
+# 4. Health check (repeatable) / roll back if needed
 bash bootstrap/doctor.sh
-
-# 4. Roll back if needed (restores the registration backup)
 bash bootstrap/rollback.sh
 ```
 
-For a workstation setup with systemd, also write the environment file:
-
-```bash
-bash bootstrap/bootstrap.sh --write-toolchain-env --target-repo-root /path/to/your/repo
-cp assets/services/systemd/toolchain-start-all.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now toolchain-start-all
-```
-
-### grepai index watcher (managed)
-
-The grepai watcher keeps the shared `Seed` workspace index fresh. It is split by
-machine so a project is never written by two watchers: the Linux workstation
-watches its four local projects, the Mac watches only `litellm-gateway`.
-
-```bash
-# Linux (105): systemd --user, four local projects
-cp assets/services/systemd/grepai-watch-seed.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now grepai-watch-seed
-# systemctl --user needs XDG_RUNTIME_DIR (e.g. export XDG_RUNTIME_DIR=/run/user/$(id -u))
-
-# Mac (210): launchd, litellm-gateway only
-cp assets/services/launchd/com.litellm.grepai-watch-seed.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.litellm.grepai-watch-seed.plist
-```
-
-A *user* LaunchAgent only starts at GUI login, so on a FileVault Mac (no
-auto-login) the watcher would not run after a reboot. To start the Mac stack at
-boot — before any GUI login — use the system LaunchDaemons in
-[`assets/services/macos/`](assets/services/macos/README.md) (PostgreSQL@5435 + Ollama + the grepai
-watcher, all running as `jerry`).
-
-Both templates run `grepai watch` in the foreground (supervised by systemd /
-launchd), so `grepai watch --status` (which tracks the `--background` daemon)
-reports "not running" by design — verify liveness with `systemctl --user
-is-active` / `launchctl list`. Neither unit sets a lifetime cap, so the initial
-full scan is never killed mid-flight.
-
-历史 cutover 记录（一次性迁移已完成，**不要在当前安装重复执行**）：[`docs/dev-forge-cutover.md`](docs/dev-forge-cutover.md)。
-
-## How the hooks engine works
-
-```
-~/.claude/settings.json   ── 9 hook points (absolute path into this checkout)
-        │
-        ▼
-packages/engine/hook-wrapper.sh       audit log + forward
-        ▼
-packages/engine/dispatcher.sh         route by alias (unknown alias → pass through)
-        ▼
-packages/engine/unified/unified-hook.sh
-        ▼
-packages/engine/unified/engine.js     evaluates rules-v2.json + rules.d/*.json
-        │                          mounts scripts/*.sh via run_script
-        ▼
-hookSpecificOutput (deny / context / modify) → Claude Code
-```
-
-- Engine failures are fail-open: original stdin passes through with exit 0, plus
-  an audit line in the fire log.
-- One-shot suppression state lives in `unified/state/` (gitignored) and is
-  scoped per issue/run so multi-agent sessions don't suppress each other.
-
-## Tests
-
-```bash
-bash tests/run_all.sh                     # aggregate runner
-node --test tests/validator.test.mjs      # rules validator
-python3 -m pytest assets/tests/autopilots/ -q    # autopilot suites（真源在 assets）
-```
+For a workstation setup with systemd services and the `forge` CLI, see the
+runbooks: [docs/runbook/README.md](docs/runbook/README.md).
 
 ## Contributing
 
-- Work on branches and open PRs against `main` (merge commits only; squash is
-  disabled).
-- Hooks rules live in two non-overlapping lanes: `rules-v2.json` (engine-level)
-  and `rules.d/runscript-mounts.json` (script mounts). See
-  [dev-forge-assets/docs/hooks-implementation-guide.md](https://github.com/Popkit-Games/dev-forge-assets/blob/main/docs/hooks-implementation-guide.md).
-- `assets/adapters/` tools are bound to specific external systems on purpose and
-  are exempt from generalization.
+Work on branches and open PRs against `main` (merge commits only; no force-push,
+no self-merge) — full rules in [CLAUDE.md](CLAUDE.md). Hooks rules live in two
+non-overlapping lanes (`rules-v2.json` engine-level, `rules.d/runscript-mounts.json`
+script mounts); implementation guide:
+[dev-forge-assets/docs/hooks-implementation-guide.md](https://github.com/Popkit-Games/dev-forge-assets/blob/main/docs/hooks-implementation-guide.md).
+
+## Documentation
+
+- **[docs/README.md](docs/README.md)** — the documentation index: every doc, its
+  category, and the writing specs behind them.
+- [docs/architecture/overview.md](docs/architecture/overview.md) — module map,
+  dependency red lines, who writes/reads which state.
+- [docs/contract.md](docs/contract.md) — machine contracts entry (forge registry
+  schema, `bin/forge` command surface, deferred domains).
+- [docs/runbook/README.md](docs/runbook/README.md) — task runbooks (console deploy,
+  grepai watcher, hybrid retrieval).
+- [docs/engineering/README.md](docs/engineering/README.md) — development guides
+  (test lanes, run_all conventions, CI).
+- [docs/adr/](docs/adr/) — decision records; [docs/doc-maintenance.md](docs/doc-maintenance.md)
+  — how to maintain any doc here.
+
+## Development
+
+```bash
+bash tests/run_all.sh                                  # aggregate shell suites
+node --test tests/validator.test.mjs                   # rules validator
+python3 -m pytest tests/ -q                            # python suites
+cd console && npx pnpm@9 install && npx pnpm@9 test    # console suites
+```
+
+Test lanes, conventions and CI gates: [docs/engineering/README.md](docs/engineering/README.md).
 
 ## License
 
