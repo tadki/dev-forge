@@ -47,7 +47,7 @@ flowchart LR
   scan --> model["packages/schema<br/>标准资产模型 forge-asset/1"]
   model --> server["packages/server<br/>builtin-http API（token + SSE，:7310）"]
   server --> web["apps/web<br/>React 监控台"]
-  vers["packages/versioning<br/>版本树 / 影子 / 布局"] --> server
+  vers["packages/versioning<br/>组合版本树 / 布局"] --> server
 ```
 
 读图：三条主链互不依赖——① hooks 链从宿主 settings.json 的 9 个挂载点进入引擎，规则与业务脚本按 `packages/engine/engine-paths.json` 指向的资产库路径（`assets/hooks/`）加载，产出 `hookSpecificOutput` 回宿主；② forge 链按 `forge-registry.json` 的 entry 把资产库真源物化到投影区供消费方调用；③ console 链把扫描所得资产归一成 `forge-asset/1` 模型，经 HTTP API 供 Web UI 与外部消费。

@@ -68,7 +68,7 @@ entry 字段（实测 2026-12-18；hybrid sidecar 退役后现存 10 条）：
 | 物化位置 | 平台固定位置（`~/.claude/...`、multica 对象、workdir） | 投影区 `~/.local/share/dev-forge/projections/<proj_rel>/` |
 | 谁读它 | 平台运行时自己读 | 外部经 `forge` 接口读（`get/resolve/run`） |
 | 谁改它 | 平台/人直接改 | `forge set` 写投影（审计），也可被人直接改 |
-| 扫描器比对 | devforge-shadow 采集器影子基线 | devforge-projections 采集器 vs 真源 |
+| 扫描器比对 | 对账指纹（store-drift/content-drift；devforge-shadow 只观测落点，不建文件树） | 投影区采集器 + 版本树 tree.drift（truth vs projection 分支） |
 | 冲突裁决 | 统一交裁决层（adopt / 重投），不设旁路 | 同左 |
 
 - **投影统一可读可写**（不分只读/可写两类）：任何投影被外部改动 = 合法状态变化。
