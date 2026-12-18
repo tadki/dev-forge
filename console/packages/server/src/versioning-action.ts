@@ -95,6 +95,11 @@ export interface VersioningAssetView {
   projRel: string | null;
 }
 
+/**
+ * 版本树资产清单（Asset Model v2）：**只认 registry 组合**（forge-registry.json 的 entries）。
+ * 文件层实体（采集出的文件 / agent·skill·hook-rule 等）不是组合、不建版本树 —— 它们的变动由对账（指纹）呈现。
+ * 每个组合附：truth_files（闭包成员）+ 成员指纹 + 声明平台指针。
+ */
 export function listVersioningAssets(env: VersioningEnv): VersioningAssetView[] {
   const reg = registryOf(env);
   return Object.entries(reg)
@@ -109,14 +114,17 @@ export function listVersioningAssets(env: VersioningEnv): VersioningAssetView[] 
     .sort((a, b) => a.assetId.localeCompare(b.assetId));
 }
 
-/** 总览：树（truth/指针/漂移）+ 提交历史 + truth↔最大漂移平台之间的 diff */
+/**
+ * 总览（组合资产）：树（truth/指针/漂移）+ 提交历史 + 成员（闭包文件在各 rev 的指纹）+ truth↔漂移投影 diff。
+ * 只认 registry 组合（Asset Model v2）：非组合 id 返回 null；文件层漂移在对账区呈现，不锚进版本树。
+ */
 export function versioningAssetOverview(assetId: string, env: VersioningEnv): Record<string, unknown> | null {
   const reg = registryOf(env);
   const entry = reg[assetId];
   if (!entry) return null;
+  const exists = AssetTree.exists(assetId, env.versioningDeps);
   const platforms = declaredPlatforms(entry);
   const usage = memberUsage(env, assetId, entry);
-  const exists = AssetTree.exists(assetId, env.versioningDeps);
   if (!exists) {
     return {
       assetId,

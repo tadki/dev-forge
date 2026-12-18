@@ -1,8 +1,15 @@
-import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { basename, isAbsolute, join } from 'node:path';
-import { editRegistryPlatforms, spliceAgentInstructions, writeStoreRecord, storeFileName } from '@forge/collectors';
-import type { ContentRef, RegistryState, ReconcileItem, StoreRecord, WriteStep } from '@forge/collectors';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import { editRegistryPlatforms, spliceAgentInstructions } from '@forge/collectors';
+import {
+  clipOutput,
+  resolveContent,
+  rewriteStoreRecord,
+  runCommandWithContent,
+  trashStoreRecord,
+  writeFileWithBackup,
+} from '@forge/collectors';
+import type { RegistryState, ReconcileItem, StoreRecord, WriteStep } from '@forge/collectors';
 
 export interface ExecResult {
   ok: boolean;
@@ -30,19 +37,8 @@ export interface ReconcileActionResult {
 const COMMAND_TIMEOUT_MS = 60_000;
 const OUTPUT_LIMIT = 800;
 
-/** 从当前 state 的资产 payload（默认）或库内副本（from='store'）解析同步内容（服务端唯一内容来源） */
-export function resolveReconcileContent(ref: ContentRef, state: RegistryState, storeRecords?: Map<string, StoreRecord>): string | null {
-  const asset = ref.from === 'store' ? storeRecords?.get(ref.assetId)?.asset : state.assets.find((a) => a.id === ref.assetId);
-  if (!asset) return null;
-  const payload = asset.payload as Record<string, unknown>;
-  if (ref.field === 'content' || ref.field === 'instructions') {
-    const value = payload[ref.field];
-    return typeof value === 'string' ? value : null;
-  }
-  const samples = (payload.samples as Array<{ agent: string; body: string }> | undefined) ?? [];
-  const sample = samples.find((s) => ref.agent && s.agent.toLowerCase() === ref.agent.toLowerCase());
-  return sample?.body ?? null;
-}
+/** 兼容旧导出名：内容解析已迁至共享原语 resolveContent（platforms/executors.ts） */
+export const resolveReconcileContent = resolveContent;
 
 /** 可写路径白名单：当前 state 里已登记的资产源路径 + 物化样本路径（客户端无法注入路径） */
 function writablePaths(state: RegistryState): Set<string> {
@@ -55,15 +51,14 @@ function writablePaths(state: RegistryState): Set<string> {
 }
 
 function clip(text: string): string {
-  const trimmed = text.trim();
-  return trimmed.length <= OUTPUT_LIMIT ? trimmed : `${trimmed.slice(0, OUTPUT_LIMIT)}…`;
+  return clipOutput(text, OUTPUT_LIMIT);
 }
 
 async function runFileWrite(step: Extract<WriteStep, { type: 'file-write' }>, state: RegistryState, deps: ReconcileExecDeps): Promise<string> {
   if (!writablePaths(state).has(step.path)) {
     throw new Error(`拒绝写入：${step.path} 不是当前采集到的资产路径`);
   }
-  const content = resolveReconcileContent(step.contentFrom, state, deps.storeRecords);
+  const content = resolveContent(step.contentFrom, state, deps.storeRecords);
   if (content === null) throw new Error(`内容不可用：${step.contentFrom.assetId} 的 ${step.contentFrom.field} 为空（from=${step.contentFrom.from ?? 'state'}）`);
   let finalContent = content;
   if (step.preserveMulticaPrefix) {
@@ -72,64 +67,38 @@ async function runFileWrite(step: Extract<WriteStep, { type: 'file-write' }>, st
     finalContent = spliceAgentInstructions(existing, content);
   }
   if (deps.dryRun) return `[dry-run] 将写入 ${step.path}（${Buffer.byteLength(finalContent)} 字节）`;
-  const backup = `${step.path}.forge-bak-${Date.now()}`;
-  let backupNote = '（新建文件，无需备份）';
-  try {
-    await copyFile(step.path, backup);
-    backupNote = `，原文件备份 ${backup}`;
-  } catch {
-    /* 目标不存在 */
-  }
-  await writeFile(step.path, finalContent, 'utf8');
+  const backup = await writeFileWithBackup(step.path, finalContent);
+  const backupNote = backup ? `，原文件备份 ${backup}` : '（新建文件，无需备份）';
   return `已写入 ${step.path}（${Buffer.byteLength(finalContent)} 字节${backupNote}）`;
 }
 
-/** 采纳生产：以当前采集资产重写库内副本（先备份旧记录） */
+/** 采纳生产：以当前采集资产重写库内副本（原语先备份旧记录） */
 async function runStoreWrite(step: Extract<WriteStep, { type: 'store-write' }>, state: RegistryState, deps: ReconcileExecDeps): Promise<string> {
   if (!deps.storeDir) throw new Error('storeDir 未配置，无法写库');
   const asset = state.assets.find((a) => a.id === step.assetId);
   if (!asset) throw new Error(`资产不在当前采集中：${step.assetId}`);
-  const target = join(deps.storeDir, storeFileName(step.assetId));
-  if (deps.dryRun) return `[dry-run] 将以生产内容重写库内副本 ${target}`;
-  let backupNote = '';
-  try {
-    const backup = `${target}.forge-bak-${Date.now()}`;
-    await copyFile(target, backup);
-    backupNote = `，旧副本备份 ${backup.split('/').pop()}`;
-  } catch {
-    /* 无旧记录 */
-  }
-  await writeStoreRecord(deps.storeDir, asset, deps.storeRecords?.get(step.assetId));
+  if (deps.dryRun) return `[dry-run] 将以生产内容重写库内副本 ${step.assetId}（指纹重算）`;
+  const backupName = await rewriteStoreRecord(deps.storeDir, asset, deps.storeRecords?.get(step.assetId));
+  const backupNote = backupName ? `，旧副本备份 ${backupName}` : '';
   return `已采纳生产进库：${step.assetId}（指纹重算${backupNote}）`;
 }
 
 /** 孤儿裁决：清空名册记录（备份到 .trash 后删除，可回捞） */
 async function runStoreDelete(step: Extract<WriteStep, { type: 'store-delete' }>, deps: ReconcileExecDeps): Promise<string> {
   if (!deps.storeDir) throw new Error('storeDir 未配置，无法清册');
-  const target = join(deps.storeDir, storeFileName(step.assetId));
-  if (deps.dryRun) return `[dry-run] 将删除库内记录 ${target}`;
-  if (!existsSync(target)) return `库记录不存在（已清）：${step.assetId}`;
-  const trashDir = join(deps.storeDir, '.trash');
-  await mkdir(trashDir, { recursive: true });
-  const trash = join(trashDir, `${basename(target)}.bak-${Date.now()}`);
-  await rename(target, trash);
-  return `已清名册：${step.assetId}（旧记录备份 ${basename(trash)}）`;
+  if (deps.dryRun) return `[dry-run] 将删除库内记录 ${step.assetId}（备份到 .trash）`;
+  const trashName = await trashStoreRecord(deps.storeDir, step.assetId);
+  if (!trashName) return `库记录不存在（已清）：${step.assetId}`;
+  return `已清名册：${step.assetId}（旧记录备份 ${trashName}）`;
 }
 
 async function runCommand(step: Extract<WriteStep, { type: 'command' }>, state: RegistryState, deps: ReconcileExecDeps): Promise<string> {
-  const resolved = step.cmd.map((arg) => {
-    if (arg !== '{content}') return arg;
-    const content = step.contentFrom ? resolveReconcileContent(step.contentFrom, state, deps.storeRecords) : null;
-    if (content === null) throw new Error('命令内容占位 {content} 无法解析');
-    return content;
-  });
-  const displayArgs = resolved.slice(1).map((arg, i) => (step.cmd[i + 1] === '{content}' ? `<${arg.length} 字符>` : arg));
-  const display = [step.cmd[0], ...displayArgs].join(' ');
-  if (deps.dryRun) return `[dry-run] ${display}`;
-  const result = await deps.exec(resolved[0], resolved.slice(1), COMMAND_TIMEOUT_MS);
-  const tail = clip(`${result.stdout}${result.stderr}`);
-  if (!result.ok) throw new Error(`命令失败：${display}${tail ? `\n${tail}` : ''}`);
-  return `已执行 ${display}${tail ? `\n${tail}` : ''}`;
+  const content = step.contentFrom ? resolveContent(step.contentFrom, state, deps.storeRecords) : null;
+  const r = await runCommandWithContent(step.cmd, content, { exec: deps.exec, timeoutMs: COMMAND_TIMEOUT_MS, dryRun: deps.dryRun });
+  if (!r.executed) return `[dry-run] ${r.display}`;
+  const tail = clip(`${r.stdout}${r.stderr}`);
+  if (!r.ok) throw new Error(`命令失败：${r.display}${tail ? `\n${tail}` : ''}`);
+  return `已执行 ${r.display}${tail ? `\n${tail}` : ''}`;
 }
 
 /**

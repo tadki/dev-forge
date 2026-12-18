@@ -1,8 +1,14 @@
-import { copyFile, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, sep } from 'node:path';
 import type { Asset } from '@forge/schema';
 import type { PlatformDef, RegistryState, StoreRecord } from '@forge/collectors';
-import { resolvePlatform, resolveWriteChannel, writeStoreRecord } from '@forge/collectors';
+import {
+  clipOutput,
+  getAdapter,
+  resolvePlatform,
+  rewriteStoreRecord,
+  runCommandWithContent,
+  writeFileWithBackup,
+} from '@forge/collectors';
 
 /**
  * 技能编辑保存并同步（Owner 2026-11-10，方向：以库为准）：
@@ -10,7 +16,7 @@ import { resolvePlatform, resolveWriteChannel, writeStoreRecord } from '@forge/c
  * 2. 相关条目（技能的全部部署位置）从注册数据推导：注册表里同名的其他 skill 实例（本地 / 各平台），
  *    技能可部署在多个 Agent、分散在多个平台，全部同名实例都对照新内容更新（1:N）；
  * 3. 编辑资产自身 + 相关实例各自走 platforms.d 声明的写通道，把刚入库的内容推上去
- *    （等价于对账 store-drift 条目的「以库为准」push 方向，通道解析复用同一 resolveWriteChannel）。
+ *    （等价于对账 store-drift 条目的「以库为准」push 方向，通道规划复用同一平台 adapter.planWrite（声明取 platforms.d））。
  * 可编辑对象：SKILL.md 本体（file 省略）或技能附带文件（file=技能内相对路径，须已在 payload.files 登记）；
  * 附带文件通道走 kinds.skill.fileWrite 声明（file-write 平台无需声明，路径=dirname(本体)/{filePath}）。
  * 无平台特判。技能挂载形态（平台级技能库 → 分配给各 Agent，或 Agent 级实例）是平台适配层的差异：
@@ -55,8 +61,7 @@ const OUTPUT_LIMIT = 800;
 export const CONTENT_MAX_CHARS = 200_000;
 
 function clip(text: string): string {
-  const trimmed = text.trim();
-  return trimmed.length <= OUTPUT_LIMIT ? trimmed : `${trimmed.slice(0, OUTPUT_LIMIT)}…`;
+  return clipOutput(text, OUTPUT_LIMIT);
 }
 
 /** 可写路径白名单：当前 state 里已登记的资产源路径（客户端无法注入路径） */
@@ -91,55 +96,43 @@ function updatedAsset(source: Asset, file: string | undefined, content: string):
   return { ...source, payload: { ...source.payload, files: nextFiles } };
 }
 
-/** 附带文件通道目标：fileWrite 声明（command 平台）或本体所在目录派生路径（file-write 平台） */
+/** 附带文件通道目标：平台 adapter.planFileWrite（取 platforms.d fileWrite 声明；file-write 平台派生技能目录内路径） */
 function fileChannelTarget(asset: Asset, _state: RegistryState, platforms: PlatformDef[], file: string): AssetContentSyncTarget {
   const platform = resolvePlatform(asset, platforms);
-  if (!platform) {
-    return { platform: '—', kind: 'file', label: `物化 ${file}`, executable: false, note: '资产不匹配任何平台适配（platforms.d）' };
+  const adapter = platform ? getAdapter(platform.id) : undefined;
+  if (!platform || !adapter) {
+    return { platform: platform?.id ?? '—', kind: 'file', label: `物化 ${file}`, executable: false, note: '资产不匹配任何平台适配（platforms.d）' };
   }
-  const pid = platform.id;
-  const kindDef = platform.kinds?.[asset.kind];
-  if (!kindDef) {
-    return { platform: pid, kind: 'file', label: `物化 ${file}`, executable: false, note: `平台 ${pid} 未声明 kind ${asset.kind}` };
+  if (!platform.kinds?.[asset.kind]) {
+    return { platform: platform.id, kind: 'file', label: `物化 ${file}`, executable: false, note: `平台 ${platform.id} 未声明 kind ${asset.kind}` };
   }
-  if (kindDef.fileWrite?.type === 'command') {
-    const from = kindDef.fileWrite.platformIdFrom ?? 'self';
-    const platformId =
-      from === 'deployment'
-        ? ((asset.payload as { deployments?: Array<{ platformId?: string }> }).deployments ?? []).find((d) => d.platformId)?.platformId
-        : (asset.payload as { platformId?: string }).platformId;
-    const args = kindDef.fileWrite.cmd.slice(1).map((a) => {
-      if (a === '{platformId}') return platformId ?? '{platformId}';
-      if (a === '{filePath}') return file;
-      return a;
-    });
+  const plan = adapter.planFileWrite(asset, file, {
+    platforms,
+    missingPlatformIdNote: '未找到 platformId，需手动执行（${ARGV}）',
+  });
+  if (!plan) {
+    return { platform: platform.id, kind: 'file', label: `物化 ${file}`, executable: false, note: `资产不匹配任何平台适配（platforms.d）` };
+  }
+  if (plan.type === 'command') {
+    const cmd = plan.steps[0]?.type === 'command' ? plan.steps[0].cmd : [];
     return {
-      platform: pid,
+      platform: platform.id,
       kind: 'command',
-      cmd: kindDef.fileWrite.cmd[0],
-      args,
-      executable: !!platformId,
-      label: `执行 ${pid} 文件更新命令 ${kindDef.fileWrite.cmd[0]} ${args.join(' ')}`,
-      note: platformId ? undefined : '未找到 platformId，需手动执行',
+      cmd: cmd[0],
+      args: cmd.slice(1),
+      executable: plan.executable,
+      label: plan.label,
+      note: plan.note,
     };
   }
-  if (kindDef.fileWrite !== undefined && kindDef.fileWrite.type !== 'file-write') {
-    return { platform: pid, kind: 'file', label: `物化 ${file}`, executable: false, note: kindDef.fileWrite.advice };
-  }
-  if (kindDef.fileWrite === undefined && kindDef.write?.type !== 'file-write') {
-    return { platform: pid, kind: 'file', label: `物化 ${file}`, executable: false, note: `平台 ${pid} 未声明附带文件写通道（fileWrite）` };
-  }
-  // file-write 平台：附带文件 = dirname(本体)/{filePath}
-  const dir = dirname(asset.source.path);
-  const target = resolve(dir, file);
-  const ok = isAbsolute(asset.source.path) && target.startsWith(dir + sep);
+  const step = plan.steps[0];
   return {
-    platform: pid,
+    platform: platform.id,
     kind: 'file',
-    path: target,
-    executable: ok,
-    label: `写本地文件 ${target}`,
-    note: ok ? undefined : '目标路径越出技能目录或本体不是本地绝对路径',
+    ...(step?.type === 'file-write' ? { path: step.path } : {}),
+    executable: plan.executable,
+    label: plan.label,
+    note: plan.note,
   };
 }
 
@@ -173,12 +166,13 @@ function instanceTracksFiles(inst: Asset, platforms: PlatformDef[]): boolean {
 
 function channelTarget(asset: Asset, state: RegistryState, platforms: PlatformDef[], file?: string): AssetContentSyncTarget {
   if (file !== undefined) return fileChannelTarget(asset, state, platforms, file);
-  const resolved = resolveWriteChannel(asset, platforms);
-  if (!resolved) {
-    return { platform: '—', kind: 'file', label: `物化 ${asset.source.path}`, executable: false, note: '资产不匹配任何平台适配（platforms.d）' };
+  const platform = resolvePlatform(asset, platforms);
+  const plan = platform ? getAdapter(platform.id)?.planWrite(asset, { platforms }) : undefined;
+  if (!platform || !plan) {
+    return { platform: platform?.id ?? '—', kind: 'file', label: `物化 ${asset.source.path}`, executable: false, note: '资产不匹配任何平台适配（platforms.d）' };
   }
-  const pid = resolved.platform.id;
-  if (resolved.write.type === 'file-write') {
+  const pid = platform.id;
+  if (plan.type === 'file-write') {
     const ok = isAbsolute(asset.source.path);
     return {
       platform: pid,
@@ -186,22 +180,21 @@ function channelTarget(asset: Asset, state: RegistryState, platforms: PlatformDe
       path: asset.source.path,
       executable: ok,
       label: `写本地文件 ${asset.source.path}`,
-      note: ok ? undefined : '来源路径不是本地绝对路径，无安全写入通道',
+      ...(ok ? {} : { note: '来源路径不是本地绝对路径，无安全写入通道' }),
     };
   }
-  if (resolved.write.type === 'command') {
-    const args = resolved.write.cmd.slice(1).map((a) => (a === '{platformId}' ? (resolved.platformId ?? '{platformId}') : a));
+  if (plan.type === 'command') {
+    const cmd = plan.steps[0]?.type === 'command' ? plan.steps[0].cmd : [];
     return {
       platform: pid,
       kind: 'command',
-      cmd: resolved.write.cmd[0],
-      args,
-      executable: !!resolved.platformId,
-      label: `执行 ${pid} 更新命令 ${resolved.write.cmd[0]} ${args.join(' ')}`,
-      note: resolved.platformId ? undefined : '未找到 platformId，需手动执行',
+      cmd: cmd[0],
+      args: cmd.slice(1),
+      executable: true,
+      label: `执行 ${pid} 更新命令 ${cmd[0]} ${cmd.slice(1).join(' ')}`,
     };
   }
-  return { platform: pid, kind: 'file', label: `物化到 ${pid}`, executable: false, note: resolved.write.advice };
+  return { platform: pid, kind: 'file', label: `物化到 ${pid}`, executable: false, note: plan.note };
 }
 
 /** 同步计划：编辑侧平台通道 + 跨平台同名副本通道 + 库内真源记录重写。纯函数，便于单测。 */
@@ -290,27 +283,18 @@ export async function executeAssetContentSave(
           lines.push(`[dry-run] 将写入 ${t.path}（${Buffer.byteLength(content)} 字节）`);
           continue;
         }
-        const backup = `${t.path}.forge-bak-${Date.now()}`;
-        let backupNote = '（新建文件，无需备份）';
-        try {
-          await copyFile(t.path, backup);
-          backupNote = `，原文件备份 ${backup}`;
-        } catch {
-          /* 目标不存在 */
-        }
-        await writeFile(t.path, content, 'utf8');
+        const backup = await writeFileWithBackup(t.path, content);
+        const backupNote = backup ? `，原文件备份 ${backup}` : '（新建文件，无需备份）';
         lines.push(`已写入 ${t.path}（${Buffer.byteLength(content)} 字节${backupNote}）`);
       } else if (t.kind === 'command' && t.cmd && t.args) {
-        const resolvedArgs = t.args.map((a) => (a === '{content}' ? content : a));
-        if (deps.dryRun) {
-          const display = t.args.map((a) => (a === '{content}' ? `<${content.length} 字符>` : a)).join(' ');
-          lines.push(`[dry-run] ${t.cmd} ${display}`);
+        const r = await runCommandWithContent([t.cmd, ...t.args], content, { exec: deps.exec, timeoutMs: COMMAND_TIMEOUT_MS, dryRun: deps.dryRun });
+        if (!r.executed) {
+          lines.push(`[dry-run] ${r.argv[0]} ${r.display.slice(r.argv[0].length + 1)}`);
           continue;
         }
-        const result = await deps.exec(t.cmd, resolvedArgs, COMMAND_TIMEOUT_MS);
-        const tail = clip(`${result.stdout}${result.stderr}`);
-        if (!result.ok) throw new Error(`命令失败：${t.cmd} ${resolvedArgs.slice(0, 2).join(' ')} …${tail ? `\n${tail}` : ''}`);
-        lines.push(`已执行 ${t.cmd}（${t.platform} 写通道）${tail ? `\n${tail}` : ''}`);
+        const tail = clip(`${r.stdout}${r.stderr}`);
+        if (!r.ok) throw new Error(`命令失败：${r.argv.slice(0, 3).join(' ')} …${tail ? `\n${tail}` : ''}`);
+        lines.push(`已执行 ${r.argv[0]}（${t.platform} 写通道）${tail ? `\n${tail}` : ''}`);
       } else if (t.kind === 'store' && t.assetId) {
         if (!deps.storeDir) throw new Error('storeDir 未配置，无法写库');
         const source = state.assets.find((a) => a.id === t.assetId) ?? asset;
@@ -319,7 +303,7 @@ export async function executeAssetContentSave(
           lines.push(`[dry-run] 将重写库内真源 ${t.assetId}（指纹重算）`);
           continue;
         }
-        await writeStoreRecord(deps.storeDir, updated, deps.storeRecords?.get(t.assetId));
+        await rewriteStoreRecord(deps.storeDir, updated, deps.storeRecords?.get(t.assetId));
         lines.push(`已更新库内真源 ${t.assetId}（指纹重算）`);
       }
     } catch (e) {

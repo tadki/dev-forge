@@ -1,14 +1,159 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { apiGet, apiPost } from '../api';
-import { Badge, ConfirmCard, Panel, SectionHeader } from '../components/ui';
-import { buildTreeRows, diffLines, memberRows, pointerSummary, type VAssetDetail } from './version-tree';
+import { Badge, ConfirmCard, Panel, SectionHeader, SplitDiff } from '../components/ui';
+import { buildTreeRows, diffLines, groupByKind, memberRows, pointerStatusText, type VAssetDetail } from './version-tree';
 
 interface VAssetList {
   assets: Array<{ assetId: string; kind: string; name: string; declaredPlatforms: string[]; truthFiles: string[] }>;
 }
 
-/** 资产版本树页：资产列表 × 平台指针 × 历史树 + 操作（同步真源/物化/捕获/回拨/采纳/删指针） */
+/** 平台指针：真源/投影指针 + 动作 */
+function PointerSection({ d, setPending }: { d: VAssetDetail; setPending: (v: string) => void }) {
+  const mat = (op: string, platform: string, hash?: string) => setPending(JSON.stringify({ op, platform, hash }));
+  return (
+    <section>
+      <SectionHeader no="02" title="平台指针" en="POINTERS" />
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>平台</th>
+              <th>指针位置</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.overview.pointers.map((p) => (
+              <tr key={p.platform}>
+                <td className="mono">{p.platform}</td>
+                <td className="mono dim">{p.hash ? p.hash.slice(0, 10) : '—'}</td>
+                <td>
+                  <Badge tone={p.hash == null ? 'off' : p.drifted ? 'warn' : 'ok'}>{pointerStatusText(p)}</Badge>
+                </td>
+                <td className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '4px 6px' }}>
+                  <button className="btn small btn-ghost" onClick={() => mat('materialize', p.platform)}>
+                    物化
+                  </button>
+                  <button className="btn small btn-ghost" onClick={() => mat('capture', p.platform)}>
+                    捕获改动
+                  </button>
+                  {p.drifted && (
+                    <button className="btn small btn-mint" onClick={() => mat('adopt-truth', p.platform)}>
+                      采纳为真源
+                    </button>
+                  )}
+                  {p.hash && (
+                    <button className="btn small btn-ghost" onClick={() => mat('delete-pointer', p.platform)}>
+                      删除投影
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** 历史树：版本提交表（含回拨）+ 成员一致性 + 漂移 diff */
+function HistorySection({
+  d,
+  rows,
+  selected,
+  setPending,
+}: {
+  d: VAssetDetail;
+  rows: ReturnType<typeof buildTreeRows>;
+  selected: string;
+  setPending: (v: string) => void;
+}) {
+  return (
+    <section>
+      <SectionHeader no="03" title="历史树" en="HISTORY" />
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>版本</th>
+              <th>日期</th>
+              <th>提交</th>
+              <th>分支/指针</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.hash}>
+                <td className="mono">
+                  {r.short}
+                  {r.isTruth && <Badge tone="ok" style={{ marginLeft: 6 }}>truth</Badge>}
+                  {r.drifted && <Badge tone="warn" style={{ marginLeft: 6 }}>漂移</Badge>}
+                </td>
+                <td className="mono dim">{r.date}</td>
+                <td>{r.subject}</td>
+                <td className="row" style={{ gap: 4, flexWrap: 'wrap', alignItems: 'center', padding: '4px 6px' }}>
+                  {r.branches.map((b) => (
+                    <Badge key={b} tone="plain">{b}</Badge>
+                  ))}
+                  {d.overview.pointers.map((p) => (
+                    <button
+                      key={`${p.platform}-replay-${r.hash}`}
+                      className="btn small btn-ghost"
+                      title={`把 ${p.platform} 指针回拨到此版本（物化后生效）`}
+                      onClick={() => setPending(JSON.stringify({ op: 'replay', platform: p.platform, hash: r.hash }))}
+                    >
+                      {p.platform}→此版
+                    </button>
+                  ))}
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={4} className="dim">还没有版本树（先「同步真源」建树）</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {d.members && d.members.length > 0 && (
+        <>
+          <div className="mono dim mt" style={{ fontSize: 'var(--fs-label)' }}>成员 MEMBERS · {d.members.length} · 闭包文件在各 rev 的指纹</div>
+          <div className="table-wrap" style={{ marginTop: 4 }}>
+            <table className="table">
+              <thead>
+                <tr><th>成员</th><th>truth 指纹</th><th>一致性</th><th>共享</th></tr>
+              </thead>
+              <tbody>
+                {memberRows(d.members, d.usage ?? {}, selected).map((r) => (
+                  <tr key={r.rel}>
+                    <td className="mono">{r.rel}</td>
+                    <td className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.short}</td>
+                    <td><Badge tone={r.consistent ? 'ok' : 'warn'}>{r.consistent ? '一致' : '漂移'}</Badge></td>
+                    <td>{r.shared ? <Badge tone="plain">共享 · {r.sharedWith.join(', ')}</Badge> : <span className="dim">—</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {d.diff && (
+        <>
+          <div className="mono dim mt" style={{ fontSize: 'var(--fs-label)' }}>漂移左右对照 DRIFT DIFF · truth 库基线 ↔ 漂移投影</div>
+          <div style={{ maxHeight: 320, overflow: 'auto', border: '1px dashed var(--khaki)' }}>
+            <SplitDiff lines={diffLines(d.diff)} leftLabel="库基线 truth" rightLabel="漂移投影" />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** 资产版本树切片（资产页默认标签）：**只认组合资产**（registry entries）— 资产 × 平台指针 × 历史树 */
 export function VersionTreePage() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
@@ -43,172 +188,88 @@ export function VersionTreePage() {
 
   const d = detail.data;
   const rows = d ? buildTreeRows(d) : [];
-  const selectedAsset = list.data?.assets.find((a) => a.assetId === selected);
+  const groups = groupByKind(list.data?.assets ?? []);
 
   return (
     <div>
-      <div className="page-head">
-        <div>
-          <h1>版本树</h1>
-          <div className="sub tagline">VERSION TREE · 真源 = master · 投影 = 分支 · 每个声明平台一个指针</div>
-        </div>
-      </div>
-
-      <SectionHeader no="01" title="资产" en="ASSETS" />
       <Panel>
-        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-          {(list.data?.assets ?? []).map((a) => (
-            <button
-              key={a.assetId}
-              className={`btn small ${selected === a.assetId ? 'btn-mint' : 'btn-ghost'}`}
-              onClick={() => {
-                setSelected(a.assetId);
-                setNotice(null);
-              }}
-            >
-              {a.assetId}
-            </button>
-          ))}
-          {list.isLoading && <span className="dim">加载中…</span>}
+        {/* 左：按 kind 分类的组合资产列表；右：指针 + 历史树 */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 320px) minmax(0, 1fr)', gap: 'var(--sp-4)', alignItems: 'start' }}>
+          <div style={{ maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' }}>
+            {list.isLoading && <span className="dim">加载中…</span>}
+            {groups.map((g) => (
+              <div key={g.kind} style={{ marginBottom: 10 }}>
+                <div className="row" style={{ gap: 6, alignItems: 'center', padding: '4px 2px', borderBottom: '1px solid var(--khaki)' }}>
+                  <span className="mono" style={{ fontWeight: 700, fontSize: 'var(--fs-l1)' }}>{g.kind}</span>
+                  <Badge tone="off">{g.items.length}</Badge>
+                </div>
+                {g.items.map((a) => {
+                  const active = selected === a.assetId;
+                  return (
+                    <button
+                      key={a.assetId}
+                      className="row"
+                      onClick={() => {
+                        setSelected(a.assetId);
+                        setNotice(null);
+                      }}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        gap: 6,
+                        alignItems: 'center',
+                        padding: '4px 6px',
+                        border: 'none',
+                        borderBottom: '1px solid var(--khaki)',
+                        borderLeft: active ? '3px solid var(--accent)' : '3px solid transparent',
+                        background: active ? 'var(--cream)' : 'transparent',
+                        cursor: 'pointer',
+                        fontWeight: active ? 700 : 400,
+                      }}
+                    >
+                      <span className="mono" style={{ fontSize: 'var(--fs-l1)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {a.assetId}
+                      </span>
+                      {a.declaredPlatforms.length > 0 && (
+                        <Badge tone="plain" title={`声明平台：${a.declaredPlatforms.join(', ')}`}>{a.declaredPlatforms.length}◉</Badge>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+            {!list.isLoading && groups.length === 0 && <div className="dim">（无组合资产）</div>}
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            {!d && (
+              <div className="dim" style={{ padding: 'var(--sp-3)' }}>
+                从左侧选择一个组合资产查看版本树与指针
+              </div>
+            )}
+            {d && (
+              <>
+                <div className="row" style={{ gap: 8, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="mono" style={{ fontWeight: 700 }}>{d.name}</span>
+                  <Badge tone="plain">{d.assetId}</Badge>
+                  <Badge tone="plain">{d.kind}</Badge>
+                </div>
+                <PointerSection d={d} setPending={setPending} />
+                <div className="row mt" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <button className="btn small" onClick={() => setPending(JSON.stringify({ op: 'sync-truth' }))}>
+                    同步真源（assets → truth）
+                  </button>
+                  <button className="btn small btn-ghost" onClick={() => invalidate()}>
+                    刷新
+                  </button>
+                </div>
+                {notice && <div className="dim mt mono" style={{ fontSize: 'var(--fs-label)' }}>{notice}</div>}
+                <HistorySection d={d} rows={rows} selected={selected ?? ''} setPending={setPending} />
+              </>
+            )}
+          </div>
         </div>
       </Panel>
-
-      {d && (
-        <>
-          <SectionHeader no="02" title="平台指针" en="POINTERS" />
-          <Panel title={d.assetId} en={d.kind}>
-            <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-              {selectedAsset?.declaredPlatforms.map((p) => (
-                <Badge key={p} tone="plain">{p}</Badge>
-              ))}
-              {(!selectedAsset || selectedAsset.declaredPlatforms.length === 0) && <span className="dim">未声明平台（无指针）</span>}
-            </div>
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>平台</th>
-                  <th>指针位置</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.overview.pointers.map((p) => (
-                  <tr key={p.platform}>
-                    <td className="mono">{p.platform}</td>
-                    <td className="mono dim">{p.hash ? p.hash.slice(0, 10) : '—'}</td>
-                    <td>
-                      <Badge tone={p.hash == null ? 'off' : p.drifted ? 'warn' : 'ok'}>{pointerSummary(p)}</Badge>
-                    </td>
-                    <td className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                      <button className="btn small btn-ghost" onClick={() => setPending(JSON.stringify({ op: 'materialize', platform: p.platform }))}>
-                        物化
-                      </button>
-                      <button className="btn small btn-ghost" onClick={() => setPending(JSON.stringify({ op: 'capture', platform: p.platform }))}>
-                        捕获改动
-                      </button>
-                      {p.drifted && (
-                        <button className="btn small btn-mint" onClick={() => setPending(JSON.stringify({ op: 'adopt-truth', platform: p.platform }))}>
-                          采纳为真源
-                        </button>
-                      )}
-                      {p.hash && (
-                        <button className="btn small btn-ghost" onClick={() => setPending(JSON.stringify({ op: 'delete-pointer', platform: p.platform }))}>
-                          删除投影
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="row mt" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn small" onClick={() => setPending(JSON.stringify({ op: 'sync-truth' }))}>
-                同步真源（assets → truth）
-              </button>
-              <button className="btn small btn-ghost" onClick={() => invalidate()}>
-                刷新
-              </button>
-            </div>
-            {notice && <div className="dim mt mono" style={{ fontSize: 'var(--fs-label)' }}>{notice}</div>}
-          </Panel>
-
-          <SectionHeader no="03" title="历史树" en="HISTORY" />
-          <Panel>
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>版本</th>
-                  <th>日期</th>
-                  <th>提交</th>
-                  <th>分支/指针</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.hash}>
-                    <td className="mono">
-                      {r.short}
-                      {r.isTruth && <Badge tone="ok" style={{ marginLeft: 6 }}>truth</Badge>}
-                      {r.drifted && <Badge tone="warn" style={{ marginLeft: 6 }}>漂移</Badge>}
-                    </td>
-                    <td className="mono dim">{r.date}</td>
-                    <td>{r.subject}</td>
-                    <td className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                      {r.branches.map((b) => (
-                        <Badge key={b} tone="plain">{b}</Badge>
-                      ))}
-                      {d.overview.pointers.map((p) => (
-                        <button
-                          key={`${p.platform}-replay-${r.hash}`}
-                          className="btn small btn-ghost"
-                          title={`把 ${p.platform} 指针回拨到此版本（物化后生效）`}
-                          onClick={() => setPending(JSON.stringify({ op: 'replay', platform: p.platform, hash: r.hash }))}
-                        >
-                          {p.platform}→此版
-                        </button>
-                      ))}
-                    </td>
-                  </tr>
-                ))}
-                {rows.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="dim">还没有版本树（先「同步真源」建树）</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-            {d.members && d.members.length > 0 && (
-              <>
-                <div className="dim mt" style={{ fontSize: 'var(--fs-label)' }}>成员（{d.members.length}）· 一致性 = 各平台指针指纹 vs truth</div>
-                <table className="tbl">
-                  <thead>
-                    <tr><th>成员</th><th>truth 指纹</th><th>一致性</th><th>共享</th></tr>
-                  </thead>
-                  <tbody>
-                    {memberRows(d.members, d.usage ?? {}, selected ?? '').map((r) => (
-                      <tr key={r.rel}>
-                        <td className="mono">{r.rel}</td>
-                        <td className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.short}</td>
-                        <td><Badge tone={r.consistent ? 'ok' : 'warn'}>{r.consistent ? '一致' : '漂移'}</Badge></td>
-                        <td>{r.shared ? <Badge tone="plain">共享 · {r.sharedWith.join(', ')}</Badge> : <span className="dim">—</span>}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-            {d.diff && (
-              <>
-                <div className="dim mt" style={{ fontSize: 'var(--fs-label)' }}>漂移 diff（truth → 漂移投影）</div>
-                <pre className="mono" style={{ fontSize: 'var(--fs-label)', overflow: 'auto', maxHeight: 220 }}>
-                  {diffLines(d.diff).join('\n')}
-                </pre>
-              </>
-            )}
-          </Panel>
-        </>
-      )}
 
       {pending && (
         <ConfirmCard

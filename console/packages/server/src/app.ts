@@ -64,6 +64,7 @@ export interface AppDeps {
   onAfterAction?: () => void;
 }
 
+
 const SERVICE_ACTIONS = new Set(['start', 'stop', 'restart']);
 const SERVICE_OUTPUT_LIMIT = 400;
 const SERVICE_OUTPUT_HEAD = 160;

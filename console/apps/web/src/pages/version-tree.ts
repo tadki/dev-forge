@@ -18,6 +18,16 @@ export interface VPointer {
   drifted?: boolean;
 }
 
+/** 指针行状态：无指针 → 未建；git 侧分叉 → 漂移（投影 +a/-b）；一致 → ok */
+export function pointerBadgeTone(p: VPointer): 'off' | 'warn' | 'ok' {
+  if (p.hash == null) return 'off';
+  return p.drifted ? 'warn' : 'ok';
+}
+
+export function pointerStatusText(p: VPointer): string {
+  return pointerSummary(p);
+}
+
 export interface VOverview {
   assetId: string;
   truthHash: string | null;
@@ -129,4 +139,39 @@ export function memberRows(members: VMember[], usage: VUsage, currentRef = ''): 
     };
   });
   return rows.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+// —— 资产分类（左侧列表分组）——
+/** 分类顺序：按资产模型 v2 的 kind 族排列 */
+export const ASSET_KIND_ORDER = [
+  'adapter',
+  'autopilot',
+  'hook',
+  'script',
+  'toolchain',
+  'skill',
+  'agent',
+  'instruction',
+  'service',
+  'mcp-endpoint',
+  'project',
+  'patch',
+  'env',
+];
+
+export interface KindGroup<T extends { kind: string }> {
+  kind: string;
+  items: T[];
+}
+
+/** 资产列表按 kind 分组（固定的 kind 顺序在前，其余按名称追加；组内按 assetId 排序） */
+export function groupByKind<T extends { kind: string; assetId: string }>(items: T[]): KindGroup<T>[] {
+  const byKind = new Map<string, T[]>();
+  for (const it of items) byKind.set(it.kind, [...(byKind.get(it.kind) ?? []), it]);
+  const known = ASSET_KIND_ORDER.filter((k) => byKind.has(k));
+  const rest = [...byKind.keys()].filter((k) => !ASSET_KIND_ORDER.includes(k)).sort();
+  return [...known, ...rest].map((kind) => ({
+    kind,
+    items: [...byKind.get(kind)!].sort((a, b) => a.assetId.localeCompare(b.assetId)),
+  }));
 }

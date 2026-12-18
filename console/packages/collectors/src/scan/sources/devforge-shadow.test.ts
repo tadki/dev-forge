@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Asset } from '@forge/schema';
@@ -42,30 +42,28 @@ function setup(files: Record<string, string>) {
   return { root, cfg, ctx, assets };
 }
 
-describe('devforge-shadow collector (class-1 platform落点影子)', () => {
-  it('creates per-asset version trees with a claude-code shadow baseline, from scanned assets', async () => {
+describe('devforge-shadow collector (class-1 platform落点观测)', () => {
+  it('observes landing files without creating per-file version trees (Asset Model: trees only for compositions)', async () => {
     const env = setup({ 'platform/skill-a/SKILL.md': 'body a', 'platform/skill-b/SKILL.md': 'body b' });
     const res = await devforgeShadowCollector.collect({ ...env.ctx, shadowAssets: () => env.assets } as never);
     const summary = res.assets.find((a) => a.id === 'custom:shadow-summary');
     expect(summary).toBeTruthy();
-    expect((summary!.payload as { baselines: number }).baselines).toBe(2);
-    // 每资产一棵树（skill-...\.git）
-    const { AssetTree } = await import('../../../../versioning/dist/index.js');
-    const trees = env.assets.map((a) => AssetTree.pathFor(a.id, { treeRoot: env.ctx.paths.versioningRoot }));
-    for (const t of trees) expect(readFileSync(join(t, 'HEAD'), 'utf8').trim()).toBe('ref: refs/heads/master');
-    const first = AssetTree.open(env.assets[0].id, { treeRoot: env.ctx.paths.versioningRoot });
-    expect(first.tip('projection/claude-code')).toBeTruthy();
+    expect((summary!.payload as { considered: number }).considered).toBe(2);
+    // 不建文件树：versioningRoot 下没有任何 tree
+    expect(existsSync(env.ctx.paths.versioningRoot)).toBe(false);
     rmSync(env.root, { recursive: true, force: true });
   });
 
-  it('captures external platform edits into the shadow branch on subsequent scans', async () => {
+  it('records content fingerprints in the observation summary (no capture commits)', async () => {
     const env = setup({ 'platform/skill-a/SKILL.md': 'body a' });
     await devforgeShadowCollector.collect({ ...env.ctx, shadowAssets: () => env.assets } as never);
     writeFileSync(env.assets[0].source.path, 'body a EDITED outside');
     const res = await devforgeShadowCollector.collect({ ...env.ctx, shadowAssets: () => env.assets } as never);
     const summary = res.assets.find((a) => a.id === 'custom:shadow-summary')!;
-    expect((summary.payload as { captured: number }).captured).toBe(1);
-    expect(res.diagnostics.some((d) => d.message.includes('[shadow]') && d.message.includes('skill:'))).toBe(true);
+    const details = (summary.payload as { details: Array<{ assetId: string; hash: string | null }> }).details;
+    expect(details.length).toBe(1);
+    expect(details[0].hash).toBeTruthy();
+    expect(existsSync(env.ctx.paths.versioningRoot)).toBe(false);
     rmSync(env.root, { recursive: true, force: true });
   });
 

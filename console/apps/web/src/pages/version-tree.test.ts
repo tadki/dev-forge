@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildTreeRows, diffLines, pointerSummary, type VAssetDetail } from './version-tree';
+import {
+  buildTreeRows,
+  diffLines,
+  groupByKind,
+  pointerBadgeTone,
+  pointerStatusText,
+  pointerSummary,
+  type VAssetDetail,
+} from './version-tree';
 
 const detail: VAssetDetail = {
   assetId: 'script:demo',
@@ -60,5 +68,34 @@ describe('pointerSummary', () => {
 describe('diffLines', () => {
   it('splits diff text into non-empty lines', () => {
     expect(diffLines('-a\n+b\n')).toEqual(['-a', '+b']);
+  });
+});
+
+describe('pointer status (git drift)', () => {
+  const base = { platform: 'multica', branch: 'projection/multica', hash: null };
+  it('未建 → 未建', () => {
+    expect(pointerStatusText({ ...base })).toBe('未建（待建指针）');
+    expect(pointerBadgeTone({ ...base })).toBe('off');
+  });
+  it('git 漂移 → warn + 投影计数', () => {
+    const p = { ...base, hash: 'abc', drifted: true, ahead: 1, behind: 0 };
+    expect(pointerStatusText(p)).toBe('漂移（投影 +1 / 落后 0）');
+    expect(pointerBadgeTone(p)).toBe('warn');
+  });
+  it('一致 → ok', () => {
+    expect(pointerStatusText({ ...base, hash: 'abc' })).toBe('与真源一致');
+    expect(pointerBadgeTone({ ...base, hash: 'abc' })).toBe('ok');
+  });
+});
+
+describe('groupByKind', () => {
+  it('按固定 kind 顺序分组，未知 kind 追加在后', () => {
+    const rows = [
+      { kind: 'agent', assetId: 'agent:b' },
+      { kind: 'adapter', assetId: 'adapter:a' },
+      { kind: 'weird', assetId: 'weird:z' },
+    ];
+    expect(groupByKind(rows).map((g) => g.kind)).toEqual(['adapter', 'agent', 'weird']);
+    expect(groupByKind(rows)[0].items[0].assetId).toBe('adapter:a');
   });
 });

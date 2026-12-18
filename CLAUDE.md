@@ -9,3 +9,18 @@
 - 非万不得已禁止防御性编程，尽可能使用事件驱动。
 - 测试脚本必须自包含：每个脚本自带 before_each/after_each 还原其触达的全部全局状态（autoload 单例、user:// 存档、场景树），不得依赖其他脚本的执行顺序或残留状态。
 - 测试只写行为断言，禁止源码文本/结构等非行为断言。
+
+## 文档路由
+
+写代码或改文档之前，按下表只读需要的那一两篇；全量清单见 `docs/README.md`（索引）。
+
+| 要做什么 | 先读 |
+|---|---|
+| 写或改任何文档 | `docs/doc-maintenance.md`（拆解、耦合、自检、交付）；类别规范在 `docs/doc-specs/` |
+| 改 forge 注册表、`bin/forge` 行为 | `docs/contracts/forge-cli.md` 与入口 `docs/contract.md` |
+| 改模块边界、缓存/投影区读写、引擎接线 | `docs/architecture/overview.md` |
+| 做重大取舍或推翻旧设计 | 新增 `docs/adr/NNNN-*.md`，现状文档只留链接 |
+| 改测试车道或 CI | `docs/engineering/testing.md`、`docs/engineering/ci.md` |
+
+- 现状类文档只写当前态；文档与代码不一致时以代码为准并回改文档。
+- assets 树（dev-forge-assets 嵌套检出）内的文档归资产库管，本仓只链接不复制。

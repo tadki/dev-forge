@@ -4,7 +4,6 @@ import { apiGet } from '../api';
 import type { PlatformAssetLite, PlatformDiscoveryChannel, PlatformKindContract, PlatformReadChannel, PlatformsView, PlatformWriteChannel } from '../types';
 import { Badge, Chip, Panel } from '../components/ui';
 import { KIND_ORDER } from '../kinds';
-import type { PageCtx } from './ctx';
 
 const DISCOVERY_MODE_LABEL: Record<PlatformDiscoveryChannel['mode'], string> = {
   scan: '扫描发现',
@@ -304,7 +303,7 @@ function UnclassifiedDetail({ asset }: { asset: UnclassifiedAsset }) {
   );
 }
 
-export function PlatformsPage(_props: { ctx: PageCtx }) {
+export function PlatformsPage() {
   const q = useQuery({ queryKey: ['platforms'], queryFn: () => apiGet<PlatformsView>('/api/platforms') });
   const [tab, setTab] = useState<'adapted' | 'unclassified'>('adapted');
   const [selPlatformId, setSelPlatformId] = useState<string | null>(null);
@@ -348,15 +347,14 @@ export function PlatformsPage(_props: { ctx: PageCtx }) {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div className="page-head">
+      <div className="page-head" style={{ marginBottom: 'var(--sp-2)' }}>
         <div>
           <h2>平台</h2>
           <div className="sub tagline">
-            PLATFORMS · {v.platforms.length} 平台 · {adapted}/{grandTotal} 资产已适配 · {v.unadapted.assetCount} 未归类 · 契约 console/platforms.d
+            {v.platforms.length} 平台 · {adapted}/{grandTotal} 资产已适配 · {v.unadapted.assetCount} 未归类 · 契约 console/platforms.d
           </div>
         </div>
       </div>
-
       {v.diagnostics.length > 0 && (
         <Panel title="声明诊断" en={`DIAGNOSTICS · ${v.diagnostics.length}`} style={{ marginBottom: 'var(--sp-3)' }}>
           {v.diagnostics.map((d, i) => (

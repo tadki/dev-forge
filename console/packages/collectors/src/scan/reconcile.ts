@@ -5,7 +5,8 @@ import { lineDiff, NO_DIFF_SENTINEL } from '../core/line-diff.js';
 import { buildMaterializedInstructionDiffs } from '../platforms/multica/materialized-instructions.js';
 import { contentFingerprint, contentViewLines, isTruthKind } from '../core/store-content.js';
 import type { StoreRecord } from '../store/first-party-store.js';
-import { DEFAULT_PLATFORMS, resolvePlatform, resolveWriteChannel, type PlatformDef } from '../platforms/contract.js';
+import { DEFAULT_PLATFORMS, resolvePlatform, type PlatformDef } from '../platforms/contract.js';
+import { getAdapter, manualApplyNote } from '../platforms/adapter.js';
 import { splitDiff, type SplitRow } from '../core/split-diff.js';
 
 export type ReconcileItemType =
@@ -93,14 +94,6 @@ function copyOf(a: Asset): ReconcileCopy {
   };
 }
 
-function manualApplyNote(platform: string, matched: Asset[]): string {
-  const example = matched[0];
-  if (example?.kind === 'instruction') {
-    return `需指定目标 agent 后执行：multica agent update <AGENT_ID> --instructions "$(cat ${example.source.path})"`;
-  }
-  return `无通用自动应用路径：请按资产类型手动在 ${platform} 上应用（或从声明中移除该平台）`;
-}
-
 export interface ReconcileOpts {
   /** 库内真源副本（v2）。提供时启用 store-drift 检测：库指纹 ≠ 生产指纹即差异 */
   store?: Map<string, StoreRecord>;
@@ -126,13 +119,15 @@ function buildLedgerConsistencyItems(
     const collected = collectedById.get(id);
     if (!collected) {
       // 裁决两个方向：以生产为准 → 清名册；以库为准 → 按写通道物化回生产（可执行才给按钮）
-      const resolved = resolveWriteChannel(rec.asset, opts.platforms ?? DEFAULT_PLATFORMS);
+      const platforms = opts.platforms ?? DEFAULT_PLATFORMS;
+      const platform = resolvePlatform(rec.asset, platforms);
+      const resolved = platform ? getAdapter(platform.id)?.planWrite(rec.asset, { platforms, contentFromState: 'store' }) : undefined;
       const field = contentFieldOf(rec.asset);
       const storeText = field ? (rec.asset.payload as Record<string, unknown>)[field] : undefined;
       let restore: ReconcileAction;
       if (!resolved) {
         restore = { id: 'restore', direction: 'local-to-platform', label: '以库为准：物化回生产', executable: false, note: '资产不匹配任何平台适配（platforms.d）——确认退役请清名册', steps: [] };
-      } else if (resolved.write.type === 'file-write' && rec.asset.source.path.startsWith('/') && typeof storeText === 'string') {
+      } else if (resolved.type === 'file-write' && rec.asset.source.path.startsWith('/') && typeof storeText === 'string') {
         restore = {
           id: 'restore',
           direction: 'local-to-platform',
@@ -140,22 +135,21 @@ function buildLedgerConsistencyItems(
           executable: true,
           steps: [{ type: 'file-write', path: rec.asset.source.path, contentFrom: { assetId: rec.asset.id, field: field!, from: 'store' } }],
         };
-      } else if (resolved.write.type === 'command' && field !== undefined && typeof storeText === 'string') {
-        const cmd = resolved.write.cmd.map((arg) => (arg === '{platformId}' ? (resolved.platformId ?? '{platformId}') : arg));
+      } else if (resolved.type === 'command' && field !== undefined && typeof storeText === 'string') {
         restore = {
           id: 'restore',
           direction: 'local-to-platform',
-          label: `以库为准：执行 ${resolved.platform.id} 更新命令`,
+          label: `以库为准：执行 ${platform?.id} 更新命令`,
           executable: true,
-          steps: [{ type: 'command', cmd, note: `${resolved.platform.label ?? resolved.platform.id} 写通道`, contentFrom: { assetId: rec.asset.id, field: field!, from: 'store' } }],
+          steps: resolved.steps,
         };
       } else {
         restore = {
           id: 'restore',
           direction: 'local-to-platform',
-          label: `以库为准：物化到 ${resolved.platform.id}`,
+          label: `以库为准：物化到 ${platform?.id ?? '生产'}`,
           executable: false,
-          note: (resolved.write as { advice?: string }).advice ?? '库内副本缺少可写入的文本字段（content/instructions），需手动同步',
+          note: resolved?.note ?? '库内副本缺少可写入的文本字段（content/instructions），需手动同步',
           steps: [],
         };
       }
@@ -250,11 +244,12 @@ function buildStoreDriftItems(state: { assets: Asset[] }, opts: ReconcileOpts): 
     const side = useView ? viewSide : textSide;
     const diff = useView ? lineDiff(viewSide.left, viewSide.right) : textDiff; // - 库内真源 / + 生产实测
 
-    const resolved = resolveWriteChannel(a, platforms);
+    const platform = resolvePlatform(a, platforms);
+    const resolved = platform ? getAdapter(platform.id)?.planWrite(a, { platforms, contentFromState: 'store' }) : undefined;
     let push: ReconcileAction;
-    if (!resolved) {
+    if (!resolved || !platform) {
       push = { id: 'push', direction: 'local-to-platform', label: '以库为准：物化到生产', executable: false, note: '资产不匹配任何平台适配（platforms.d）', steps: [] };
-    } else if (resolved.write.type === 'file-write') {
+    } else if (resolved.type === 'file-write') {
       const executable = a.source.path.startsWith('/') && field !== undefined && typeof storeText === 'string';
       push = {
         id: 'push',
@@ -264,21 +259,18 @@ function buildStoreDriftItems(state: { assets: Asset[] }, opts: ReconcileOpts): 
         note: executable ? undefined : '库内副本缺少可写入的文本字段（content/instructions），需手动同步',
         steps: executable ? [{ type: 'file-write', path: a.source.path, contentFrom: { assetId: a.id, field: field!, from: 'store' } }] : [],
       };
-    } else if (resolved.write.type === 'command') {
+    } else if (resolved.type === 'command') {
       const executable = field !== undefined && typeof storeText === 'string';
-      const cmd = resolved.write.cmd.map((arg) => (arg === '{platformId}' ? (resolved.platformId ?? '{platformId}') : arg));
       push = {
         id: 'push',
         direction: 'local-to-platform',
-        label: `以库为准：执行 ${resolved.platform.id} 更新命令`,
+        label: `以库为准：执行 ${platform.id} 更新命令`,
         executable,
         note: executable ? undefined : '库内副本缺少可推送的文本字段（instructions/content），需手动执行',
-        steps: executable
-          ? [{ type: 'command', cmd, note: `${resolved.platform.label ?? resolved.platform.id} 写通道`, contentFrom: { assetId: a.id, field: field!, from: 'store' } }]
-          : [],
+        steps: executable ? resolved.steps : [],
       };
     } else {
-      push = { id: 'push', direction: 'local-to-platform', label: `以库为准：物化到 ${resolved.platform.id}`, executable: false, note: resolved.write.advice, steps: [] };
+      push = { id: 'push', direction: 'local-to-platform', label: `以库为准：物化到 ${platform.id}`, executable: false, note: resolved.note, steps: [] };
     }
 
     items.push({
@@ -401,7 +393,7 @@ export function buildReconcileReport(
             direction: 'local-to-platform',
             label: `应用到 ${p}`,
             executable: false,
-            note: manualApplyNote(p, matched),
+            note: manualApplyNote(p, matched[0], platforms),
             steps: [],
           },
           {
@@ -523,6 +515,14 @@ export function buildReconcileReport(
     if (!remote) continue;
     const remoteContent = (remote.payload as { content?: unknown }).content;
     if (typeof remoteContent !== 'string' || remoteContent.trim() === localContent.trim()) continue;
+    const remotePlatform = resolvePlatform(remote, platforms);
+    const updateStep = remotePlatform
+      ? getAdapter(remotePlatform.id)?.planWrite(remote, {
+          platforms,
+          contentFrom: { assetId: local.id, field: 'content' },
+          note: 'SKILL.md 内容在执行端从本地资产读取后传入',
+        })?.steps[0]
+      : undefined;
     const platformId = (remote.payload as { platformId?: string }).platformId;
     items.push({
       key: `drift:skill:${local.id}`,
@@ -548,16 +548,7 @@ export function buildReconcileReport(
           label: '以 claude-code 侧 SKILL.md 更新 multica 技能',
           executable: !!platformId,
           note: platformId ? undefined : '未找到该 multica 技能的 platformId，需手动执行',
-          steps: platformId
-            ? [
-                {
-                  type: 'command',
-                  cmd: ['multica', 'skill', 'update', platformId, '--content', '{content}'],
-                  note: 'SKILL.md 内容在执行端从本地资产读取后传入',
-                  contentFrom: { assetId: local.id, field: 'content' },
-                },
-              ]
-            : [],
+          steps: platformId && updateStep?.type === 'command' ? [updateStep] : [],
         },
       ],
     });
@@ -610,6 +601,14 @@ export function buildReconcileReport(
     const platformId = ((depAgent?.payload as { deployments?: Array<{ platformId?: string }> } | undefined)?.deployments ?? []).find(
       (x) => x.platformId
     )?.platformId;
+    const agentPlatform = agentAsset ? resolvePlatform(agentAsset, platforms) : undefined;
+    const updateStep = agentPlatform
+      ? getAdapter(agentPlatform.id)?.planWrite(agentAsset!, {
+          platforms,
+          contentFrom: { assetId: 'custom:multica-materialized-instructions', field: 'materialized-body', agent: d.agent },
+          note: 'instructions 内容在执行端从物化样本读取后传入',
+        })?.steps[0]
+      : undefined;
     const hasInstructions = typeof (agentAsset?.payload as { instructions?: unknown } | undefined)?.instructions === 'string';
     const instructionsText = hasInstructions ? (agentAsset!.payload as { instructions: string }).instructions : '';
     const instructionsTruncated = instructionsText.endsWith('…(截断)');
@@ -666,16 +665,7 @@ export function buildReconcileReport(
               ? '物化样本超过 60k 已被截断，禁止自动推送（防截断内容覆盖平台）；请手动执行'
               : undefined
             : '未找到该 agent 的 multica platformId（deployment 资产缺失），需手动执行',
-          steps: platformId
-            ? [
-                {
-                  type: 'command',
-                  cmd: ['multica', 'agent', 'update', platformId, '--instructions', '{content}'],
-                  note: 'instructions 内容在执行端从物化样本读取后传入',
-                  contentFrom: { assetId: 'custom:multica-materialized-instructions', field: 'materialized-body', agent: d.agent },
-                },
-              ]
-            : [],
+          steps: platformId && updateStep?.type === 'command' ? [updateStep] : [],
         },
       ],
     });

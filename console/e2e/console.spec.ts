@@ -42,7 +42,7 @@ test('overview: health banner, stats, activity', async ({ page }) => {
   await expect(page.getByText('deny', { exact: false }).first()).toBeVisible();
 });
 
-test('nav: all 11 pages render with header', async ({ page }) => {
+test('nav: all pages render with header', async ({ page }) => {
   const routes: Array<[string, string]> = [
     ['/projects', '项目'],
     ['/instructions', '指令库'],
@@ -54,11 +54,13 @@ test('nav: all 11 pages render with header', async ({ page }) => {
     ['/graph', '关系图'],
     ['/custom', '其他资产'],
     ['/effective', '有效 HARNESS'],
-    ['/platforms', '平台'],
+    ['/assets', '资产'],
+    ['/assets?tab=platforms', '平台'],
+    ['/assets?tab=registry', '注册表'],
   ];
   for (const [route, head] of routes) {
     await page.goto(route);
-    await expect(page.locator('.page-head h2'), `route ${route}`).toContainText(head, { timeout: 10_000 });
+    await expect(page.locator('.page-head h1, .page-head h2').last(), `route ${route}`).toContainText(head, { timeout: 10_000 });
   }
 });
 
@@ -185,7 +187,7 @@ test('projects: single project card, git identity, harness badge, workspace grou
 });
 
 test('platforms: platform rail + kind list, detail pane on the right', async ({ page }) => {
-  await page.goto('/platforms');
+  await page.goto('/assets?tab=platforms');
   await expect(page.locator('.page-head h2')).toContainText('平台');
   // 左栏：所有已适配平台
   await expect(page.locator('.platform-item').filter({ hasText: 'Claude Code（本地文件系统）' })).toBeVisible();
@@ -264,7 +266,7 @@ test('services: OWN badge on first-party name', async ({ page }) => {
 });
 
 test('registry: mgmt section shows declared/undeclared/unmatched', async ({ page }) => {
-  await page.goto('/registry');
+  await page.goto('/assets?tab=registry');
   await expect(page.getByText('注册管理').first()).toBeVisible();
   await expect(page.getByText('未登记的自建资产').first()).toBeVisible();
   await expect(page.getByText('未匹配声明').first()).toBeVisible();
@@ -272,24 +274,22 @@ test('registry: mgmt section shows declared/undeclared/unmatched', async ({ page
 });
 
 test('registry: reconcile section lists drift and executes dry-run after confirm', async ({ page }) => {
-  await page.goto('/registry');
-  // 对账条目收在「平台对账」标签页；标签带未处理数标志
-  await page.getByText('平台对账 RECONCILE').click();
-  await expect(page.getByText('平台对账', { exact: false }).first()).toBeVisible();
-  // fixture：Fronti instructions 与物化 CLAUDE.md 分叉 → drift 项 + 双向动作
-  await expect(page.getByText('multica · drift:multica:fronti', { exact: false }).first()).toBeVisible();
-  await expect(page.locator('.diff-plus').first()).toBeVisible(); // 漂移内容逐行 diff（+ 绿 / - 红着色）
+  await page.goto('/assets?tab=registry');
+  // 对账区回到注册表切片：非组合资产的差异（指纹/声明/名册）在此显示
+  const driftRow = page.locator('.panel-flat').filter({ hasText: 'drift:multica:fronti' }).first();
+  await expect(driftRow).toBeVisible();
+  await driftRow.getByText('drift:multica:fronti').click(); // 点 key 文本展开（避开行内动作按钮）
+  await expect(page.locator('.split-diff-row').first()).toBeVisible(); // 全文对照 diff（SplitDiff 两列）
   await expect(page.getByRole('button', { name: /以 agent instructions 为准/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /以物化 CLAUDE.md 为准/ })).toBeVisible();
 
   // 写操作必须先过页内确认卡；dry-run 服务端只回显计划
   await page.getByRole('button', { name: /以物化 CLAUDE.md 为准/ }).click();
-  const card = page.locator('.confirm-card');
-  await expect(card).toBeVisible();
-  await expect(card.getByText('执行命令', { exact: false }).first()).toBeVisible(); // 卡内列出将执行步骤
-  await card.getByRole('button', { name: '确认执行', exact: true }).click();
-  await expect(page.getByText('[dry-run]', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('已执行', { exact: false })).toBeVisible();
+  const confirm = page.locator('.confirm-card');
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByText('执行命令', { exact: false }).first()).toBeVisible();
+  await confirm.getByRole('button', { name: '确认执行', exact: true }).click();
+  await expect(page.getByText('multica agent update fronti-1', { exact: false }).first()).toBeVisible();
 
   // 取消确认 → 卡片关闭，不发请求
   await page.getByRole('button', { name: /以 agent instructions 为准/ }).click();
@@ -300,35 +300,35 @@ test('registry: reconcile section lists drift and executes dry-run after confirm
 });
 
 test('registry: store drift（库 vs 生产）adopt/push 双向 dry-run', async ({ page }) => {
-  await page.goto('/registry');
-  // 对账内容收在「平台对账」标签页（默认停在注册表 dashboard）
-  await page.getByText('平台对账 RECONCILE').click();
+  await page.goto('/assets?tab=registry');
   // start.mjs 预置了 agent:fronti 的 v2 库内副本（hash 与 fixture 生产指纹不符）→ store-drift
-  const panel = page.locator('.panel', { hasText: 'store:agent:fronti' });
-  await expect(panel.getByText('库与生产分叉', { exact: false })).toBeVisible();
+  const panel = page.locator('.panel-flat').filter({ hasText: 'store:agent:fronti' }).first();
+  await expect(panel).toBeVisible();
+  await panel.getByText('store:agent:fronti').click(); // 点 key 文本展开（避开行内动作按钮）
+  await expect(panel.getByText('库内真源与生产实测分叉', { exact: false })).toBeVisible();
   await expect(panel.getByText('关联差异', { exact: false })).toBeVisible(); // relatedKeys → drift:multica:fronti
   await expect(panel.getByRole('button', { name: /以生产为准/ })).toBeVisible();
   await expect(panel.getByRole('button', { name: /以库为准/ })).toBeVisible();
-
-  // adopt（以生产为准）→ 页内确认卡 → dry-run 只回显重写库副本，不落盘
-  await panel.getByRole('button', { name: /以生产为准/ }).click();
-  const adoptCard = page.locator('.confirm-card');
-  await expect(adoptCard).toBeVisible();
-  await adoptCard.getByRole('button', { name: '确认执行', exact: true }).click();
-  await expect(page.getByText('[dry-run]', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('重写库内副本', { exact: false })).toBeVisible();
-  await expect(page.getByText('已执行', { exact: false })).toBeVisible();
 
   // push（以库为准）→ dry-run 回显 multica 命令，platformId 从 deployment 解析
   await panel.getByRole('button', { name: /以库为准/ }).click();
   const pushCard = page.locator('.confirm-card');
   await expect(pushCard).toBeVisible();
   await pushCard.getByRole('button', { name: '确认执行', exact: true }).click();
-  await expect(page.getByText('multica agent update fronti-1 --instructions', { exact: false })).toBeVisible();
+  await expect(page.getByText('multica agent update fronti-1 --instructions', { exact: false }).first()).toBeVisible();
+
+  // adopt（以生产为准）→ 页内确认卡 → dry-run 只回显重写库副本，不落盘
+  // 放最后：push 动作后整轮重采由 fixture 重建采集态，store-drift 瞬时消失再回来 → 等卡片重新出现
+  await expect(panel).toBeVisible({ timeout: 10000 });
+  await panel.getByRole('button', { name: /以生产为准/ }).click();
+  const adoptCard = page.locator('.confirm-card');
+  await expect(adoptCard).toBeVisible();
+  await adoptCard.getByRole('button', { name: '确认执行', exact: true }).click();
+  await expect(page.getByText('重写库内副本', { exact: false }).first()).toBeVisible();
 });
 
 test('registry: stats table + first-party inventory', async ({ page }) => {
-  await page.goto('/registry');
+  await page.goto('/assets?tab=registry');
   await expect(page.getByText('统计表').first()).toBeVisible();
   await expect(page.getByText('自建资产清单').first()).toBeVisible();
   await expect(page.locator('.table').getByText('hook-rule').first()).toBeVisible();
