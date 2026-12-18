@@ -183,4 +183,5 @@ forge run <ref> [-- args...]        # 解析→校验→执行（stale 自动重
 
 ### 遗留清理候选（需 Owner 裁决）
 - autopilot d655880c（local repo check）：**Owner 2026-12-18 裁决已删除**（multica autopilot delete 成功；剩 10 条）
+- `toolchain:hybrid_search`（grepai hybrid 搜索 sidecar）：**Owner 2026-12-18 裁决已退役**（独立 Hybrid MCP 已并入 grepai 自带的 `grepai_search`，SEE-1763；本仓删 registry 条目与 README 段落，dev-forge-assets 同步删除 `toolchain/hybrid_search/`；registry 剩 9 ref）
 - 4669e3e9（repo structure review）模板未进 registry（可注册为组合资产纳版本管理）——可选
