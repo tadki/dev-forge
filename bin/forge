@@ -216,7 +216,7 @@ cmd_get() {
   fps=$(truth_files "$entry" | fingerprints_of)
   local stale
   stale=$(proj_fingerprints "$entry" | jq --argjson t "$fps" '
-    ([.to_entries[] | select(.key as $k | $t[$k] != .value)] | length) > 0')
+    ([to_entries[] | select(.key as $k | $t[$k] != .value)] | length) > 0')
   local files_json
   files_json=$(echo "$entry" | jq --argjson t "$fps" '[.truth_files[] | {key: ., value: $t[.]}] | from_entries')
   jq -n --arg ref "$ref" \
