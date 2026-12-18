@@ -49,7 +49,7 @@ interface MigrationApplyResult {
 
 ## 2. 收编流程（intake）
 
-目标：平台扫描发现未归属/未声明资产时，提供「登记为候选 → 确认归属 → 建 truthId → 入库」通道（替代手改 `registry.d`）。
+目标：平台扫描发现未声明文件时，提供「登记为候选 → 确认归属 → 建 truthId → 入库」通道（替代手改 `registry.d`）。
 
 ```
 scan(platform) → candidates[] → 人工/策略 confirm → create manifest + store record → truthId

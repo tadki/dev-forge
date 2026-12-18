@@ -42,10 +42,10 @@ flowchart LR
   act --> server
 ```
 
-读图：采集层产出 `forge-asset/1` 资产；overlay 按 `registry.d/owned.yaml` 盖归属戳、composition 解析组合成员；server 校验/脱敏/漂移分组后经 HTTP + SSE 供 UI 与外部消费；动作面（对账 / 版本树 / 迁移 / 收编）全部经 confirm 门与共享写执行原语落到生产或真源。
+读图：采集层把扫到的文件归一成 `forge-asset/1` 记录；overlay 按 `registry.d/owned.yaml` 盖声明戳、composition 解析组合成员；server 校验/脱敏/漂移分组后经 HTTP + SSE 供 UI 与外部消费；动作面（对账 / 版本树 / 迁移 / 收编）全部经 confirm 门与共享写执行原语落到生产或真源。
 
 - 采集器构成（内置 14 个 + 外部 `collectors.d/`）与单一路径规则见 [module-boundaries.md §1](module-boundaries.md)。
-- **资产页**（`/assets?tab=…`）四个切片：版本树（组合资产；registry entry）、平台（按平台）、注册表（归属/注册/自建清单 + 平台对账区 — 非组合资产差异）、文件（所有扫描器扫出来的文件并集：按采集器分组、自建已声明/未声明/外部过滤）。资产 = 人工注册的组合（registry entry）；文件 = 扫描产物，不是资产。
+- **资产页**（`/assets?tab=…`）四个切片：版本树（组合资产；registry entry）、平台（按平台）、注册表（归属/注册/自建清单 + 平台对账区 — 非组合文件差异）、文件（所有扫描器扫出来的文件并集：按采集器分组、自建已声明/未声明/外部过滤）。资产 = 人工注册的组合（registry entry）；文件 = 扫描产物，不是资产。
 - 平台契约真源：`console/platforms.d/*.yaml`（claude-code / multica；新平台三件套见 `platforms/codex/README.md`）。
 
 ## 3. 关键状态与副作用

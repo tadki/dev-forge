@@ -75,12 +75,12 @@ token 按 origin 存 localStorage：`localhost:5173` 与 `192.168.1.105:5173` �
 | `console.config.yaml` | workspace 注册表（可提交；当前单 workspace `jerry`，kol/godot-mcp/gqt/grepai/dev-forge 均为项目）+ multica/hindsight 配置 |
 | `collectors.d/` | 外部采集器投放目录（可执行，stdout 吐契约 JSON；见下） |
 
-## 自建资产注册（registry.d）与通用 metadata
+## 自建文件注册（registry.d）与通用 metadata
 
-每个资产除基础信封（kind/attach/provenance/owner/tags/source 溯源）外，还有一套**通用 meta 词汇表**：
+每个扫描记录除基础信封（kind/attach/provenance/owner/tags/source 溯源）外，还有一套**通用 meta 词汇表**：
 `owner` / `category` / `lifecycle(stable|experimental|deprecated)` / `criticality(high|medium|low)` / `runtime(claude-code|multica|both|standalone)` / `docs` / `since` / `notes`。
 
-**声明即归属**：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix}` 声明我们的资产并写 meta；引擎采集后统一盖戳（覆盖采集器对 provenance 的推断）。声明没命中 → 「未匹配声明」；自建但没声明 → 「未登记」。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给自建资产标 ◆ 自建（外部 ◇ EXT）。
+**声明即归属**：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix}` 声明我们的文件并写 meta；引擎采集后统一盖戳（覆盖采集器对 provenance 的推断）。声明没命中 → 「未匹配声明」；自建但没声明 → 「未登记」。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给自建文件标 ◆ 自建（外部 ◇ EXT）。
 
 ```yaml
 entries:
@@ -106,15 +106,15 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 ## 平台对账（声明 × 实际 + 双向同步）
 
-资产页「注册表」标签（`/assets?tab=registry`）底部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账（非组合资产的差异视图 — 组合资产的版本差异在「版本树」标签），差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
+资产页「注册表」标签（`/assets?tab=registry`）底部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账（非组合文件的差异视图 — 组合（资产）的版本差异在「版本树」标签），差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
 
-**声明**：`registry.d/*.yaml` entry 增加 `platforms: [claude-code, multica]`（不写 = 不参与归属对账），盖戳到资产 `payload.registry.declaredPlatforms`；资产的 `platforms` 保持采集实际值。
+**声明**：`registry.d/*.yaml` entry 增加 `platforms: [claude-code, multica]`（不写 = 不参与归属对账），盖戳到扫描记录 `payload.registry.declaredPlatforms`；记录的 `platforms` 保持采集实际值。
 
 **差异类型**：
-- `missing-on-platform`：声明已应用平台 P 但采集未发现 P 上实例（声明未匹配到资产时也触发）。
-- `undeclared-platform`：资产实际出现在 P 但声明未包含 P。
+- `missing-on-platform`：声明已应用平台 P 但采集未发现 P 上实例（声明未匹配到文件时也触发）。
+- `undeclared-platform`：文件实际出现在 P 但声明未包含 P。
 - `content-drift`：multica agent instructions ↔ 最新物化 workdir CLAUDE.md 分叉（与平台对账同源）；同 entry 内同名副本 sha 分叉；已声明本地技能 ↔ multica 同名技能（名称归一化配对，如 taskassign ↔ task-assign）内容分叉。
-- `uncovered-assets`：有平台归属但未被任何 `platforms` 声明覆盖的自建资产，按 kind×平台分组提示补声明（`custom`/`report` 是采集器派生的观测视图，不参与）。
+- `uncovered-assets`：有平台归属但未被任何 `platforms` 声明覆盖的自建文件，按 kind×平台分组提示补声明（`custom`/`report` 是采集器派生的观测视图，不参与）。
 
 **动作**（按差异类型给出，方向由用户裁决）：
 - 平台 → 本地：`采纳现状`（把实际平台回写进声明）/ `撤销声明`（从声明移除未落地的平台）/ `以 agent instructions 回写 workdir 物化文件`（保留 MULTICA-RUNTIME 前缀）。
@@ -122,7 +122,7 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 **写安全**：
 - 客户端只提交 `{key, actionId, confirm:true}`，步骤完全由服务端按当前 state 重算生成——路径、命令、内容均不可由客户端注入；对账项已变化时返回 409 强制刷新。
-- 文件写只允许当前采集到的资产路径（白名单），覆盖前自动备份 `*.forge-bak-<ts>`；registry 改写经 YAML Document 保留注释。
+- 文件写只允许当前采集到的文件路径（白名单），覆盖前自动备份 `*.forge-bak-<ts>`；registry 改写经 YAML Document 保留注释。
 - `FORGE_CONSOLE_DRY_ACTIONS=1` 时只回显计划不落盘（E2E 用）；沙箱 `ReadWritePaths` 只放行 registry.d、~/.claude、~/multica_workspaces 与项目根（见 deploy/forge-console.service）。
 
 **API**：`GET /api/reconcile`（报告与每条的 actions/steps 预览）；`POST /api/reconcile/actions` `{key, actionId, confirm:true}` → `{ok, output}`（缺 confirm 400、动作不可执行 400、项已变化 409、执行失败 200 + `ok:false`）。每次 collect 后报告入 `state.reconcile`，warn 诊断（前缀 `[reconcile]`）进 Overview 诊断尾部，`/api/overview` 附 `reconcile` 计数。
