@@ -136,3 +136,85 @@ describe('asset model v2: store-missing signal', () => {
     rmSync(root, { recursive: true, force: true });
   });
 });
+
+describe('asset model v2: capture & stale chains', () => {
+  function mkTreeEnv() {
+    const root = mkdtempSync(join(tmpdir(), 'proj-chain-'));
+    const home = join(root, 'home');
+    const devforge = join(root, 'devforge');
+    mkdirSync(join(devforge, 'autopilots'), { recursive: true });
+    writeFileSync(join(devforge, 'autopilots', 'a.py'), 'a-v1\n');
+    writeFileSync(join(devforge, 'autopilots', 'helper.py'), 'h-v1\n');
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({
+        entries: {
+          'autopilot:a': { kind: 'autopilot', truth_files: ['autopilots/a.py', 'autopilots/helper.py'], proj_rel: 'autopilots/a', strip_prefix: 'autopilots/', platforms: ['multica'], primary_platform: 'multica' },
+          'autopilot:b': { kind: 'autopilot', truth_files: ['autopilots/helper.py'], proj_rel: 'autopilots/b', strip_prefix: 'autopilots/', platforms: ['multica'], primary_platform: 'multica' },
+        },
+      })
+    );
+    const projA = join(home, '.local', 'share', 'dev-forge', 'projections', 'autopilots', 'a');
+    const projB = join(home, '.local', 'share', 'dev-forge', 'projections', 'autopilots', 'b');
+    mkdirSync(projA, { recursive: true });
+    mkdirSync(projB, { recursive: true });
+    writeFileSync(join(projA, 'a.py'), 'a-v1\n');
+    writeFileSync(join(projA, 'helper.py'), 'h-v1\n');
+    writeFileSync(join(projB, 'helper.py'), 'h-v1\n');
+    return { root, home, devforge, cfg: defaultConfig({ home, devforge }), projA, projB, devforge };
+  }
+
+  it('external projection edit is captured into the projection branch by the scan tick (write path)', async () => {
+    const env = mkTreeEnv();
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const { materialize } = await import('../../../../versioning/src/layouts.js');
+    const t = AssetTree.open('autopilot:a', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
+    t.syncTruth([
+      { treePath: 'a.py', content: 'a-v1\n' },
+      { treePath: 'helper.py', content: 'h-v1\n' },
+    ], 'sync: v1');
+    t.resetProjectionToTruth('multica');
+    materialize(t, 'multica', env.projA);
+    // 外部直接改投影文件
+    writeFileSync(join(env.projA, 'helper.py'), 'h-external\n');
+    await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    // 捕获 = 投影分支 tip 前进（写入版本管理），且 diff truth..projection 可见
+    const after = t.tip('projection/multica');
+    const base = t.tip('truth');
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(base);
+    const content = t.readFile('projection/multica', 'helper.py');
+    expect(content?.toString()).toBe('h-external\n');
+    // 重复扫描不刷屏：无新改动 → tip 不再前进
+    const before2 = t.tip('projection/multica');
+    await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    expect(t.tip('projection/multica')).toBe(before2);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+
+  it('skips baseline sync when members are missing from store (never writes a partial baseline)', async () => {
+    const env = mkTreeEnv();
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const t = AssetTree.open('autopilot:a', { treeRoot: join(env.home, '.local', 'share', 'dev-forge', 'versioning') });
+    t.syncTruth([{ treePath: 'a.py', content: 'a-v1\n' }, { treePath: 'helper.py', content: 'h-v1\n' }], 'sync: v1');
+    const before = t.tip('truth');
+    // 库里删掉一个成员 → 扫描 tick 不得用残缺闭包覆盖基线
+    rmSync(join(env.devforge, 'autopilots', 'helper.py'), { force: true });
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    expect(t.tip('truth')).toBe(before);
+    expect(res.diagnostics.some((d) => d.message.includes('跳过缺失成员'))).toBe(true);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+
+  it('shared-file change in truth marks the other shell drifted at next scan (adopt impact closes the loop)', async ()  => {
+    const env = mkTreeEnv();
+    // adopt 已把共享件 helper 推进真源（库 v2），b 壳投影还是 v1 → b 下次扫描必须报 drifted
+    writeFileSync(join(env.devforge, 'autopilots', 'helper.py'), 'h-v2\n');
+    const res = await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    const bAsset = res.assets.find((x) => (x.payload as { ref?: string; truthPath?: string }).ref === 'autopilot:b' && (x.payload as { truthPath?: string }).truthPath?.endsWith('helper.py'));
+    expect(bAsset).toBeDefined();
+    expect((bAsset!.payload as { drifted: boolean }).drifted).toBe(true);
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('autopilot:b') && d.message.includes('不一致'))).toBe(true);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+});

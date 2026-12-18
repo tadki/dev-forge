@@ -39,9 +39,9 @@ function scanTree(
   );
   const notes: string[] = [];
   if (missing.length > 0) {
-    notes.push(`${ref}: 库基线同步跳过缺失成员 ${missing.join(', ')}（组合闭包不完整）`);
-  }
-  if (files.length > 0) {
+    // 闭包不完整 → 不同步基线（防止用残缺成员集覆盖库基线），只记 note
+    notes.push(`${ref}: 库基线同步跳过缺失成员 ${missing.join(', ')}（组合闭包不完整，不写残缺基线）`);
+  } else if (files.length > 0) {
     tree.syncTruth(files, `sync: from truth assets@${assetRev(ctx.paths.assetRoot)}`);
   }
   const platforms = e.platforms ?? [];

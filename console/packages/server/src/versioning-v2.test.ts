@@ -1,7 +1,7 @@
 // 资产模型 v2 server 面测试：overview members/usage、files@rev 端点、adopt 共享件波及提示
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,5 +100,24 @@ describe('asset model v2 server surface', () => {
     const body = (await adopt.json()) as { output: string; impacted?: string[] };
     expect(body.output).toContain('共享件波及');
     expect(body.impacted).toContain(B);
+  });
+});
+
+describe('asset model v2: closure guards on server ops', () => {
+  it('materialize rejects when the projection branch misses a declared member', async () => {
+    const C = 'autopilot:c';
+    const regPath = join(root, 'devforge', 'forge-registry.json');
+    const reg = JSON.parse(readFileSync(regPath, 'utf8'));
+    reg.entries[C] = { kind: 'autopilot', truth_files: ['autopilots/a.py'], proj_rel: 'autopilots/c', strip_prefix: 'autopilots/', platforms: ['multica'], primary_platform: 'multica' };
+    writeFileSync(regPath, JSON.stringify(reg));
+    expect((await post(`/api/versioning/assets/${encodeURIComponent(C)}/sync-truth`, { confirm: true })).status).toBe(200);
+    // 旧布局（单成员）完整 → 物化成功
+    expect((await post(`/api/versioning/assets/${encodeURIComponent(C)}/materialize`, { confirm: true, platform: 'multica' })).status).toBe(200);
+    // registry 扩成 2 成员，分支里没有 → 物化必须显式拒绝
+    reg.entries[C].truth_files = ['autopilots/a.py', 'autopilots/lib/helper.py'];
+    writeFileSync(regPath, JSON.stringify(reg));
+    const res = await post(`/api/versioning/assets/${encodeURIComponent(C)}/materialize`, { confirm: true, platform: 'multica' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain('缺少成员');
   });
 });
