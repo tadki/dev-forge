@@ -72,7 +72,6 @@ writeFileSync(
         attach: { level: 'platform', ref: 'multica' },
         enforcement: 'enforced',
         platforms: ['multica'],
-        provenance: 'first-party',
         tags: [],
         enabled: true,
         source: { collector: 'multica', path: 'multica://agents/fronti-1' },

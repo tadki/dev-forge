@@ -27,10 +27,10 @@ function UndoIcon() {
 }
 
 export function SkillsPage({ ctx }: { ctx: PageCtx }) {
-  const [tab, setTab] = useState<'first-party' | 'third-party'>('first-party');
+  const [tab, setTab] = useState<'declared' | 'undeclared'>('declared');
   const all = useQuery({
     queryKey: ['assets', 'skill', tab],
-    queryFn: () => apiGet<{ assets: AssetLite[] }>(`/api/assets?kind=skill&provenance=${tab}${ctx.workspace ? `&workspace=${ctx.workspace}` : ''}`),
+    queryFn: () => apiGet<{ assets: AssetLite[] }>(`/api/assets?kind=skill&declared=${tab === 'declared'}${ctx.workspace ? `&workspace=${ctx.workspace}` : ''}`),
   });
   const [sel, setSel] = useState<string | null>(null);
   const [view, setView] = useState<'render' | 'source'>('render');
@@ -109,7 +109,7 @@ export function SkillsPage({ ctx }: { ctx: PageCtx }) {
 
   const byName = (a: AssetLite, b: AssetLite) => a.name.localeCompare(b.name);
 
-  // 第三方两级树：平台 → 扫描位置 → 技能
+  // 未声明两级树：平台 → 扫描位置 → 技能
   const tree = Object.entries(
     rows.reduce<Record<string, AssetLite[]>>((acc, s) => {
       const plat = s.platforms.length ? s.platforms.join(' · ') : 'unknown';
@@ -151,14 +151,14 @@ export function SkillsPage({ ctx }: { ctx: PageCtx }) {
         <div>
           <h2>技能</h2>
           <div className="sub tagline">
-            SKILLS · {tab === 'first-party' ? '自建' : '第三方'} {rows.length}
+            SKILLS · {tab === 'declared' ? '已声明' : '未声明'} {rows.length}
             {query.trim() && ` / ${allRows.length}`}
           </div>
         </div>
         <div className="page-actions">
           <div className="tabs" style={{ marginBottom: 0 }}>
-            <button className={`tab ${tab === 'first-party' ? 'active' : ''}`} onClick={() => setTab('first-party')}>自建 FIRST-PARTY</button>
-            <button className={`tab ${tab === 'third-party' ? 'active' : ''}`} onClick={() => setTab('third-party')}>第三方 THIRD-PARTY</button>
+            <button className={`tab ${tab === 'declared' ? 'active' : ''}`} onClick={() => setTab('declared')}>已声明 DECLARED</button>
+            <button className={`tab ${tab === 'undeclared' ? 'active' : ''}`} onClick={() => setTab('undeclared')}>未声明 UNDECLARED</button>
           </div>
         </div>
       </div>
@@ -184,7 +184,7 @@ export function SkillsPage({ ctx }: { ctx: PageCtx }) {
           }
         >
           <div className="panel-scroll" style={{ paddingRight: 'var(--sp-3)' }}>
-            {tab === 'first-party' ? (
+            {tab === 'declared' ? (
               <div>
                 {[...rows].sort(byName).map((s) => (
                   <div
@@ -284,7 +284,7 @@ export function SkillsPage({ ctx }: { ctx: PageCtx }) {
           </div>
           {metaOpen && (
             <dl className="kv" style={{ marginBottom: 'var(--sp-2)' }}>
-              <dt>归属</dt><dd>{selected?.provenance === 'third-party' ? <Badge tone="off">third-party</Badge> : <Badge tone="ok">first-party</Badge>}</dd>
+              <dt>归属</dt><dd>{(selected?.payload as { registry?: { declared?: boolean } } | undefined)?.registry?.declared === true ? <Badge tone="ok">已声明</Badge> : <Badge tone="off">未声明</Badge>}</dd>
               <dt>挂载</dt><dd className="mono">{selected?.attach.level}{selected?.attach.ref ? ` · ${selected.attach.ref}` : ''}</dd>
               <dt>平台</dt><dd className="mono">{selected?.platforms?.join(' · ') || '—'}</dd>
               <dt>强制力</dt><dd>{selected?.enforcement}</dd>

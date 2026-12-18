@@ -11,7 +11,6 @@ function skill(over: Partial<AssetLite> = {}): AssetLite {
     attach: { level: 'user' },
     enforcement: 'advisory',
     platforms: ['claude-code'],
-    provenance: 'third-party',
     tags: ['skill', 'global'],
     enabled: true,
     source: { collector: 'claude-global', path: '/home/jerry/.claude/skills/demo/SKILL.md' },

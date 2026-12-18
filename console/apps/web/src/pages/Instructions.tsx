@@ -9,7 +9,7 @@ import type { PageCtx } from './ctx';
 export interface ScopeGroup {
   key: string;
   label: string;
-  thirdParty: boolean;
+  undeclared: boolean;
   platform: string;
   items: AssetLite[];
 }
@@ -23,30 +23,30 @@ export interface PlatformGroup {
 export function buildScopeTree(assets: AssetLite[]): ScopeGroup[] {
   const groups = new Map<string, ScopeGroup>();
   for (const a of assets) {
-    const thirdParty = a.provenance === 'third-party';
+    const undeclared = (a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true;
     const group = (a.payload as { group?: string }).group;
     const platform = (a.platforms ?? []).join('+') || '—';
     const label =
       a.attach.level === 'project'
         ? `项目 · ${a.attach.ref?.split('/').pop() ?? ''}`
         : a.attach.level === 'user'
-          ? thirdParty
+          ? undeclared
             ? `rules/${group ?? '其他'}`
             : '全局'
           : `平台 · ${a.attach.ref ?? ''}`;
-    const key = `${a.attach.level}|${thirdParty ? 'tp' : 'fp'}|${thirdParty ? `${platform}|${group ?? ''}` : label}`;
+    const key = `${a.attach.level}|${undeclared ? 'u' : 'd'}|${undeclared ? `${platform}|${group ?? ''}` : label}`;
     groups.set(key, {
       key,
       label,
-      thirdParty,
+      undeclared,
       platform,
       items: [...(groups.get(key)?.items ?? []), a],
     });
   }
   const byLabel = (x: ScopeGroup, y: ScopeGroup) => x.label.localeCompare(y.label);
   const values = [...groups.values()];
-  // 自研组在前（作用域名序），第三方依赖架组殿后
-  return [...values.filter((g) => !g.thirdParty).sort(byLabel), ...values.filter((g) => g.thirdParty).sort(byLabel)];
+  // 已声明组在前（作用域名序），未声明依赖架组殿后
+  return [...values.filter((g) => !g.undeclared).sort(byLabel), ...values.filter((g) => g.undeclared).sort(byLabel)];
 }
 
 export function groupByPlatform(groups: ScopeGroup[]): PlatformGroup[] {
@@ -75,8 +75,8 @@ export function InstructionsPage({ ctx }: { ctx: PageCtx }) {
   });
 
   const tree = useMemo(() => buildScopeTree(list.data?.assets ?? []), [list.data]);
-  const owned = tree.filter((g) => !g.thirdParty);
-  const platforms = useMemo(() => groupByPlatform(tree.filter((g) => g.thirdParty)), [tree]);
+  const owned = tree.filter((g) => !g.undeclared);
+  const platforms = useMemo(() => groupByPlatform(tree.filter((g) => g.undeclared)), [tree]);
   const ownedCount = owned.reduce((n, g) => n + g.items.length, 0);
   const depCount = platforms.reduce((n, p) => n + p.count, 0);
 
@@ -91,7 +91,7 @@ export function InstructionsPage({ ctx }: { ctx: PageCtx }) {
   const renderItem = (a: AssetLite) => (
     <div
       key={a.id}
-      className={`tree-node ${a.provenance === 'third-party' ? 'tp ' : ''}${a.id === selId ? 'sel' : ''}`}
+      className={`tree-node ${(a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true ? 'tp ' : ''}${a.id === selId ? 'sel' : ''}`}
       onClick={() => setSelected(a.id)}
     >
       {a.name}
@@ -106,7 +106,7 @@ export function InstructionsPage({ ctx }: { ctx: PageCtx }) {
         <div>
           <h2>指令库</h2>
           <div className="sub tagline">
-            INSTRUCTIONS · {list.data?.assets.length ?? 0} 份 · 自研 {ownedCount} · 第三方 {depCount} · 作用域树 + 渲染
+            INSTRUCTIONS · {list.data?.assets.length ?? 0} 份 · 已声明 {ownedCount} · 未声明 {depCount} · 作用域树 + 渲染
           </div>
         </div>
       </div>
@@ -123,7 +123,7 @@ export function InstructionsPage({ ctx }: { ctx: PageCtx }) {
           ))}
           {platforms.length > 0 && (
             <>
-              <div className="tree-sep tagline">第三方 · 依赖架（rules 包）</div>
+              <div className="tree-sep tagline">未声明 · 依赖架（rules 包）</div>
               {platforms.map((p) => {
                 const pk = `platform:${p.platform}`;
                 return (
@@ -162,7 +162,7 @@ export function InstructionsPage({ ctx }: { ctx: PageCtx }) {
           {metaOpen && (
             <dl className="kv" style={{ marginBottom: 'var(--sp-2)' }}>
               <dt>ID</dt><dd className="mono">{detail.data?.asset.id}</dd>
-              <dt>归属</dt><dd>{detail.data?.asset.provenance === 'third-party' ? <Badge tone="off">third-party · 依赖架</Badge> : <Badge tone="ok">first-party</Badge>}</dd>
+              <dt>归属</dt><dd>{(detail.data?.asset.payload as { registry?: { declared?: boolean } } | undefined)?.registry?.declared === true ? <Badge tone="ok">已声明</Badge> : <Badge tone="off">未声明 · 依赖架</Badge>}</dd>
               <dt>挂载</dt><dd className="mono">{detail.data?.asset.attach.level}{detail.data?.asset.attach.ref ? ` · ${detail.data.asset.attach.ref}` : ''}</dd>
               <dt>平台</dt><dd className="mono">{detail.data?.asset.platforms?.join(' · ') || '—'}</dd>
               <dt>强制力</dt><dd>{detail.data?.asset.enforcement}</dd>

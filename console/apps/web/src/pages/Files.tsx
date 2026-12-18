@@ -1,33 +1,48 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { apiGet } from '../api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiGet, apiPost } from '../api';
 import type { AssetLite } from '../types';
 import { Badge, Panel } from '../components/ui';
-import { fileGroups, fileRows, fileStats, type FileRow } from './files-view';
+import { fileRows, fileStats, type FileRow } from './files-view';
 
-/** 文件标签页（资产页切片）：所有扫描器扫出来的文件并集（底层文件层）— 按采集器分组，可按自建/外部/未声明筛选 */
+/** 文件标签页（资产页切片）：所有扫描器扫出来的文件并集（底层文件层）— 按文件坐标去重（一文件一行），可按已声明/未声明筛选；
+ * 未声明行提供 declare 动作（ADR-0011：intake 收编退役为声明动作） */
 export function FilesPage() {
   const q = useQuery({
     queryKey: ['assets', 'files-all'],
     queryFn: () => apiGet<{ total: number; assets: AssetLite[] }>('/api/assets'),
   });
-  const [filter, setFilter] = useState<'all' | 'declared' | 'third' | 'undeclared'>('all');
+  const qc = useQueryClient();
+  const [filter, setFilter] = useState<'all' | 'declared' | 'undeclared'>('all');
   const [qtext, setQtext] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const declare = useMutation({
+    mutationFn: (path: string) => apiPost<{ ok: boolean; truthId?: string; output: string }>('/api/declare', { path, confirm: true }),
+    onSuccess: (r) => {
+      setNotice(r.output);
+      void qc.invalidateQueries({ queryKey: ['assets', 'files-all'] });
+    },
+    onError: (e: unknown) => setNotice(String(e)),
+  });
+
+  const onDeclare = (r: FileRow) => {
+    const ok = window.confirm(`声明该文件为自建？（生成 registry.d 单文件条目，pathPrefix 整领）\n${r.path}`);
+    if (ok) declare.mutate(r.path);
+  };
 
   const rows = useMemo(() => fileRows(q.data?.assets ?? []), [q.data]);
   const stats = useMemo(() => fileStats(rows), [rows]);
   const visible = useMemo(() => {
     let list = rows;
     if (filter === 'declared') list = list.filter((r) => r.declared);
-    if (filter === 'third') list = list.filter((r) => r.provenance === 'third-party');
-    if (filter === 'undeclared') list = list.filter((r) => !r.declared && r.provenance !== 'third-party');
+    if (filter === 'undeclared') list = list.filter((r) => !r.declared);
     if (qtext.trim()) {
       const t = qtext.trim().toLowerCase();
-      list = list.filter((r) => `${r.path} ${r.assetId} ${r.collector} ${r.kind}`.toLowerCase().includes(t));
+      list = list.filter((r) => `${r.path} ${r.kinds} ${r.collectors.join(' ')}`.toLowerCase().includes(t));
     }
     return list;
   }, [rows, filter, qtext]);
-  const groups = useMemo(() => fileGroups(visible), [visible]);
 
   return (
     <div>
@@ -35,7 +50,7 @@ export function FilesPage() {
         <div>
           <h2>文件</h2>
           <div className="sub tagline">
-            FILES · 扫描器扫出来的全部文件（底层文件层，不是资产）· 共 {stats.total} · 自建已声明 {stats.declared} · 未声明 {stats.undeclared}
+            FILES · 扫描器扫出来的全部文件（底层文件层，不是资产）· 共 {stats.total} · 已声明 {stats.declared} · 未声明 {stats.undeclared}
           </div>
         </div>
       </div>
@@ -45,9 +60,8 @@ export function FilesPage() {
           {(
             [
               ['all', `全部 ${stats.total}`],
-              ['declared', `自建已声明 ${stats.declared}`],
+              ['declared', `已声明 ${stats.declared}`],
               ['undeclared', `未声明 ${stats.undeclared}`],
-              ['third', `外部 ${rows.filter((r) => r.provenance === 'third-party').length}`],
             ] as const
           ).map(([k, label]) => (
             <button key={k} className={`btn small ${filter === k ? 'btn-mint' : 'btn-ghost'}`} onClick={() => setFilter(k)}>
@@ -56,32 +70,24 @@ export function FilesPage() {
           ))}
           <input
             className="search"
-            placeholder="搜索路径 / 资产 / 采集器…"
+            placeholder="搜索路径 / 类型 / 采集器…"
             value={qtext}
             onChange={(e) => setQtext(e.target.value)}
             style={{ marginLeft: 'auto', minWidth: 220 }}
           />
         </div>
         {q.isLoading && <span className="dim">加载中…</span>}
-        {groups.length === 0 && !q.isLoading && <div className="dim">（无文件）</div>}
-        {groups.map((g) => (
-          <div key={g.collector} style={{ marginBottom: 12 }}>
-            <div className="row" style={{ gap: 6, alignItems: 'center', padding: '4px 2px', borderBottom: '1px solid var(--khaki)' }}>
-              <span className="mono" style={{ fontWeight: 700, fontSize: 'var(--fs-l1)' }}>{g.collector}</span>
-              <Badge tone="off">{g.rows.length}</Badge>
-            </div>
-            {g.rows.map((r) => (
-              <FileRowView key={r.assetId} r={r} />
-            ))}
-          </div>
+        {visible.length === 0 && !q.isLoading && <div className="dim">（无文件）</div>}
+        {visible.map((r) => (
+          <FileRowView key={r.path} r={r} onDeclare={() => onDeclare(r)} declaring={declare.isPending} />
         ))}
+        {notice && <div className="dim mt mono" style={{ fontSize: 'var(--fs-label)' }}>{notice}</div>}
       </Panel>
     </div>
   );
 }
 
-function FileRowView({ r }: { r: FileRow }) {
-  const isThird = r.provenance === 'third-party';
+function FileRowView({ r, onDeclare, declaring }: { r: FileRow; onDeclare: () => void; declaring: boolean }) {
   return (
     <div
       className="row"
@@ -90,13 +96,18 @@ function FileRowView({ r }: { r: FileRow }) {
       <span className="mono" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.path}>
         {r.path}
       </span>
-      <Badge tone="plain">{r.kind}</Badge>
-      {r.platforms.length > 0 ? (
-        <span className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.platforms.join(' · ')}</span>
+      <Badge tone="plain">{r.kinds}</Badge>
+      <span className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.collectors.join(' · ')}</span>
+      {r.declared ? (
+        <Badge tone="ok">自建</Badge>
       ) : (
-        <span className="dim">—</span>
+        <>
+          <Badge tone="warn">未声明</Badge>
+          <button className="btn small btn-mint" disabled={declaring} onClick={onDeclare} title="生成 registry.d 单文件条目（pathPrefix 整领），重采后整行翻绿">
+            声明
+          </button>
+        </>
       )}
-      {isThird ? <Badge tone="off">外部</Badge> : r.declared ? <Badge tone="ok">自建</Badge> : <Badge tone="warn">未声明</Badge>}
     </div>
   );
 }

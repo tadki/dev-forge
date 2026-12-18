@@ -29,9 +29,14 @@ function unitOfRs(a: AssetLite): string {
   return a.id.replace('service:repo-sync-', '');
 }
 
+/** 归属判定与后端同态：payload.registry.declared === true（ADR-0011，缺省 = 未声明） */
+function isDeclared(a: AssetLite): boolean {
+  return (a.payload as { registry?: { declared?: boolean } }).registry?.declared === true;
+}
+
 function canToggle(a: AssetLite): boolean {
   const p2 = a.payload as ServicePayload;
-  if (a.provenance !== 'first-party') return false;
+  if (!isDeclared(a)) return false;
   if (a.id.startsWith('service:repo-sync-')) return true;
   return p2.scope === 'user' && a.source.path.startsWith('systemd://user/');
 }
@@ -49,7 +54,7 @@ export function ServiceSwitch({ row, actionMsg, onAction }: ServiceSwitchProps) 
     return <span className="badge badge-off" title={payload.trigger ?? '已手动停用（enabled=false）'}>已停用（enabled=false）</span>;
   }
   if (!canToggle(row)) {
-    const why = row.provenance !== 'first-party' ? 'EXT 外部' : payload.scope !== 'user' ? 'system 级需 root' : '非受管来源';
+    const why = !isDeclared(row) ? '未声明' : payload.scope !== 'user' ? 'system 级需 root' : '非受管来源';
     return <span className="badge badge-off" title={why}>开关 {why}</span>;
   }
   const running = payload.active === 'active';
@@ -152,10 +157,10 @@ export function ServicesPage(_props: { ctx: PageCtx }) {
                   render: (r) => (
                     <span className="row" style={{ gap: 4 }}>
                       <span className="mono">{r.name}</span>
-                      {r.provenance === 'first-party' ? (
+                      {isDeclared(r) ? (
                         <Badge tone="ok" title={`own${r.meta?.owner ? ` · owner ${r.meta.owner}` : ''}`}>OWN</Badge>
                       ) : (
-                        <Badge tone="off">EXT</Badge>
+                        <Badge tone="off" title="未声明">EXT</Badge>
                       )}
                     </span>
                   ),

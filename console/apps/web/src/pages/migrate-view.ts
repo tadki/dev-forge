@@ -50,8 +50,8 @@ export const ACTION_LABEL: Record<MPlanItem['action'], string> = {
   unsupported: '不支持',
 };
 
-/** 收编候选 → 表单默认 truthId（资产 name 段归一化） */
+/** 声明/迁移表单默认 truthId（资产 name 段归一化） */
 export function defaultTruthId(assetId: string): string {
   const tail = assetId.slice(assetId.indexOf(':') + 1);
-  return tail.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'intake';
+  return tail.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'declared';
 }

@@ -19,7 +19,6 @@ import { CustomPage } from './pages/Custom';
 import { EffectivePage } from './pages/Effective';
 import { AssetsPage } from './pages/Assets';
 import { MigratePage } from './pages/Migrate';
-import { IntakePage } from './pages/Intake';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 15_000, refetchOnWindowFocus: false } },
@@ -106,7 +105,8 @@ function Shell() {
             <Route path="/platforms" element={<Navigate to="/assets?tab=platforms" replace />} />
             <Route path="/registry" element={<Navigate to="/assets?tab=registry" replace />} />
             <Route path="/migrate" element={<MigratePage />} />
-            <Route path="/intake" element={<IntakePage />} />
+            {/* intake 收编页退役（ADR-0011）：声明动作移至资产页文件切片 */}
+            <Route path="/intake" element={<Navigate to="/assets?tab=files" replace />} />
           </Routes>
         </main>
       </div>

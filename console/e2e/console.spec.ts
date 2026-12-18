@@ -121,7 +121,7 @@ test('autopilots: table with cron + triggers detail', async ({ page }) => {
   await expect(page.getByText('Asia/Hong_Kong').first()).toBeVisible();
 });
 
-test('skills: first-party vs dependencies tabs', async ({ page }) => {
+test('skills: declared vs undeclared tabs', async ({ page }) => {
   await page.goto('/skills');
   await expect(page.getByText('/recall').first()).toBeVisible();
   await expect(page.getByText('deep-research').first()).not.toBeVisible();
@@ -133,7 +133,7 @@ test('skills: first-party vs dependencies tabs', async ({ page }) => {
   await expect(page.getByText('/recall').first()).not.toBeVisible();
   await search.fill('');
   await expect(page.getByText('/recall').first()).toBeVisible();
-  await page.getByRole('button', { name: '第三方 THIRD-PARTY' }).click();
+  await page.getByRole('button', { name: '未声明 UNDECLARED' }).click();
   await expect(page.getByText('deep-research').first()).toBeVisible();
 });
 
@@ -249,7 +249,6 @@ test('custom: REST push accepted and appears', async ({ page }) => {
           name: 'e2e-pushed',
           attach: { level: 'user' },
           enforcement: 'advisory',
-          provenance: 'first-party',
           source: { collector: 'push', path: '/e2e/push' },
           payload: { hello: 'world' },
         },
@@ -260,18 +259,19 @@ test('custom: REST push accepted and appears', async ({ page }) => {
   await expect(page.getByText('接受 1 个资产')).toBeVisible();
 });
 
-test('services: OWN badge on first-party name', async ({ page }) => {
+test('services: OWN badge on declared name', async ({ page }) => {
   await page.goto('/services');
   const grepaiRow = page.locator('tr', { hasText: 'grepai-watch' }).first();
   await expect(grepaiRow.getByText('OWN', { exact: true }).first()).toBeVisible();
 });
 
-test('registry: mgmt section shows declared/undeclared/unmatched', async ({ page }) => {
+test('registry: mgmt section shows declared stats and unmatched', async ({ page }) => {
   await page.goto('/assets?tab=registry');
   await expect(page.getByText('注册管理').first()).toBeVisible();
-  await expect(page.getByText('未登记的自建资产').first()).toBeVisible();
   await expect(page.getByText('未匹配声明').first()).toBeVisible();
-  await expect(page.getByText('未登记清单', { exact: false }).first()).toBeVisible(); // fixture 自建未声明 → 有清单
+  // 「未登记」中间态随 provenance 退役（ADR-0011）：面板不再存在
+  await expect(page.getByText('未登记的自建资产')).toHaveCount(0);
+  await expect(page.getByText('未登记清单')).toHaveCount(0);
 });
 
 test('registry: reconcile section lists drift and executes dry-run after confirm', async ({ page }) => {
@@ -328,29 +328,36 @@ test('registry: store drift（库 vs 生产）adopt/push 双向 dry-run', async 
   await expect(page.getByText('重写库内副本', { exact: false }).first()).toBeVisible();
 });
 
-test('registry: stats table + first-party inventory', async ({ page }) => {
+test('registry: stats table + declared inventory', async ({ page }) => {
   await page.goto('/assets?tab=registry');
   await expect(page.getByText('统计表').first()).toBeVisible();
-  await expect(page.getByText('自建资产清单').first()).toBeVisible();
+  await expect(page.getByText('已声明清单').first()).toBeVisible();
   await expect(page.locator('.table').getByText('hook-rule').first()).toBeVisible();
-  await expect(page.locator('.table').getByText('revy-testing-skill-check').first()).toBeVisible(); // 自建清单含规则
-  await expect(page.locator('.table').getByText('EXT', { exact: false }).first()).toBeVisible(); // 统计表有外部列
+  await expect(page.locator('.table').getByText('revy-testing-skill-check').first()).toBeVisible(); // 已声明清单含规则
+  await expect(page.getByText('未声明', { exact: false }).first()).toBeVisible(); // 统计表有未声明列
 });
 
-test('files: all scanner-produced files union grouped by collector, with declared/third filters', async ({ page }) => {
+test('files: scanner-produced files deduped by path, declared/undeclared filters', async ({ page }) => {
   await page.goto('/assets?tab=files');
   await expect(page.locator('.page-head h2')).toContainText('文件');
-  // 采集器分组标题存在（multica 采集器）
-  await expect(page.locator('.mono', { hasText: 'multica' }).first()).toBeVisible();
-  // 行上有自建/外部/未声明徽标之一
-  await expect(page.locator('.badge', { hasText: /自建|未声明|外部/ }).first()).toBeVisible();
-  // 过滤按钮存在
-  await expect(page.getByRole('button', { name: /自建已声明/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /未声明/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /外部/ })).toBeVisible();
+  // 同一 path 多条记录去重为一行：rules-v2.json 承载 2 条 hook-rule 记录
+  await expect(page.locator('span[title="/e2e/rules-v2.json"]')).toHaveCount(1);
+  const rulesRow = page.locator('.row').filter({ hasText: '/e2e/rules-v2.json' });
+  await expect(rulesRow.getByText('hook-rule×2')).toBeVisible(); // kind 构成摘要
+  await expect(rulesRow.getByText('自建')).toBeVisible(); // 路径任一记录 declared → 整行自建
+  // settings.json 一行且永远未声明（ADR-0011 决策 7）；行上有「声明」按钮（只读断言，不点击）
+  const settingsRow = page.locator('.row').filter({ hasText: '/e2e/settings.json' });
+  await expect(settingsRow.getByText('未声明')).toBeVisible();
+  await expect(settingsRow.getByRole('button', { name: '声明' })).toBeVisible();
+  // 两过滤按钮；已声明过滤下 settings.json 行消失，未声明过滤下唯一
+  await expect(page.getByRole('button', { name: /全部 \d+/ })).toBeVisible();
+  await page.getByRole('button', { name: /已声明 \d+/ }).click();
+  await expect(page.locator('span[title="/e2e/settings.json"]')).toHaveCount(0);
+  await page.getByRole('button', { name: /未声明 \d+/ }).click();
+  await expect(page.locator('span[title="/e2e/settings.json"]')).toHaveCount(1);
 });
 
-test('services: EXT badge on third-party, toggle only on first-party user units', async ({ page }) => {
+test('services: EXT badge on undeclared, toggle only on declared user units', async ({ page }) => {
   await page.goto('/services');
   await expect(page.getByText('EXT', { exact: true }).first()).toBeVisible();
   const extRow = page.locator('tr', { hasText: 'external-agent' });
