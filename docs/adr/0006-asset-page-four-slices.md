@@ -1,6 +1,6 @@
 # ADR-0006：资产页四切片——版本树 / 平台 / 注册表 / 文件 收进同一页 + 对账归注册表切片
 
-- **状态**：Accepted（Owner 2026-12-18 裁决）
+- **状态**：Accepted（Owner 2026-12-18 裁决；文件切片的分组/过滤口径被 ADR-0011 收编——按文件坐标去重，已声明/未声明两过滤）
 - **日期**：2026-12-18
 - **关联**：现状见 [architecture/console.md](../architecture/console.md) §2；运行手册见 `console/README.md`；实现 `console/apps/web/src/pages/{Assets,Files,VersionTree,Platforms,Registry}.tsx`
 

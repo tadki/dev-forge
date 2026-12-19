@@ -76,7 +76,7 @@
 | [ADR-0003](adr/0003-adopt-gqt-layered-doc-system.md) | 采用 gqt 分层文档体系（补录：初版为十一类含归档，ADR-0004 撤销归档后为十类） |
 | [ADR-0004](adr/0004-drop-archive-category.md) | 撤销「归档」类别——拆净即删，不设 docs/archive/ |
 | [ADR-0005](adr/0005-adapter-per-platform-read-write.md) | 平台适配器统一——per-platform 读写收口 + 写执行原语共享 |
-| [ADR-0006](adr/0006-asset-page-four-slices.md) | 资产页四切片（版本树/平台/注册表/文件）+ 对账归注册表切片 |
+| [ADR-0006](adr/0006-asset-page-four-slices.md) | 资产页四切片（版本树/平台/注册表/文件）+ 对账归注册表切片（文件切片口径被 ADR-0011 收编） |
 | [ADR-0007](adr/0007-version-tree-registry-only.md) | 版本树只给组合资产 + 文件层漂移归对账（Asset Model 收敛） |
 | [ADR-0008](adr/0008-segments-file-wrapping.md) | 非文件资产包装成文件（segments / kindFileShape） |
 | [ADR-0009](adr/0009-three-dimension-model.md) | 三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线（归属标签口径被 ADR-0011 收编） |
