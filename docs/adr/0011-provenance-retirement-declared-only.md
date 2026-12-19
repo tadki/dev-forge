@@ -2,7 +2,7 @@
 
 - **状态**：Accepted（Owner 2026-12-19 定案）
 - **日期**：2026-12-19
-- **关联**：现行条文 [module-boundaries.md §0](../architecture/module-boundaries.md)；[ADR-0002](0002-asset-model-v2-files-and-compositions.md)、[ADR-0006](0006-asset-page-four-slices.md)、[ADR-0007](0007-version-tree-registry-only.md)、[ADR-0009](0009-three-dimension-model.md)
+- **关联**：现行条文 [module-boundaries.md §0](../architecture/module-boundaries.md)；[ADR-0001](0001-forge-console-four-layer-plan.md) 决策 2 与 [ADR-0009](0009-three-dimension-model.md) 决策 2 的 first-party/third-party 标签口径被本决策收编（归属唯一标签 = declared，边界语义与三维模型保留）；[ADR-0002](0002-asset-model-v2-files-and-compositions.md)、[ADR-0006](0006-asset-page-four-slices.md)、[ADR-0007](0007-version-tree-registry-only.md)；与 [ADR-0008](0008-segments-file-wrapping.md) 的边界：段级对象（文件内几行）不包装成资产（见决策 7），0008 的非文件平台对象包装不受影响
 
 ## 背景
 
@@ -34,4 +34,4 @@
 
 - **收益**：归属单一答案；文件层干净（224 记录 → ~189 文件行，settings.json 一行）；Intake 页退役；声明面收敛到真实自建文件；hooks 判定/修复单一实现；「未登记」中间态消失。
 - **代价与约束**：schema 破坏性变更（provenance 删除；旧快照/外部 push 的多余字段被非 strict zod strip，向后兼容）；Overview「自建 N/M」语义改「已声明 N/M」；first-party-store 自动采纳分支退役；服务启停门改 declared（grepai-watch-seed / multica-telegram-notifier / toolchain-start-all 已补单文件声明）。
-- **风险与边界**：内容指纹不含 provenance 与 registry 戳（custom 除外）——未声明 custom 不再打 `declared:false` 后指纹一次性变化，由 store 淡出吸收；文件级 declared 为「任一记录 declared」的过渡口径，ADR-0008 phase A 包装文件落地后声明天然按文件路径匹配。
+- **风险与边界**：内容指纹不含 provenance 与 registry 戳（custom 除外）——未声明 custom 不再打 `declared:false` 后指纹一次性变化，由 store 淡出吸收；文件级 declared 取「任一记录 declared」的归并口径（呈现层口径；段级记录不包装、不单独声明，见决策 7）。

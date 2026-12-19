@@ -1,6 +1,6 @@
 # ADR-0009：三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线
 
-- **状态**：Accepted（Owner 2026-12-18 对齐）
+- **状态**：Accepted（Owner 2026-12-18 对齐；决策 2 的 first-party/third-party 标签口径被 ADR-0011 收编——归属唯一标签 = declared，三维正交模型保留）
 - **日期**：2026-12-18
 - **关联**：现行条文见 [module-boundaries.md §0](../architecture/module-boundaries.md)；[ADR-0002](0002-asset-model-v2-files-and-compositions.md)
 

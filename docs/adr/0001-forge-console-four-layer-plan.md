@@ -1,6 +1,6 @@
 # ADR-0001：forge-console 四层解耦方案与演进
 
-- **状态**：Accepted（方案 2026-11-02 立稿、M0+M1 已实施上线；2026-12-18 依 Owner 指令整理为决策记录，原方案稿删除）
+- **状态**：Accepted（方案 2026-11-02 立稿、M0+M1 已实施上线；2026-12-18 依 Owner 指令整理为决策记录，原方案稿删除；决策 2 的 provenance 双标签口径被 ADR-0011 收编——归属唯一标签 = declared，自建/依赖架边界语义保留）
 - **日期**：2026-11-02（摸底基准），2026-11-03（M0+M1 上线）
 - **关联**：现状见 [architecture/console.md](../architecture/console.md)；契约见 [contracts/console.md](../contracts/console.md)；模块 owns 见 [module-boundaries.md](../architecture/module-boundaries.md)
 

@@ -71,7 +71,7 @@
 
 | 编号 | 标题 |
 |---|---|
-| [ADR-0001](adr/0001-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进（裁决 2026-11-02，补录 2026-12-18） |
+| [ADR-0001](adr/0001-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进（裁决 2026-11-02，补录 2026-12-18；provenance 双标签口径被 ADR-0011 收编） |
 | [ADR-0002](adr/0002-asset-model-v2-files-and-compositions.md) | 资产模型 v2：文件库 + 组合壳，文件不建版本树 |
 | [ADR-0003](adr/0003-adopt-gqt-layered-doc-system.md) | 采用 gqt 分层文档体系（补录：初版为十一类含归档，ADR-0004 撤销归档后为十类） |
 | [ADR-0004](adr/0004-drop-archive-category.md) | 撤销「归档」类别——拆净即删，不设 docs/archive/ |
@@ -79,7 +79,7 @@
 | [ADR-0006](adr/0006-asset-page-four-slices.md) | 资产页四切片（版本树/平台/注册表/文件）+ 对账归注册表切片 |
 | [ADR-0007](adr/0007-version-tree-registry-only.md) | 版本树只给组合资产 + 文件层漂移归对账（Asset Model 收敛） |
 | [ADR-0008](adr/0008-segments-file-wrapping.md) | 非文件资产包装成文件（segments / kindFileShape） |
-| [ADR-0009](adr/0009-three-dimension-model.md) | 三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线 |
+| [ADR-0009](adr/0009-three-dimension-model.md) | 三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线（归属标签口径被 ADR-0011 收编） |
 | [ADR-0010](adr/0010-reconcile-versioning-unified-base.md) | 对账与版本管理统一基座——Git 为核心，杜绝重复对比/重复写入 |
 | [ADR-0011](adr/0011-provenance-retirement-declared-only.md) | provenance 退役——声明唯一归属，扫描纯化为观测，段改动走清单+通道 |
 
