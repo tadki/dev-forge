@@ -142,6 +142,8 @@
       "name": "常驻滚动报告发布助手",
       "truth_files": [
         "autopilots/rolling_report.py",
+        "autopilots/rolling_report_common.py",
+        "autopilots/rolling_report_migration.py",
         "autopilots/multica_helpers.py",
         "autopilots/kill_switch.py"
       ],
