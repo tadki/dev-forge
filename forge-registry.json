@@ -144,6 +144,7 @@
         "autopilots/rolling_report.py",
         "autopilots/rolling_report_common.py",
         "autopilots/rolling_report_migration.py",
+        "autopilots/rolling_report_migration_scan.py",
         "autopilots/multica_helpers.py",
         "autopilots/kill_switch.py"
       ],
