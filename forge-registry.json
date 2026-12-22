@@ -136,6 +136,22 @@
         "multica"
       ],
       "primary_platform": "multica"
+    },
+    "autopilot:rolling-report": {
+      "kind": "autopilot",
+      "name": "常驻滚动报告发布助手",
+      "truth_files": [
+        "autopilots/rolling_report.py",
+        "autopilots/multica_helpers.py",
+        "autopilots/kill_switch.py"
+      ],
+      "proj_rel": "autopilots/rolling_report",
+      "run": "python3 {proj}/rolling_report.py",
+      "strip_prefix": "autopilots/",
+      "platforms": [
+        "multica"
+      ],
+      "primary_platform": "multica"
     }
   }
 }
