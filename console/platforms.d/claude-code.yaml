@@ -10,6 +10,29 @@
 #    同步 schema.ts PLATFORM_IDS + platforms.ts DEFAULT_PLATFORMS（锁步单测兜底）+ 采集器给资产声明该平台 id
 id: claude-code
 label: Claude Code（本地文件系统）
+# hooks 适配契约（ADR-0014 决策 1，五槽位；变的部分全收进此段，规则/脚本保持平台无关）
+hooks:
+  host: { path: "~/.claude/settings.json", format: "json" }
+  # 我们的规则事件 → 宿主钩子点 1:1 映射；事件名以 packages/engine/validate-rules.js HOOK_POINTS
+  # （及 bootstrap/hooks-registration.json hook_points）为准，当前引擎即 Claude Code hook 事件名
+  events:
+    PreToolUse: PreToolUse
+    PostToolUse: PostToolUse
+    SessionStart: SessionStart
+    SessionEnd: SessionEnd
+    Stop: Stop
+    SubagentStop: SubagentStop
+    UserPromptSubmit: UserPromptSubmit
+    Notification: Notification
+    PreCompact: PreCompact
+    PostCompact: PostCompact
+    PermissionRequest: PermissionRequest
+  # 宿主调用/回包协议：见 packages/engine/hook-wrapper.sh + dispatcher.sh（吃 Claude Code hook payload，
+  # 决策输出走 hookSpecificOutput 协议）
+  payload: { protocol: "claude-code-hook-json", response: "hookSpecificOutput" }
+  installer: { renderer: "registry-patch-json", script: "bootstrap/registry-patch.js" }
+  # 生效通道语义：按所有权整块替换幂等；宿主文件（settings.json）只观测、永不真源
+  channel: { idempotent: "ownership-block-replace", hostFileTruth: false }
 kinds:
   instruction:
     discovery:

@@ -10,6 +10,9 @@
 #    同步 schema.ts PLATFORM_IDS + platforms.ts DEFAULT_PLATFORMS（锁步单测兜底）+ 采集器给资产声明该平台 id
 id: multica
 label: multica 平台
+# hooks 适配契约（ADR-0014 决策 1）：显式不支持 + 原因（完整性门禁二选一）
+hooks:
+  unsupported: "multica 平台无 hooks 设置与挂载入口（Owner 2026-11-11）"
 kinds:
   skill:
     discovery:

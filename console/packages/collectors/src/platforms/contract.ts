@@ -81,9 +81,40 @@ export interface PlatformKindDef {
   fileWrite?: PlatformWrite;
 }
 
+/** hooks 适配契约（ADR-0014 决策 1）：五槽位齐全 = 支持；或显式 unsupported + 原因。二选一，不得混杂。 */
+export interface PlatformHooksHost {
+  path: string;
+  format: string;
+}
+export interface PlatformHooksPayload {
+  protocol: string;
+  response: string;
+}
+export interface PlatformHooksInstaller {
+  renderer: string;
+  script: string;
+}
+export interface PlatformHooksChannel {
+  idempotent: string;
+  hostFileTruth: boolean;
+}
+export interface PlatformHooksFull {
+  host: PlatformHooksHost;
+  /** 我们的规则事件 → 宿主钩子点 1:1 映射（键值均为非空事件名） */
+  events: Record<string, string>;
+  payload: PlatformHooksPayload;
+  installer: PlatformHooksInstaller;
+  channel: PlatformHooksChannel;
+}
+export interface PlatformHooksUnsupported {
+  unsupported: string;
+}
+export type PlatformHooks = PlatformHooksFull | PlatformHooksUnsupported;
+
 export interface PlatformDef {
   id: string;
   label?: string;
+  hooks?: PlatformHooks;
   kinds?: Record<string, PlatformKindDef>;
 }
 
@@ -97,6 +128,25 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
   {
     id: 'claude-code',
     label: 'Claude Code（本地文件系统）',
+    hooks: {
+      host: { path: '~/.claude/settings.json', format: 'json' },
+      events: {
+        PreToolUse: 'PreToolUse',
+        PostToolUse: 'PostToolUse',
+        SessionStart: 'SessionStart',
+        SessionEnd: 'SessionEnd',
+        Stop: 'Stop',
+        SubagentStop: 'SubagentStop',
+        UserPromptSubmit: 'UserPromptSubmit',
+        Notification: 'Notification',
+        PreCompact: 'PreCompact',
+        PostCompact: 'PostCompact',
+        PermissionRequest: 'PermissionRequest',
+      },
+      payload: { protocol: 'claude-code-hook-json', response: 'hookSpecificOutput' },
+      installer: { renderer: 'registry-patch-json', script: 'bootstrap/registry-patch.js' },
+      channel: { idempotent: 'ownership-block-replace', hostFileTruth: false },
+    },
     kinds: {
       instruction: {
         discovery: {
@@ -246,6 +296,7 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
   {
     id: 'multica',
     label: 'multica 平台',
+    hooks: { unsupported: 'multica 平台无 hooks 设置与挂载入口（Owner 2026-11-11）' },
     kinds: {
       skill: {
         discovery: {
@@ -400,12 +451,76 @@ export async function loadPlatforms(dir: string): Promise<LoadedPlatforms> {
 }
 
 const isStrArr = (x: unknown): x is string[] => Array.isArray(x) && x.every((c) => typeof c === 'string');
+const isNonEmptyStr = (x: unknown): x is string => typeof x === 'string' && x.trim().length > 0;
+const isPlainObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+
+const HOOK_SLOT_KEYS = ['host', 'events', 'payload', 'installer', 'channel'] as const;
+
+/** hooks 段形状校验（ADR-0014 决策 1）：五槽位齐全（每个子字段非空）或显式 unsupported+reason，二选一。 */
+export function hooksDefIssue(hooks: unknown): string | null {
+  if (!isPlainObject(hooks)) return 'hooks 必须是映射';
+  if (hooks.unsupported !== undefined) {
+    if (!isNonEmptyStr(hooks.unsupported)) return 'hooks.unsupported 必须是非空字符串（写明原因）';
+    const mixed = HOOK_SLOT_KEYS.filter((k) => hooks[k] !== undefined);
+    if (mixed.length > 0) return `hooks 不得同时声明 unsupported 与适配槽位（${mixed.join('/')}）`;
+    return null;
+  }
+  const missing = HOOK_SLOT_KEYS.filter((k) => hooks[k] === undefined);
+  if (missing.length > 0) return `hooks 适配槽位缺失：${missing.join('/')}（须五槽位齐全或显式 unsupported）`;
+  const host = hooks.host;
+  if (!isPlainObject(host) || !isNonEmptyStr(host.path) || !isNonEmptyStr(host.format)) {
+    return 'hooks.host 需要非空 path 与 format';
+  }
+  const events = hooks.events;
+  if (!isPlainObject(events) || Object.keys(events).length === 0) return 'hooks.events 必须是非空映射';
+  if (!Object.entries(events).every(([k, v]) => isNonEmptyStr(k) && isNonEmptyStr(v))) {
+    return 'hooks.events 键值必须都是非空事件名';
+  }
+  const payload = hooks.payload;
+  if (!isPlainObject(payload) || !isNonEmptyStr(payload.protocol) || !isNonEmptyStr(payload.response)) {
+    return 'hooks.payload 需要非空 protocol 与 response';
+  }
+  const installer = hooks.installer;
+  if (!isPlainObject(installer) || !isNonEmptyStr(installer.renderer) || !isNonEmptyStr(installer.script)) {
+    return 'hooks.installer 需要非空 renderer 与 script';
+  }
+  const channel = hooks.channel;
+  if (!isPlainObject(channel) || !isNonEmptyStr(channel.idempotent) || typeof channel.hostFileTruth !== 'boolean') {
+    return 'hooks.channel 需要非空 idempotent 与布尔 hostFileTruth';
+  }
+  return null;
+}
+
+/** 单平台 hooks 适配完整性：hooks 段缺失或形状不合规即报错。 */
+export function platformHooksIssue(def: Pick<PlatformDef, 'hooks'>): string | null {
+  if (def.hooks === undefined) return 'hooks 段缺失（须五槽位齐全或显式 unsupported+reason）';
+  return hooksDefIssue(def.hooks);
+}
+
+/** 完整性门禁（ADR-0014 决策 2）：PLATFORM_IDS 每个平台都必须有完整 hooks 契约或显式 unsupported+reason。 */
+export function hooksCompletenessIssues(platforms: PlatformDef[], platformIds: readonly string[]): string[] {
+  const issues: string[] = [];
+  for (const id of platformIds) {
+    const def = platforms.find((p) => p.id === id);
+    if (!def) {
+      issues.push(`${id}: platforms.d 未声明该平台`);
+      continue;
+    }
+    const issue = platformHooksIssue(def);
+    if (issue) issues.push(`${id}: ${issue}`);
+  }
+  return issues;
+}
 
 /** 结构校验：YAML 不跑 zod，手工断言关键形状，坏文件出诊断并跳过（不进入执行路径） */
 function platformDefIssue(def: unknown): string | null {
   if (!def || typeof def !== 'object') return 'not an object';
-  const d = def as { id?: unknown; kinds?: unknown };
+  const d = def as { id?: unknown; kinds?: unknown; hooks?: unknown };
   if (typeof d.id !== 'string' || !d.id) return 'id 缺失或非字符串';
+  if (d.hooks !== undefined) {
+    const hooksIssue = hooksDefIssue(d.hooks);
+    if (hooksIssue) return hooksIssue;
+  }
   if (d.kinds === undefined) return null;
   if (!d.kinds || typeof d.kinds !== 'object') return 'kinds 必须是映射';
   for (const [kind, v] of Object.entries(d.kinds as Record<string, unknown>)) {
