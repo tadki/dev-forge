@@ -80,8 +80,8 @@ export {
 export type { CommandDeps, CommandOutcome } from './platforms/executors.js';
 export { MULTICA_PREFIX_MARK, extractAgentInstructions, spliceAgentInstructions } from './platforms/multica/multica.js';
 export { buildReconcileReport, reconcileDiagnostics } from './scan/reconcile.js';
-export { confirmIntake, appendDeclaration } from './scan/intake.js';
-export type { DeclareTarget, IntakeConfirm, IntakeDeclaration } from './scan/intake.js';
+export { confirmDeclare, appendDeclaration } from './scan/declare.js';
+export type { DeclareTarget, DeclareConfirm, DeclareDeclaration } from './scan/declare.js';
 export type {
   ReconcileAction,
   ReconcileCopy,

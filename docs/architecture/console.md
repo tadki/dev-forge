@@ -31,7 +31,7 @@ flowchart LR
     reconcile["scan/reconcile 对账"]
     versioning["packages/versioning 组合版本树"]
     migrate["packages/migrate 迁移"]
-    intake["scan/intake 收编"]
+    declare["scan/declare 声明"]
   end
   builtin --> schema
   ext --> schema

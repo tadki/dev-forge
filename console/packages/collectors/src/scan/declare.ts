@@ -10,8 +10,8 @@
 import { registryEntrySchema } from '@forge/schema';
 import type { RegistryEntry } from '../store/overlay.js';
 
-/** declare 只需要 entry 的 id/match（引擎全量 RegistryEntry 满足；精简形状 match 缺省 = 永不匹配） */
-export type IntakeEntry = { id: string; match?: RegistryEntry['match'] };
+/** declare 只需要既有 entry 的 id（用于 truthId 唯一性校验；全量 RegistryEntry 亦满足） */
+type ExistingEntry = { id: string; match?: RegistryEntry['match'] };
 
 /** 声明目标（调用方从资产行/文件行构造；存在性由调用方对当前采集校验） */
 export interface DeclareTarget {
@@ -25,7 +25,7 @@ export interface DeclareTarget {
   platforms?: string[];
 }
 
-export interface IntakeConfirm {
+export interface DeclareConfirm {
   /** 目标 registry.d 条目 id（truthId）；缺省 = assetId 的 name 段或 path 的 basename（defaultTruthId 风格） */
   truthId?: string;
   /** kind 覆盖（缺省不写 kind 键 = 不覆盖命中资产 kind） */
@@ -36,7 +36,7 @@ export interface IntakeConfirm {
   meta?: Record<string, unknown>;
 }
 
-export interface IntakeDeclaration {
+export interface DeclareDeclaration {
   /** truthId */
   id: string;
   /** 生成的 registry.d entry 片段（YAML 文本，可直接追加到 owned.yaml entries 列表） */
@@ -82,11 +82,11 @@ function renderEntryYaml(entry: Record<string, unknown>): string {
  * 返回 { ok:false, error } 时原因面向调用方（truthId 冲突/非法平台/目标形状不符/契约不符）。
  * 存在性校验在调用方（对当前采集的 assets 按 id 或 source.path 查），本函数只做纯逻辑。
  */
-export function confirmIntake(
-  confirm: IntakeConfirm,
+export function confirmDeclare(
+  confirm: DeclareConfirm,
   target: DeclareTarget,
-  entries: IntakeEntry[]
-): { ok: true; declaration: IntakeDeclaration } | { ok: false; error: string } {
+  entries: ExistingEntry[]
+): { ok: true; declaration: DeclareDeclaration } | { ok: false; error: string } {
   if ((target.assetId !== undefined) === (target.path !== undefined)) {
     return { ok: false, error: '声明目标必须二选一：assetId 或 path' };
   }

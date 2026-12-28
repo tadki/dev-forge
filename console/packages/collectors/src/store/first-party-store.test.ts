@@ -47,7 +47,7 @@ describe('first-party store（真源：create-only）', () => {
     expect(rec.hashVersion).toBe(4);
   });
 
-  it('全 kind 入库（自产含未声明观测，自动采纳）；第三方未声明不入库', async () => {
+  it('只入库已声明内容型资产（declared-only，ADR-0011）；未声明资产不入库', async () => {
     const sub = join(dir, 'gating');
     const tp = { ...mkAsset('skill:tp-undeclared', { declared: false }) };
     const r = await syncFirstPartyStore(

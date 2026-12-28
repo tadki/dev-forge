@@ -2,7 +2,7 @@
 
 > **入口**：CLI `bin/forge`（投影执行）；HTTP `POST /api/migrate/{plan,apply,rollback}`、`POST /api/declare`；Console 页 `/migrate`、资产页文件切片（未声明行「声明」动作）
 >
-> **源码入口**：`console/packages/migrate/src/`（plan / apply / rollback）；`console/packages/collectors/src/scan/intake.ts`（declare 确认单纯逻辑）；`console/packages/server/src/declare-action.ts`
+> **源码入口**：`console/packages/migrate/src/`（plan / apply / rollback）；`console/packages/collectors/src/scan/declare.ts`（declare 确认单纯逻辑）；`console/packages/server/src/declare-action.ts`
 >
 > 投影与解析链见 [forge-cli.md](forge-cli.md)；能力矩阵真源 `console/platforms.d/*.yaml`；导航见 [docs/contract.md](../contract.md)。
 >
