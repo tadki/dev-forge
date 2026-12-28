@@ -98,6 +98,7 @@ export type {
   ReconcileDirection,
   ReconcileItem,
   ReconcileItemType,
+  ReconcileOpts,
   ReconcileReport,
   WriteStep,
   ContentRef,

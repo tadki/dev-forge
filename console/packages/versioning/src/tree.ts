@@ -42,6 +42,16 @@ export interface TreeCommit {
   author: string;
 }
 
+/** 任意两分支对比结果（ahead/behind 描述第二个分支相对第一个分支，信息性） */
+export interface BranchDiff {
+  /** b 领先 a 的提交数（只有 b 有的提交） */
+  ahead: number;
+  /** b 落后 a 的提交数（只有 a 有的提交） */
+  behind: number;
+  /** 内容是否有差异（git diff --quiet 口径；提交图分叉但内容一致 → false） */
+  drifted: boolean;
+}
+
 export interface ProjectionPointer {
   platform: string;
   branch: string;
@@ -64,6 +74,11 @@ function sanitize(id: string): string {
   return id.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
+/** 资产 ref → 版本树目录名（单一实现；AssetTree.pathFor 与跨投影对账共用） */
+export function treeDirName(assetId: string): string {
+  return `${sanitize(assetId)}.git`;
+}
+
 export class AssetTree {
   readonly assetId: string;
   readonly gitDir: string;
@@ -76,7 +91,7 @@ export class AssetTree {
   }
 
   static pathFor(assetId: string, deps: VersioningDeps): string {
-    return join(deps.treeRoot, `${sanitize(assetId)}.git`);
+    return join(deps.treeRoot, treeDirName(assetId));
   }
 
   static open(assetId: string, deps: VersioningDeps): AssetTree {
@@ -324,22 +339,31 @@ export class AssetTree {
     return this.readTree(treeHash);
   }
 
-  /** truth → projection 的漂移（ahead=投影领先 / behind=落后；无分支 → null） */
-  drift(platform: string): { ahead: number; behind: number; drifted: boolean } | null {
-    const branch = `${PROJECTION_PREFIX}${platform}`;
-    if (!this.hasBranch(branch) || !this.hasBranch(TRUTH_BRANCH)) return null;
-    const out = this.git(['rev-list', '--left-right', '--count', `${TRUTH_BRANCH}...${branch}`]).trim();
+  /**
+   * 任意两分支对比（单一实现，覆盖 truth vs projection 与跨投影 projection/<a> vs projection/<b>）：
+   * 任一分支不存在 → null；drifted = 内容 diff 非空（git diff --quiet 同口径）；
+   * ahead/behind 为提交图计数（描述 b 相对 a：b 领先 / b 落后），仅信息展示用。
+   */
+  branchDiff(a: string, b: string): BranchDiff | null {
+    if (!this.hasBranch(a) || !this.hasBranch(b)) return null;
+    const out = this.git(['rev-list', '--left-right', '--count', `${a}...${b}`]).trim();
+    // left = 只有 a 有的提交（b 落后），right = 只有 b 有的提交（b 领先）
     const [behind, ahead] = out.split(/\s+/).map(Number);
     // 漂移 = 内容差异（git diff 无输出即内容一致）；ahead/behind 只是提交图计数（信息展示用）。
     // 场景：投影捕获的同内容提交（capture 后真源已采纳）→ 提交图分叉但内容一致 → 不算漂移。
     let drifted: boolean;
     try {
-      this.git(['diff', '--quiet', TRUTH_BRANCH, branch]);
+      this.git(['diff', '--quiet', a, b]);
       drifted = false;
     } catch {
       drifted = true; // git diff --quiet 有差异时以 1 退出
     }
     return { ahead, behind, drifted };
+  }
+
+  /** truth → projection 的漂移（ahead=投影领先 / behind=落后；无分支 → null） */
+  drift(platform: string): BranchDiff | null {
+    return this.branchDiff(TRUTH_BRANCH, `${PROJECTION_PREFIX}${platform}`);
   }
 
   /** 两个 rev 间的 textual diff（unified，供 UI 展示与漂移说明） */

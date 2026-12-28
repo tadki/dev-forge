@@ -121,7 +121,7 @@ export class Engine {
 
   /** 对账项重查（动作执行前调用）：优先用当前 state 重算，item 已消失时返回 undefined → 409 */
   findReconcileItem(key: string) {
-    const report = buildReconcileReport(this.state, this.registryEntries, new Date(), { store: this.storeRecords, platforms: this.platforms });
+    const report = buildReconcileReport(this.state, this.registryEntries, new Date(), { store: this.storeRecords, platforms: this.platforms, versioningRoot: makeContext(this.config).paths.versioningRoot });
     return report.items.find((i) => i.key === key);
   }
 
@@ -135,7 +135,7 @@ export class Engine {
       const store = await loadFirstPartyStore(this.storeDirPath);
       this.storeRecords = store.records;
     }
-    const reconcile = buildReconcileReport(this.state, this.registryEntries, new Date(), { store: this.storeRecords, platforms: this.platforms });
+    const reconcile = buildReconcileReport(this.state, this.registryEntries, new Date(), { store: this.storeRecords, platforms: this.platforms, versioningRoot: makeContext(this.config).paths.versioningRoot });
     this.state = { ...this.state, reconcile };
   }
 
@@ -224,7 +224,7 @@ export class Engine {
         ]);
         state.assets = merged.assets;
       }
-      const reconcile = buildReconcileReport(state, this.registryEntries, new Date(), { store: this.storeRecords, platforms: this.platforms });
+      const reconcile = buildReconcileReport(state, this.registryEntries, new Date(), { store: this.storeRecords, platforms: this.platforms, versioningRoot: makeContext(this.config).paths.versioningRoot });
       state.reconcile = reconcile;
       state.diagnostics = [...state.diagnostics, ...reconcileDiagnostics(reconcile)];
       this.state = state;

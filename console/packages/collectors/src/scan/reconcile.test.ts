@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Asset } from '@forge/schema';
 import { buildReconcileReport, reconcileDiagnostics } from './reconcile.js';
 import { contentFingerprint } from '../core/store-content.js';
@@ -219,6 +222,83 @@ describe('内容漂移', () => {
     expect(items).toHaveLength(1);
     expect(items[0].copies).toHaveLength(2);
     expect(items[0].actions.some((a) => a.executable && a.steps[0]?.type === 'file-write')).toBe(true);
+  });
+});
+
+describe('跨投影内容漂移（版本树内基线）', () => {
+  async function makeTree(versioningRoot: string, assetId: string, projections: Array<[string, string]>) {
+    const { AssetTree } = await import('../../../versioning/src/tree.js');
+    const t = AssetTree.open(assetId, { treeRoot: versioningRoot });
+    t.syncTruth([{ treePath: 'SKILL.md', content: 'truth v1' }], 'sync: v1');
+    for (const [platform, content] of projections) {
+      t.resetProjectionToTruth(platform);
+      if (content !== 'truth v1') {
+        t.commitProjection(platform, [{ treePath: 'SKILL.md', content }], `set: ${platform} edit`);
+      }
+    }
+    return t;
+  }
+
+  it('两个 projection 分支内容有差异 → content-drift（消费 tree.branchDiff）', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'reconcile-tree-'));
+    const versioningRoot = join(root, 'versioning');
+    await makeTree(versioningRoot, 'skill:cross', [
+      ['claude-code', 'cc version'],
+      ['multica', 'multica version'],
+    ]);
+    const assets = [mk('skill:cross', 'skill', { name: 'cross', platforms: ['claude-code', 'multica'] })];
+    const report = buildReconcileReport({ assets }, [entry({ id: 'skill:cross', match: { idPrefix: 'skill:cross' }, platforms: ['claude-code', 'multica'] })], new Date(), {
+      versioningRoot,
+    });
+    const item = report.items.find((i) => i.key === 'drift:projection:skill:cross:claude-code:multica');
+    expect(item?.type).toBe('content-drift');
+    expect(item?.platform).toBe('claude-code+multica');
+    expect(item?.entryId).toBe('skill:cross');
+    expect(item?.copies).toHaveLength(2);
+    expect(item?.diff?.some((l) => l.includes('cc version') || l.includes('multica version'))).toBe(true);
+    expect(report.summary.drift).toBe(1);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('两个 projection 分支内容一致（提交图分叉）→ 不产生跨投影 content-drift', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'reconcile-tree-'));
+    const versioningRoot = join(root, 'versioning');
+    await makeTree(versioningRoot, 'skill:same', [
+      ['claude-code', 'shared version'],
+      ['multica', 'shared version'],
+    ]);
+    const assets = [mk('skill:same', 'skill', { name: 'same', platforms: ['claude-code', 'multica'] })];
+    const report = buildReconcileReport({ assets }, [entry({ id: 'skill:same', match: { idPrefix: 'skill:same' }, platforms: ['claude-code', 'multica'] })], new Date(), {
+      versioningRoot,
+    });
+    expect(report.items.filter((i) => i.key.startsWith('drift:projection:'))).toHaveLength(0);
+    expect(report.items.filter((i) => i.type === 'content-drift')).toHaveLength(0);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('单投影分支不产生跨投影条目', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'reconcile-tree-'));
+    const versioningRoot = join(root, 'versioning');
+    await makeTree(versioningRoot, 'skill:single', [['claude-code', 'cc only']]);
+    const assets = [mk('skill:single', 'skill', { name: 'single', platforms: ['claude-code'] })];
+    const report = buildReconcileReport({ assets }, [entry({ id: 'skill:single', match: { idPrefix: 'skill:single' }, platforms: ['claude-code'] })], new Date(), {
+      versioningRoot,
+    });
+    expect(report.items.filter((i) => i.key.startsWith('drift:projection:'))).toHaveLength(0);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('未提供 versioningRoot（无版本树接入）→ 不产生跨投影条目，保留既有对账行为', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'reconcile-tree-'));
+    const versioningRoot = join(root, 'versioning');
+    await makeTree(versioningRoot, 'skill:optin', [
+      ['claude-code', 'cc version'],
+      ['multica', 'multica version'],
+    ]);
+    const assets = [mk('skill:optin', 'skill', { name: 'optin', platforms: ['claude-code', 'multica'] })];
+    const report = buildReconcileReport({ assets }, [entry({ id: 'skill:optin', match: { idPrefix: 'skill:optin' }, platforms: ['claude-code', 'multica'] })]);
+    expect(report.items.filter((i) => i.key.startsWith('drift:projection:'))).toHaveLength(0);
+    rmSync(root, { recursive: true, force: true });
   });
 });
 
