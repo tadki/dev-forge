@@ -3,7 +3,7 @@
 > **源码边界**：`console/`（pnpm monorepo：`packages/{schema,collectors,server,versioning,migrate}`、`apps/web`、`collectors.d/`、`registry.d/`、`platforms.d/`、`state/`）
 > **关联契约**：[docs/contracts/console.md](../contracts/console.md)（forge-asset/1、API 面）；[versioning.md](../contracts/versioning.md)、[migrate.md](../contracts/migrate.md)、[forge-cli.md](../contracts/forge-cli.md)
 > **关联决策**：[ADR-0001](../adr/0001-forge-console-four-layer-plan.md)
-> **核对基准**：2026-12-18。本文只写此刻为真的结构，方案取舍见关联决策。
+> **核对基准**：2026-12-28，共享分支 `4e871a9`。本文只写此刻为真的结构，方案取舍见关联决策。
 
 ## 1. 职责边界
 
@@ -38,6 +38,7 @@ flowchart LR
   push --> schema
   overlay --> server
   collect --> overlay
+  builtin -- "syncTruth / captureFiles（包装资产）" --> versioning
   server --> web["apps/web<br/>React（Vite，无组件库）"]
   act --> server
 ```
@@ -45,8 +46,10 @@ flowchart LR
 读图：采集层把扫到的文件归一成 `forge-asset/1` 记录；overlay 按 `registry.d/owned.yaml` 盖声明戳、composition 解析组合成员；server 校验/脱敏/漂移分组后经 HTTP + SSE 供 UI 与外部消费；动作面（对账 / 版本树 / 迁移 / 声明）全部经 confirm 门与共享写执行原语落到生产或真源。
 
 - 采集器构成（内置 14 个 + 外部 `collectors.d/`）与单一路径规则见 [module-boundaries.md §1](module-boundaries.md)。
+- **包装资产捕获流**：`devforge-projections` 对包装 kind entry 读 `assets/` 包装文件同步 `truth` 分支，按 `wrappedFiles` 经 `captureFiles` 写 `projection/<platform>`；采集资产由引擎经 `ctx.shadowAssets` 注入上一轮 `state.assets`（一轮滞后），截断内容禁 capture。形状与边界见 [contracts/console.md](../contracts/console.md) §8。
+- **UI 组件**：版本树详情页成员带 `md`/`json` 徽标与包装文件注记；类 3 通道组合（`hook:*` 或成员含 `hooks-registration.json`）内嵌 `ChannelPanel`（安装器 verify 记录 + `hook-registration-drift` 条目 + 重跑安装器 merge）；资产详情内嵌 `RefsPanel`（`GET /api/refs` 的入站引用）；文件切片支持 `?q=` 初值。
 - **资产页**（`/assets?tab=…`）四个切片：版本树（组合资产；registry entry）、平台（按平台）、注册表（归属/注册/已声明清单 + 平台对账区 — 非组合文件差异）、文件（所有扫描器扫出来的文件并集：**按文件坐标去重，一文件一行**（kind 构成摘要 + 采集器标签），已声明/未声明两过滤，未声明行「声明」动作 → `POST /api/declare`）。资产 = 人工注册的组合（registry entry）；文件 = 扫描产物，不是资产。
-- 平台契约真源：`console/platforms.d/*.yaml`（claude-code / multica；新平台三件套见 `platforms/codex/README.md`）。
+- 平台契约真源：`console/platforms.d/*.yaml`（claude-code / multica；含顶层 `hooks` 适配契约与 `scopeField`/`writeByScope` 按作用域写通道，见 [contracts/console.md](../contracts/console.md) §10；新平台三件套见 `platforms/codex/README.md`）。
 
 ## 3. 关键状态与副作用
 
@@ -77,4 +80,4 @@ KOL 形制移植（Neo-Brutalism × 打字机档案 · 方案 E 紫调夜幕）�
 ## 7. 已知限制
 
 - `.forge.yaml` 声明式接入与 SQLite 资产历史未实施；Windows 侧 harness 只登记不采集（见 [contracts/console.md](../contracts/console.md) §7）。
-- 跨投影对比基座待补（`tree.ts:328`，见 [versioning.md](../contracts/versioning.md) §5）。
+- 类 2 包装资产捕获消费上一轮采集资产（一轮滞后注入，`ctx.shadowAssets`）；截断采集禁 capture。

@@ -64,3 +64,15 @@ interface MigrationApplyResult {
 - apply / declare 的文件写入走共享原语（备份 `.forge-bak-<ts>` 后写）；store 写入统一 `writeStoreRecord` 规范化入口。
 - 4 处写侧调用方（reconcile-action / asset-content-action / declare-action / migrate-apply）共用同一备份与执行原语；declare 的 registry 追加是「文本拼接 + 校验回滚」特例，备份仍走同一原语（见 [module-boundaries.md §1.3](../architecture/module-boundaries.md)）。
 - 全部写动作过 confirm 门；dry-run / rollback 语义见上。
+
+## 4. 维护脚本（@forge/migrate）
+
+`console/packages/migrate/package.json` 暴露两个脚本（先构建 `@forge` 包：`cd console && npx pnpm@9 build`）：
+
+| 脚本 | 签名 | 语义 |
+|---|---|---|
+| `export-wrapped` | `--store-dir <dir> --assets-root <dir> --registry <forge-registry.json> [--dry-run]` | 选材：first-party store 中 `registry.declared === true`、kind 在 `kindFileShape`、`payload.scope !== 'pool'`、非 `claude-global`/`claude-projects` 文件形态来源（`mcp-endpoint` 例外）的资产；按 `wrappedFiles` 写 `assets/{agents,skills,registrations,endpoints}/<name>/…` 并补 `forge-registry.json` entry（含推导 `refs`，无 `proj_rel`）。幂等：同内容记 `unchanged`；已有 entry 与生成值不同 → 该资产不写文件不动 entry，记 `conflicts` |
+| `refs-gate` | `--registry <forge-registry.json> --assets-root <dir>` | refs 闭包门禁（`checkRegistryRefs`）：包装文件过 `wrappedFileSchema`；内容引用 ⊆ `entry.refs`；每个 ref 目标存在于 entries 且目标 kind 匹配前缀；自引用与引用环 FAIL |
+
+- 输出：stdout 单个 JSON。`export-wrapped`：`{written, unchanged, entriesAdded, entriesSkipped, conflicts}`（`--dry-run` 只算不写）；`refs-gate`：`{ok, fails}`。
+- 失败与退出码：参数缺失 → stderr 打 `usage:`，exit `1`；`refs-gate` 有 FAIL 项 → 仍输出 `{ok:false,fails}` 到 stdout，exit `1`。

@@ -17,7 +17,7 @@
 | `_comment` | string | 资产模型 v2 的口径说明（唯一事实源即本文件注释 + 本文） |
 | `entries` | object | ref → entry 映射；ref 格式 `<kind>:<name>`（如 `adapter:hindsight-mcp-remote`） |
 
-entry 字段（实测 2026-12-28；含 11 条文件组合 entry + 64 条包装 kind entry）：
+entry 字段（实测 2026-12-28；共 74 条 = 11 条文件组合 entry + 63 条包装 kind entry：`agent` 8、`skill` 36（仅 multica 副本）、`autopilot-registration` 11、`mcp-endpoint` 8；Claude Code 文件域 skill 不包装）：
 
 | 字段 | 必填 | 类型 | 语义 |
 |---|---|---|---|
@@ -30,6 +30,8 @@ entry 字段（实测 2026-12-28；含 11 条文件组合 entry + 64 条包装 k
 | `primary_platform` | 否 | string | 主平台；非主平台以 `proj_rel@<platform>` 区分物化 |
 | `run` | 否 | string | 执行命令模板，`{proj}` 替换为投影根 |
 | `strip_prefix` | 否 | string | 物化时剥离的真源路径前缀 |
+
+- 包装 kind entry 无 `proj_rel`：成员文件位于 `assets/{agents,skills,registrations,endpoints}/<name>/` 下（`agent` = `agent.md` + `agent.json`、`skill` = `SKILL.md` + `skill.json`、`autopilot-registration` = `registration.json`、`mcp-endpoint` = `endpoint.json`；形状定义见 [contracts/console.md](console.md) §8）。
 
 ## 2. `bin/forge` 子命令面
 
@@ -89,6 +91,7 @@ entry 字段（实测 2026-12-28；含 11 条文件组合 entry + 64 条包装 k
 
 - 投影路径 = `$FORGE_PROJECTIONS_ROOT/<proj_rel>/…`；`proj_rel` **必须是目录**（单文件 ref 也自有目录），文件在目录内保持 `truth_files` 去掉 `strip_prefix` 后的相对结构。
 - 非主平台物化在 `<proj_rel>@<platform>`。
+- 类 2 包装资产（包装 kind entry）不物化投影目录：版本树 `truth` 分支 ← `assets/` 包装文件，`projection/<platform>` 分支 ← 采集到的包装资产快照（`wrappedFiles` + `captureFiles`，见 [contracts/versioning.md](versioning.md) §2）。
 - **教训（2026-12-17 hindsight 桥断链）**：投影区文件被清理后，指向投影位坐标的外部引用即断链。`forge sync` 是重物化的唯一入口；**删除/重建投影区后必须对所有已注册 ref 重跑 `forge sync`**。
 - 审计：`$FORGE_PROJECTIONS_ROOT/.audit.jsonl`（ts / action / ref / sha256 / detail，只追加）；set/sync/adopt 落行。
 

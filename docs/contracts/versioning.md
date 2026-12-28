@@ -22,6 +22,7 @@
 | 多条 `projection/*` 同 tip | 不同平台共用同一份投影 |
 | commit | 组合版本（真源同步 / 投影改动 / 外部改动捕获） |
 | `git diff truth..projection/<p>` | 漂移检测（扫描器口径，`tree.drift`） |
+| `tree.branchDiff(a, b)`（`git diff --quiet a b` + `rev-list --left-right --count a...b`） | 任意两分支对比（drifted = 内容差异；ahead/behind 为 b 相对 a 的提交计数）：`drift` = truth vs projection/<p>，跨投影 = projection/<a> vs projection/<b> |
 | worktree 物化 | 类 2 投影区目录（类 1 平台落点不建文件树：文件层历史在 assets 仓/真源库） |
 | `git merge`（三向） | adopt 三向裁决（真源分叉时） |
 | reset 分支到历史 commit | 指针回拨（版本回滚） |
@@ -33,6 +34,7 @@
 
 - **类 2**：主指针（资产声明的第一个平台）物化在既有坐标 `projections/<proj_rel>/`（multica 配置、`forge run` 等消费方路径不变）；其余平台指针物化在 `projections/<proj_rel>@<platformId>/`。
 - **类 1 平台落点**：不建文件级树（Asset Model：树只给组合；落点文件变动由对账指纹呈现）；物化走平台写通道。
+- **类 2 包装资产**：`truth` 分支 ← `assets/` 包装文件（`syncTruth`）；`projection/<platform>` 分支 ← 采集到的包装资产快照（`wrappedFiles` 渲染 → `captureFiles` 提交，无差异不提交；采集内容带截断标记时禁 capture 并出 warn）；不物化投影区目录。
 - **树仓位置**：`~/.local/share/dev-forge/versioning/<assetId>.git`（机器本地状态区）——在 dev-forge 与 assets 两个 canonical 仓**之外**，两仓工作树不出现嵌套 `.git`；引擎所有 git 调用显式 `GIT_DIR`/`GIT_INDEX_FILE`，不依赖 cwd。
 
 ## 3. adopt（唯一的真源写接触点）
@@ -59,12 +61,11 @@ fs（投影区 / assets 库 / 版本树仓）             ← 状态契约
 
 | 消费方 | 允许 | 不允许 |
 |---|---|---|
-| 扫描层（采集器） | 簿记写：syncTruth + captureExternalChanges（仅组合资产）；产出诊断；不产出资产（投影观测不是资产） | 仲裁（adopt/replay/指针移动/删指针）、物化、审计 |
+| 扫描层（采集器） | 簿记写：syncTruth + captureExternalChanges / captureFiles（仅组合资产）；产出诊断；不产出资产（投影观测不是资产） | 仲裁（adopt/replay/指针移动/删指针）、物化、审计 |
 | server（HTTP 面） | 仲裁操作（confirm 门）：sync-truth / materialize / capture / replay / adopt-truth / delete-pointer | 绕过 confirm 门 |
 | CLI（bin/forge） | 镜像 resolver 规则（peel / 坐标 / 缺失=报错） | 自造坐标规则 |
 | 引擎（hooks 类 1） | 框架内部直读库（engine-paths.json） | — |
 
 ## 5. 已知限制
 
-- 跨投影对比（`projection/<a>` vs `projection/<b>`）基座待补（`tree.ts:328` 现只算 truth vs 单投影）。
 - 两个 id 空间并存（store assetId 与 forge ref），统一留待后续（见 [module-boundaries.md](../architecture/module-boundaries.md) §5）。
