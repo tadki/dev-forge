@@ -8,7 +8,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "export-wrapped": "node dist/wrapped-export-cli.js"
+    "export-wrapped": "node dist/wrapped-export-cli.js",
+    "refs-gate": "node dist/refs-closure-cli.js"
   },
   "dependencies": {
     "@forge/collectors": "workspace:*",

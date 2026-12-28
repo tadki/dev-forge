@@ -116,6 +116,8 @@ export const registryEntrySchema = z.object({
   /** 身份指纹：声明认可的那一版内容。声明后指纹不符的实测资产不算同一个东西，本条声明不盖 */
   sha256: z.string().optional(),
   platforms: z.array(z.enum(PLATFORM_IDS)).optional(),
+  /** 资产级引用闭包（ADR-0013）：须 ⊇ 包装内容引用槽位中的 ref；每个 ref 须存在于 entries 且目标 kind 匹配前缀 */
+  refs: z.array(z.string()).optional(),
   meta: metaSchema.optional(),
 });
 

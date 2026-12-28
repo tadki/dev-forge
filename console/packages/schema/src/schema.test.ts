@@ -205,6 +205,12 @@ describe('registry.d 声明契约（元信息层）', () => {
     expect(registryEntrySchema.safeParse({ id: 'x', match: { exclude: { idPrefix: ['skill:'] } } }).success).toBe(true);
     expect(registryEntrySchema.safeParse({ id: 'x', match: { exclude: { idPrefix: 1 } } }).success).toBe(false);
   });
+
+  it('refs 为可选 string[]（ADR-0013 registry 闭包）', () => {
+    expect(registryEntrySchema.safeParse({ id: 'x', refs: ['skill:a', 'mcp-endpoint:b'] }).success).toBe(true);
+    expect(registryEntrySchema.safeParse({ id: 'x', refs: 'skill:a' }).success).toBe(false);
+    expect(registryEntrySchema.safeParse({ id: 'x', refs: [1] }).success).toBe(false);
+  });
 });
 
 describe('资产引用节点与包装文件 schema（ADR-0013 / ADR-0008）', () => {

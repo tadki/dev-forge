@@ -2,6 +2,7 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { assetPayloadIssue, type Asset, type Collection, type Diagnostic, type Relation } from '@forge/schema';
 import type { CollectContext, Collector } from '../core/types.js';
+import { deriveRefRelations } from '../core/refs.js';
 import type { ReconcileReport } from '../scan/reconcile.js';
 
 export interface CollectorStatus {
@@ -42,7 +43,16 @@ export function mergeCollections(collections: Collection[]): Omit<RegistryState,
   const assets = [...byId.values()].sort((a, b) =>
     a.kind === b.kind ? a.id.localeCompare(b.id) : a.kind.localeCompare(b.kind)
   );
-  return { assets, relations, diagnostics };
+  // 资产内容引用派生 relations（ADR-0013）：并入既有 relations，按 from/to/type 去重
+  const seen = new Set<string>();
+  const mergedRelations: Relation[] = [];
+  for (const r of [...relations, ...deriveRefRelations(assets)]) {
+    const key = `${r.from}\0${r.to}\0${r.type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mergedRelations.push(r);
+  }
+  return { assets, relations: mergedRelations, diagnostics };
 }
 
 export async function runCollectors(
