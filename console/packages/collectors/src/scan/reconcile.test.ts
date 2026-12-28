@@ -288,6 +288,25 @@ describe('跨投影内容漂移（版本树内基线）', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('版本树孤儿（不在 registry entries 也不在 state.assets）不产生伪 content-drift', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'reconcile-tree-'));
+    const versioningRoot = join(root, 'versioning');
+    await makeTree(versioningRoot, 'skill:orphan', [
+      ['claude-code', 'cc orphan version'],
+      ['multica', 'multica orphan version'],
+    ]);
+    const assets = [mk('skill:real', 'skill', { name: 'real', platforms: ['claude-code'] })];
+    const report = buildReconcileReport(
+      { assets },
+      [entry({ id: 'skill:real', match: { idPrefix: 'skill:real' }, platforms: ['claude-code'] })],
+      new Date(),
+      { versioningRoot }
+    );
+    expect(report.items.filter((i) => i.key.includes('skill:orphan'))).toHaveLength(0);
+    expect(report.items.filter((i) => i.type === 'content-drift')).toHaveLength(0);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it('未提供 versioningRoot（无版本树接入）→ 不产生跨投影条目，保留既有对账行为', async () => {
     const root = mkdtempSync(join(tmpdir(), 'reconcile-tree-'));
     const versioningRoot = join(root, 'versioning');

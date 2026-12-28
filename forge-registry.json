@@ -829,17 +829,6 @@
       "platforms": [
         "multica"
       ]
-    },
-    "skill:user-learned": {
-      "kind": "skill",
-      "name": "learned",
-      "truth_files": [
-        "skills/user-learned/SKILL.md",
-        "skills/user-learned/skill.json"
-      ],
-      "platforms": [
-        "claude-code"
-      ]
     }
   }
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { refNodeSchema, type Asset, type RefNode, type Relation } from '@forge/schema';
+import { refNodeSchema, wrappedFileSchema, type Asset, type RefNode, type Relation } from '@forge/schema';
 import { contentFingerprint, kindFileShape, wrappedFiles } from './store-content.js';
 
 /**
@@ -108,21 +108,61 @@ export interface RegistryRefEntry {
   refs?: string[];
 }
 
-/** 逐条检查 registry entry 的 refs 闭包，返回 FAIL 文案数组（空 = 通过） */
+/** refs 依赖图找环（DFS 三色；跳过自环，自引用由独立门禁报告），返回环路径数组 */
+function detectRefCycles(edgesById: Map<string, Set<string>>, ids: string[]): string[][] {
+  const color = new Map<string, 0 | 1 | 2>();
+  const idSet = new Set(ids);
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  const seen = new Set<string>();
+  const visit = (node: string): void => {
+    color.set(node, 1);
+    stack.push(node);
+    const nexts = [...(edgesById.get(node) ?? [])].filter((n) => n !== node && idSet.has(n)).sort();
+    for (const next of nexts) {
+      const c = color.get(next) ?? 0;
+      if (c === 0) {
+        visit(next);
+      } else if (c === 1) {
+        const start = stack.indexOf(next);
+        if (start === -1) continue;
+        const cycle = [...stack.slice(start), next];
+        const key = cycle.join('\0');
+        if (!seen.has(key)) {
+          seen.add(key);
+          cycles.push(cycle);
+        }
+      }
+    }
+    stack.pop();
+    color.set(node, 2);
+  };
+  for (const id of ids) {
+    if ((color.get(id) ?? 0) === 0) visit(id);
+  }
+  return cycles;
+}
+
+/** 逐条检查 registry entry 的 refs 闭包 / 包装 schema / 自引用与环，返回 FAIL 文案数组（空 = 通过） */
 export function checkRegistryRefs(
   entries: Record<string, RegistryRefEntry>,
   assetsRoot: string
 ): string[] {
   const fails: string[] = [];
-  for (const id of Object.keys(entries).sort()) {
+  const ids = Object.keys(entries).sort();
+  const edgesById = new Map<string, Set<string>>();
+
+  for (const id of ids) {
     const entry = entries[id];
     const declared = new Set(entry.refs ?? []);
     const contentRefs = new Set<string>();
     const kind = entry.kind ?? '';
     const hasSlots = (REF_SLOTS[kind] ?? []).length > 0;
+    const schema = wrappedFileSchema(kind);
 
     for (const file of entry.truth_files ?? []) {
-      if (!file.endsWith('.json') || !hasSlots) continue;
+      if (!file.endsWith('.json')) continue;
+      if (!schema && !hasSlots) continue;
       const full = join(assetsRoot, file);
       let raw: string;
       try {
@@ -131,21 +171,39 @@ export function checkRegistryRefs(
         fails.push(`FAIL ${id}: cannot read truth file ${file}: ${String(e).slice(0, 200)}`);
         continue;
       }
+      let parsed: unknown;
       try {
-        JSON.parse(raw);
+        parsed = JSON.parse(raw);
       } catch (e) {
         fails.push(`FAIL ${id}: invalid JSON in truth file ${file}: ${String(e).slice(0, 200)}`);
         continue;
       }
-      for (const ref of refsOfWrappedContent(kind, raw)) contentRefs.add(ref.ref);
+      if (schema) {
+        const check = schema.safeParse(parsed);
+        if (!check.success) {
+          const issues = check.error.issues
+            .slice(0, 5)
+            .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
+            .join('; ');
+          fails.push(`FAIL ${id}: truth file ${file} schema invalid: ${issues}`);
+        }
+      }
+      if (hasSlots) {
+        for (const ref of refsOfWrappedContent(kind, raw)) contentRefs.add(ref.ref);
+      }
     }
 
-    const missing = [...contentRefs].filter((r) => !declared.has(r)).sort();
+    if (declared.has(id) || contentRefs.has(id)) {
+      fails.push(`FAIL ${id}: self-reference forbidden (refs include "${id}")`);
+    }
+
+    const missing = [...contentRefs].filter((r) => r !== id && !declared.has(r)).sort();
     if (missing.length > 0) {
       fails.push(`FAIL ${id}: content refs missing from entry.refs: ${missing.join(', ')}`);
     }
 
     for (const ref of [...declared].sort()) {
+      if (ref === id) continue;
       const target = entries[ref];
       if (!target) {
         fails.push(`FAIL ${id}: ref "${ref}" target not found in registry entries`);
@@ -158,6 +216,15 @@ export function checkRegistryRefs(
         );
       }
     }
+
+    const edges = new Set<string>();
+    for (const ref of declared) if (ref !== id) edges.add(ref);
+    for (const ref of contentRefs) if (ref !== id) edges.add(ref);
+    edgesById.set(id, edges);
+  }
+
+  for (const cycle of detectRefCycles(edgesById, ids)) {
+    fails.push(`FAIL cycle: reference cycle: ${cycle.join(' -> ')}`);
   }
   return fails;
 }

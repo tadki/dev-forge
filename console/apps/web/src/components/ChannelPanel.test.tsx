@@ -76,6 +76,18 @@ describe('ChannelPanelView 生效通道状态分支', () => {
     expect(html).toContain('未采集到 verify 记录');
   });
 
+  it('未采集到 verify 记录但存在漂移条目时仍渲染漂移条目与重跑按钮（仅隐藏 verify 状态行）', () => {
+    const html = renderToStaticMarkup(
+      <ChannelPanelView verify={null} driftItems={[driftItem]} onAskMerge={() => undefined} />
+    );
+    expect(html).toContain('未采集到 verify 记录');
+    expect(html).toContain('Hooks 注册漂移');
+    expect(html).toContain('跑安装器 merge');
+    expect(html).toMatch(/<button[^>]*>/);
+    expect(html).not.toContain('verify OK');
+    expect(html).not.toContain('verify 未通过');
+  });
+
   it('存在漂移条目时显示条数与「重跑安装器 merge」按钮', () => {
     const html = renderToStaticMarkup(
       <ChannelPanelView verify={verify({ ok: false, missing: ['Stop'] })} driftItems={[driftItem]} onAskMerge={() => undefined} />

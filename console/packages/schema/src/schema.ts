@@ -384,7 +384,7 @@ export const wrappedAgentSchema = z.looseObject({
   mcp: z.record(z.string(), agentMcpEntrySchema).optional(),
   mcpAssignments: z.array(agentMcpAssignmentSchema).optional(),
   customArgs: z.array(z.string()).optional(),
-  disabledRuntimeSkills: z.array(z.string()).optional(),
+  disabledRuntimeSkills: z.array(z.union([z.string(), z.looseObject({})])).optional(),
   skills: z.array(z.union([agentSkillEntrySchema, refNodeSchema])).optional(),
 });
 
@@ -404,8 +404,8 @@ export const wrappedRegistrationSchema = z.looseObject({
       z.looseObject({
         id: z.string(),
         kind: z.string().optional(),
-        cron_expression: z.string().optional(),
-        timezone: z.string().optional(),
+        cron_expression: z.string().nullable().optional(),
+        timezone: z.string().nullable().optional(),
         enabled: z.boolean().optional(),
       })
     )
@@ -417,6 +417,9 @@ export const wrappedEndpointSchema = z.looseObject({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   url: z.string().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+  perAgent: z.boolean().optional(),
+  scope: z.enum(['pool', 'agent-private', 'claude-file']).optional(),
 });
 
 const wrappedFileSchemas: Partial<Record<AssetKind, z.ZodType>> = {

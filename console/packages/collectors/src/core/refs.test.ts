@@ -192,6 +192,8 @@ describe('checkRegistryRefs', () => {
       })
     );
     putFile(root, 'agents/a/agent.md', '# A');
+    putFile(root, 'skills/s/skill.json', '{}');
+    putFile(root, 'endpoints/e/endpoint.json', '{}');
     const fails = checkRegistryRefs(
       {
         'agent:a': {
@@ -214,6 +216,8 @@ describe('checkRegistryRefs', () => {
       'agents/a/agent.json',
       JSON.stringify({ skills: [{ ref: 'skill:s' }, { ref: 'skill:t' }] })
     );
+    putFile(root, 'skills/s/skill.json', '{}');
+    putFile(root, 'skills/t/skill.json', '{}');
     const fails = checkRegistryRefs(
       {
         'agent:a': {
@@ -235,6 +239,7 @@ describe('checkRegistryRefs', () => {
   it('refs 缺省视为空集 → 有内容引用则 FAIL', () => {
     const root = tempRoot();
     putFile(root, 'agents/a/agent.json', JSON.stringify({ skills: [{ ref: 'skill:s' }] }));
+    putFile(root, 'skills/s/skill.json', '{}');
     const fails = checkRegistryRefs(
       {
         'agent:a': { kind: 'agent', truth_files: ['agents/a/agent.json'] },
@@ -311,5 +316,65 @@ describe('checkRegistryRefs', () => {
       root
     );
     expect(fails).toEqual([]);
+  });
+
+  it('包装 JSON truth 文件 schema 校验：坏 ref 节点 → FAIL（列出问题路径/信息）', () => {
+    const root = tempRoot();
+    putFile(root, 'agents/a/agent.json', JSON.stringify({ skills: [{ ref: 'BAD REF' }] }));
+    const fails = checkRegistryRefs(
+      {
+        'agent:a': { kind: 'agent', truth_files: ['agents/a/agent.json'] },
+      },
+      root
+    );
+    expect(fails).toHaveLength(1);
+    expect(fails[0]).toContain('agent:a');
+    expect(fails[0]).toContain('agent.json');
+    expect(fails[0]).toMatch(/schema/i);
+    expect(fails[0]).toContain('skills');
+  });
+
+  it('entry.refs 含自身 id → FAIL（自引用）', () => {
+    const root = tempRoot();
+    putFile(root, 'agents/a/agent.json', '{}');
+    const fails = checkRegistryRefs(
+      {
+        'agent:a': { kind: 'agent', truth_files: ['agents/a/agent.json'], refs: ['agent:a'] },
+      },
+      root
+    );
+    expect(fails).toHaveLength(1);
+    expect(fails[0]).toContain('agent:a');
+    expect(fails[0]).toMatch(/self/i);
+  });
+
+  it('内容引用指向自身 id → FAIL（自引用）', () => {
+    const root = tempRoot();
+    putFile(root, 'agents/a/agent.json', JSON.stringify({ skills: [{ ref: 'agent:a' }] }));
+    const fails = checkRegistryRefs(
+      {
+        'agent:a': { kind: 'agent', truth_files: ['agents/a/agent.json'] },
+      },
+      root
+    );
+    expect(fails.some((f) => /self/i.test(f) && f.includes('agent:a'))).toBe(true);
+  });
+
+  it('refs 依赖图有环 → FAIL（列出环路径）', () => {
+    const root = tempRoot();
+    putFile(root, 'agents/a/agent.json', '{}');
+    putFile(root, 'agents/b/agent.json', '{}');
+    const fails = checkRegistryRefs(
+      {
+        'agent:a': { kind: 'agent', truth_files: ['agents/a/agent.json'], refs: ['agent:b'] },
+        'agent:b': { kind: 'agent', truth_files: ['agents/b/agent.json'], refs: ['agent:a'] },
+      },
+      root
+    );
+    const cycleFails = fails.filter((f) => /cycle/i.test(f));
+    expect(cycleFails).toHaveLength(1);
+    expect(cycleFails[0]).toContain('agent:a');
+    expect(cycleFails[0]).toContain('agent:b');
+    expect(cycleFails[0]).toContain('->');
   });
 });

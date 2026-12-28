@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { wrappedFiles } from '@forge/collectors';
+import { checkRegistryRefs, wrappedFiles, type RegistryRefEntry } from '@forge/collectors';
 import type { Asset } from '@forge/schema';
 import { exportWrapped } from './wrapped-export.js';
 
@@ -275,7 +275,112 @@ describe('exportWrapped', () => {
       truth_files: ['skills/review/SKILL.md', 'skills/review/skill.json'],
       platforms: ['multica', 'claude-code'],
     });
-    // 包装文件仍按 store 内容写出
-    expect(readFileSync(join(assetsRoot, 'agents/atlas/agent.md'), 'utf8')).toBe('hello');
+    // 冲突资产的文件写入全部跳过（仅非冲突资产落盘）
+    expect(report.written).toEqual(['skills/review/SKILL.md', 'skills/review/skill.json']);
+    expect(existsSync(join(assetsRoot, 'agents/atlas/agent.md'))).toBe(false);
+  });
+
+  it('conflict skips all file writes for that asset and leaves existing files untouched', async () => {
+    const { storeDir, assetsRoot, registryPath } = setup();
+    mkdirSync(join(assetsRoot, 'agents', 'atlas'), { recursive: true });
+    writeFileSync(join(assetsRoot, 'agents', 'atlas', 'agent.md'), 'legacy md');
+    writeFileSync(join(assetsRoot, 'agents', 'atlas', 'agent.json'), 'legacy json');
+    const existingEntry = {
+      kind: 'agent',
+      name: 'Legacy Atlas',
+      truth_files: ['agents/legacy/agent.md'],
+    };
+    writeFileSync(registryPath, JSON.stringify({ entries: { 'agent:atlas': existingEntry } }, null, 2) + '\n');
+    putRecord(storeDir, 'agent_atlas-11111111.json', makeAsset('agent:atlas', 'agent', {
+      instructions: 'hello',
+      registry: { declared: true },
+    }));
+
+    const report = await exportWrapped({ storeDir, assetsRoot, registryPath });
+
+    expect(report.conflicts).toEqual(['agent:atlas']);
+    expect(report.written).toEqual([]);
+    expect(report.unchanged).toEqual([]);
+    expect(readFileSync(join(assetsRoot, 'agents', 'atlas', 'agent.md'), 'utf8')).toBe('legacy md');
+    expect(readFileSync(join(assetsRoot, 'agents', 'atlas', 'agent.json'), 'utf8')).toBe('legacy json');
+    expect((readJson(registryPath) as { entries: Record<string, unknown> }).entries['agent:atlas']).toEqual(existingEntry);
+  });
+
+  it('derives sorted unique entry refs via refsOfAsset and passes checkRegistryRefs after export', async () => {
+    const { storeDir, assetsRoot, registryPath } = setup();
+    writeFileSync(registryPath, JSON.stringify({ entries: {} }, null, 2) + '\n');
+    putRecord(storeDir, 'agent_atlas-11111111.json', makeAsset('agent:atlas', 'agent', {
+      instructions: '# Atlas',
+      skills: [{ ref: 'skill:review' }, { ref: 'skill:review' }],
+      mcp: { blender: { ref: 'mcp-endpoint:blender' } },
+      registry: { declared: true },
+    }));
+    putRecord(storeDir, 'skill_review-22222222.json', makeAsset('skill:review', 'skill', {
+      content: '# Review',
+      registry: { declared: true },
+    }));
+    putRecord(storeDir, 'mcp_blender-33333333.json', makeAsset('mcp-endpoint:blender', 'mcp-endpoint', {
+      transport: 'stdio',
+      command: 'npx',
+      args: ['blender-mcp'],
+      registry: { declared: true },
+    }));
+
+    const report = await exportWrapped({ storeDir, assetsRoot, registryPath });
+
+    expect(report.conflicts).toEqual([]);
+    const reg = readJson(registryPath) as { entries: Record<string, RegistryRefEntry> };
+    expect(reg.entries['agent:atlas'].refs).toEqual(['mcp-endpoint:blender', 'skill:review']);
+    expect(reg.entries['skill:review']).not.toHaveProperty('refs');
+    expect(checkRegistryRefs(reg.entries, assetsRoot)).toEqual([]);
+  });
+
+  it('does not export pool-scoped mcp-endpoint assets (observe-only)', async () => {
+    const { storeDir, assetsRoot, registryPath } = setup();
+    writeFileSync(registryPath, JSON.stringify({ entries: {} }, null, 2) + '\n');
+    putRecord(storeDir, 'mcp_pool-11111111.json', makeAsset('mcp-endpoint:multica-pool-shared', 'mcp-endpoint', {
+      transport: 'http',
+      scope: 'pool',
+      registry: { declared: true },
+    }));
+
+    const report = await exportWrapped({ storeDir, assetsRoot, registryPath });
+
+    expect(report.written).toEqual([]);
+    expect(report.entriesAdded).toEqual([]);
+    expect(report.conflicts).toEqual([]);
+    expect(existsSync(join(assetsRoot, 'endpoints', 'multica-pool-shared'))).toBe(false);
+  });
+
+  it('skips file-form skill sources (claude-global / claude-projects) and exports platform-object multica skill', async () => {
+    const { storeDir, assetsRoot, registryPath } = setup();
+    writeFileSync(registryPath, JSON.stringify({ entries: {} }, null, 2) + '\n');
+    const claudeSkill = makeAsset('skill:user-learned', 'skill', {
+      content: '# file-form skill',
+      registry: { declared: true },
+    }, { name: 'user-learned', source: { collector: 'claude-global', path: '/home/x/.claude/skills/user-learned/SKILL.md' } });
+    const projectSkill = makeAsset('skill:project-demo', 'skill', {
+      content: '# project file-form skill',
+      registry: { declared: true },
+    }, { name: 'project-demo', source: { collector: 'claude-projects', path: '/proj/.claude/skills/demo/SKILL.md' } });
+    const multicaSkill = makeAsset('skill:multica-review', 'skill', {
+      content: '# multica skill',
+      registry: { declared: true },
+    }, { name: 'multica-review', source: { collector: 'multica', path: 'multica://skills/abc' } });
+    putRecord(storeDir, 'skill_user-learned-11111111.json', claudeSkill);
+    putRecord(storeDir, 'skill_project-demo-22222222.json', projectSkill);
+    putRecord(storeDir, 'skill_multica-review-33333333.json', multicaSkill);
+
+    const report = await exportWrapped({ storeDir, assetsRoot, registryPath });
+
+    expect(report.written).toEqual(['skills/multica-review/SKILL.md', 'skills/multica-review/skill.json']);
+    expect(report.entriesAdded).toEqual(['skill:multica-review']);
+    expect(report.conflicts).toEqual([]);
+    expect(existsSync(join(assetsRoot, 'skills', 'user-learned'))).toBe(false);
+    expect(existsSync(join(assetsRoot, 'skills', 'project-demo'))).toBe(false);
+    const reg = readJson(registryPath) as { entries: Record<string, unknown> };
+    expect(reg.entries['skill:user-learned']).toBeUndefined();
+    expect(reg.entries['skill:project-demo']).toBeUndefined();
+    expect(reg.entries['skill:multica-review']).toBeDefined();
   });
 });

@@ -88,27 +88,27 @@ export function ChannelPanelView({ verify, driftItems, onAskMerge, fileHref = de
               <Badge tone="warn">过期 {verify.stale!.length}</Badge> {verify.stale!.join('、')}
             </div>
           )}
-          {driftItems.map((item) => (
-            <div key={item.key} className="row" style={{ gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
-              <span className="mono">{item.name}</span>
-              {item.detail && <span className="dim" style={{ fontSize: 'var(--fs-l1)' }}>{item.detail}</span>}
-              <MergeButton item={item} onAskMerge={onAskMerge} />
+        </>
+      )}
+      {driftItems.map((item) => (
+        <div key={item.key} className="row" style={{ gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+          <span className="mono">{item.name}</span>
+          {item.detail && <span className="dim" style={{ fontSize: 'var(--fs-l1)' }}>{item.detail}</span>}
+          <MergeButton item={item} onAskMerge={onAskMerge} />
+        </div>
+      ))}
+      {pointed.length > 0 && (
+        <div style={{ marginTop: 6, fontSize: 'var(--fs-label)' }}>
+          {pointed.map(([label, path]) => (
+            <div key={label} className="row" style={{ gap: 6, alignItems: 'center' }}>
+              <span className="dim">{label}</span>
+              <span className="mono">{path}</span>
+              {label.startsWith('落点') && (
+                <a href={fileHref(path)} title="跳转文件切片（观测）">文件切片</a>
+              )}
             </div>
           ))}
-          {pointed.length > 0 && (
-            <div style={{ marginTop: 6, fontSize: 'var(--fs-label)' }}>
-              {pointed.map(([label, path]) => (
-                <div key={label} className="row" style={{ gap: 6, alignItems: 'center' }}>
-                  <span className="dim">{label}</span>
-                  <span className="mono">{path}</span>
-                  {label.startsWith('落点') && (
-                    <a href={fileHref(path)} title="跳转文件切片（观测）">文件切片</a>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </>
+        </div>
       )}
       <div className="dim" style={{ fontSize: 'var(--fs-label)', marginTop: 6 }}>
         ADR-0011：自建面 = 清单 + 安装器；宿主文件永不真源，只观测。

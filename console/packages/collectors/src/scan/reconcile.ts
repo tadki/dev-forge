@@ -1,4 +1,3 @@
-import { existsSync, readdirSync } from 'node:fs';
 import { PLATFORM_IDS, type Asset } from '@forge/schema';
 import { AssetTree, PROJECTION_PREFIX, treeDirName } from '@forge/versioning';
 import type { RegistryEntry } from '../store/overlay.js';
@@ -378,20 +377,15 @@ function buildHookRegistrationDriftItems(state: { assets: Asset[] }): ReconcileI
   });
 }
 
-/** 跨投影对账的候选树键：registry entry / 采集资产 / 版本树目录（按树目录去重） */
+/** 跨投影对账的候选树键：仅 registry entry 与 state.assets 的 id（按树目录去重）；
+ *  不从树目录反推伪 id——孤儿树不参与比对，避免产出伪 content-drift */
 function crossProjectionCandidates(
   state: { assets: Asset[] },
-  entries: RegistryEntry[],
-  versioningRoot: string
+  entries: RegistryEntry[]
 ): string[] {
   const byDir = new Map<string, string>();
   for (const e of entries) byDir.set(treeDirName(e.id), e.id);
   for (const a of state.assets) if (!byDir.has(treeDirName(a.id))) byDir.set(treeDirName(a.id), a.id);
-  const dirs = existsSync(versioningRoot) ? readdirSync(versioningRoot) : [];
-  for (const dir of dirs) {
-    if (!dir.endsWith('.git') || byDir.has(dir)) continue;
-    byDir.set(dir, dir.slice(0, -4));
-  }
   return [...byDir.values()];
 }
 
@@ -419,7 +413,7 @@ function buildCrossProjectionDriftItems(
 ): ReconcileItem[] {
   const items: ReconcileItem[] = [];
   const deps = { treeRoot: versioningRoot };
-  for (const key of crossProjectionCandidates(state, entries, versioningRoot)) {
+  for (const key of crossProjectionCandidates(state, entries)) {
     if (!AssetTree.exists(key, deps)) continue;
     const tree = AssetTree.open(key, deps);
     const branches = tree

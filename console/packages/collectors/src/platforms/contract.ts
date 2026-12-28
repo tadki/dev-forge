@@ -206,7 +206,7 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
           how: 'file',
           collector: 'claude-global',
           paths: ['~/.claude/settings.json'],
-          note: 'settings.json hooks 挂载点实测（claude-global 直接声明）；dev-forge 注册清单工件经 registry.d devforge-hook-registrations 盖章——同 kind 混合',
+          note: 'settings.json hooks 挂载点实测（claude-global 直接声明；类3 观察，不入真源）',
         },
         read: { how: 'file' },
         write: { type: 'file-write' },

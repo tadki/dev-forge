@@ -15,12 +15,10 @@ export const TRUTH_KINDS: readonly AssetKind[] = [
   'agent',
   'hook-rule',
   'hook-script',
-  'hook-registration',
   'service',
   'adapter',
   'patch',
   'mcp-endpoint',
-  'env',
   'project',
   'custom',
   'autopilot-script',
@@ -89,8 +87,9 @@ function contentView(asset: Asset): Record<string, unknown> {
       // 补丁脚本正文 + 应用基线；appliedAt 随重贴变化不进指纹
       return { sha256: asset.source.sha256, ...pick(p, ['content', 'state']) };
     case 'mcp-endpoint':
-      // 脱敏后的连接定义（url/command/args 均为确定性掩码，不含密钥原文）
-      return pick(p, ['transport', 'command', 'args', 'url']);
+      // 脱敏后的连接定义（url/command/args 均为确定性掩码，不含密钥原文）；
+      // scope/perAgent/config（config 已由 collector redact）纳入内容视图，canon 保证确定性序列化
+      return pick(p, ['transport', 'command', 'args', 'url', 'scope', 'perAgent', 'config']);
     case 'env':
       // 脱敏键值集 + 键数：增删键即漂移
       return pick(p, ['values', 'count']);

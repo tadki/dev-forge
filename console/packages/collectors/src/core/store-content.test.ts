@@ -236,45 +236,131 @@ describe('wrappedFiles：json 成员与 contentFingerprint 锁步', () => {
     expect(contentFingerprint(contentChanged)).not.toBe(contentFingerprint(fixtures));
   });
 
-  it('mcp-endpoint：json === canon(contentView)；非内容字段不漂移，连接定义变化漂移', () => {
+  it('mcp-endpoint：json === canon(contentView)；scope/perAgent/脱敏 config 纳入，非内容字段不漂移，连接定义变化漂移', () => {
     const fixtures = mk('mcp-endpoint', {
-      transport: 'http',
+      transport: 'stdio',
       command: 'cmd',
       args: ['--a'],
       url: 'https://example.test/mcp',
+      scope: 'agent-private',
+      perAgent: true,
+      config: {
+        type: 'http',
+        url: 'https://example.test/mcp',
+        headers: { Authorization: '«redacted»' },
+        args: ['-y', 'pkg'],
+      },
       name: 'pool-a',
       lastCheckedAt: '2026-01-01',
     });
     const volatileChanged = mk('mcp-endpoint', {
-      transport: 'http',
+      transport: 'stdio',
       command: 'cmd',
       args: ['--a'],
       url: 'https://example.test/mcp',
+      scope: 'agent-private',
+      perAgent: true,
+      config: {
+        type: 'http',
+        url: 'https://example.test/mcp',
+        headers: { Authorization: '«redacted»' },
+        args: ['-y', 'pkg'],
+      },
       name: 'pool-b',
       lastCheckedAt: '2026-02-01',
       enabled: false,
     });
+    const reorderedConfig = mk('mcp-endpoint', {
+      transport: 'stdio',
+      command: 'cmd',
+      args: ['--a'],
+      url: 'https://example.test/mcp',
+      scope: 'agent-private',
+      perAgent: true,
+      config: {
+        args: ['-y', 'pkg'],
+        headers: { Authorization: '«redacted»' },
+        url: 'https://example.test/mcp',
+        type: 'http',
+      },
+      name: 'pool-a',
+      lastCheckedAt: '2026-01-01',
+    });
     const contentChanged = mk('mcp-endpoint', {
-      transport: 'http',
+      transport: 'stdio',
       command: 'cmd',
       args: ['--a'],
       url: 'https://example.test/other',
+      scope: 'agent-private',
+      perAgent: true,
+      config: {
+        type: 'http',
+        url: 'https://example.test/mcp',
+        headers: { Authorization: '«redacted»' },
+        args: ['-y', 'pkg'],
+      },
+      name: 'pool-a',
+      lastCheckedAt: '2026-01-01',
+    });
+    const configChanged = mk('mcp-endpoint', {
+      transport: 'stdio',
+      command: 'cmd',
+      args: ['--a'],
+      url: 'https://example.test/mcp',
+      scope: 'agent-private',
+      perAgent: true,
+      config: {
+        type: 'http',
+        url: 'https://example.test/mcp',
+        headers: { Authorization: '«rotated»' },
+        args: ['-y', 'pkg'],
+      },
+      name: 'pool-a',
+      lastCheckedAt: '2026-01-01',
+    });
+    const scopeChanged = mk('mcp-endpoint', {
+      transport: 'stdio',
+      command: 'cmd',
+      args: ['--a'],
+      url: 'https://example.test/mcp',
+      scope: 'claude-file',
+      perAgent: true,
+      config: {
+        headers: { Authorization: '«redacted»' },
+        type: 'http',
+        url: 'https://example.test/mcp',
+        args: ['-y', 'pkg'],
+      },
       name: 'pool-a',
       lastCheckedAt: '2026-01-01',
     });
 
     const expected = canonical({
-      transport: 'http',
+      transport: 'stdio',
       command: 'cmd',
       args: ['--a'],
       url: 'https://example.test/mcp',
+      scope: 'agent-private',
+      perAgent: true,
+      config: {
+        type: 'http',
+        url: 'https://example.test/mcp',
+        headers: { Authorization: '«redacted»' },
+        args: ['-y', 'pkg'],
+      },
     });
     expect(jsonMember(fixtures, 'endpoint.json')).toBe(expected);
+    expect(jsonMember(reorderedConfig, 'endpoint.json')).toBe(expected);
+    expect(contentFingerprint(reorderedConfig)).toBe(contentFingerprint(fixtures));
 
     expect(jsonMember(volatileChanged, 'endpoint.json')).toBe(jsonMember(fixtures, 'endpoint.json'));
     expect(contentFingerprint(volatileChanged)).toBe(contentFingerprint(fixtures));
 
     expect(jsonMember(contentChanged, 'endpoint.json')).not.toBe(jsonMember(fixtures, 'endpoint.json'));
     expect(contentFingerprint(contentChanged)).not.toBe(contentFingerprint(fixtures));
+    expect(jsonMember(configChanged, 'endpoint.json')).not.toBe(jsonMember(fixtures, 'endpoint.json'));
+    expect(contentFingerprint(configChanged)).not.toBe(contentFingerprint(fixtures));
+    expect(jsonMember(scopeChanged, 'endpoint.json')).not.toBe(jsonMember(fixtures, 'endpoint.json'));
+    expect(contentFingerprint(scopeChanged)).not.toBe(contentFingerprint(fixtures));
   });
 });

@@ -404,10 +404,25 @@ describe('资产引用节点与包装文件 schema（ADR-0013 / ADR-0008）', ()
       expect(wrappedEndpointSchema.safeParse({ transport: 'sse' }).success).toBe(true);
     });
 
+    it('接受 scope/perAgent/config 槽位（ADR-0012 类2 包装内容）', () => {
+      expect(
+        wrappedEndpointSchema.safeParse({
+          transport: 'stdio',
+          scope: 'agent-private',
+          perAgent: true,
+          config: { type: 'http', url: 'https://example.test/mcp', headers: { Authorization: '«redacted»' } },
+        }).success
+      ).toBe(true);
+      expect(wrappedEndpointSchema.safeParse({ scope: 'pool' }).success).toBe(true);
+    });
+
     it('类型错误被拒', () => {
       expect(wrappedEndpointSchema.safeParse({ transport: 1 }).success).toBe(false);
       expect(wrappedEndpointSchema.safeParse({ args: 'nope' }).success).toBe(false);
       expect(wrappedEndpointSchema.safeParse({ url: false }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ scope: 'other' }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ perAgent: 'yes' }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ config: 'nope' }).success).toBe(false);
     });
   });
 

@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { kindFileShape, wrappedFiles } from '@forge/collectors';
+import { kindFileShape, refsOfAsset, wrappedFiles } from '@forge/collectors';
 import type { Asset } from '@forge/schema';
 
 export interface WrappedExportReport {
@@ -31,6 +31,16 @@ const KIND_DIRS: Record<string, string> = {
   'mcp-endpoint': 'endpoints',
 };
 
+/**
+ * ADR-0012 类2 边界（按生产形态归类）：包装只收「平台对象形态」的资产；
+ * 文件形态来源（CC 自有文件域 claude-global / claude-projects）的产物属类 1 文件组合，
+ * 不得重复包装成类 2 真源（如 CC 侧 skill 仅 multica 副本才是类 2）。
+ * 单一判定点：新增双形态 kind 在此扩展。
+ * mcp-endpoint 的 claude-file 脱敏视图按 ADR-0012 决策 2/3 仍属类 2（例外白名单）。
+ */
+const FILE_FORM_COLLECTORS: ReadonlySet<string> = new Set(['claude-global', 'claude-projects']);
+const CLASS2_FILE_FORM_KINDS: ReadonlySet<string> = new Set(['mcp-endpoint']);
+
 interface WrappedTarget {
   /** posix 风格相对 assetsRoot 的路径 */
   relPath: string;
@@ -41,6 +51,10 @@ function isExportable(asset: Asset): boolean {
   const registry = (asset.payload as { registry?: { declared?: boolean } }).registry;
   if (registry?.declared !== true) return false;
   if (kindFileShape(asset.kind) === null) return false;
+  // 池子 endpoint 只观测不可真源（ADR-0012 决策 3/5）
+  if ((asset.payload as { scope?: unknown }).scope === 'pool') return false;
+  // 文件形态来源（CC 文件域）不包装成类 2 真源（ADR-0012）
+  if (FILE_FORM_COLLECTORS.has(asset.source.collector) && !CLASS2_FILE_FORM_KINDS.has(asset.kind)) return false;
   const prefix = `${asset.kind}:`;
   if (!asset.id.startsWith(prefix)) return false;
   if (!KIND_DIRS[asset.kind]) return false;
@@ -91,11 +105,13 @@ async function writeTarget(
 }
 
 function buildEntry(asset: Asset, targets: WrappedTarget[]): Record<string, unknown> {
+  const refs = [...new Set(refsOfAsset(asset).map((r) => r.ref))].sort();
   return {
     kind: asset.kind,
     name: asset.name,
     truth_files: targets.map((t) => t.relPath),
     ...(asset.platforms && asset.platforms.length > 0 ? { platforms: asset.platforms } : {}),
+    ...(refs.length > 0 ? { refs } : {}),
   };
 }
 
@@ -110,23 +126,12 @@ async function loadRegistry(registryPath: string): Promise<RegistryFile> {
   return { ...raw, entries: raw.entries ?? {} };
 }
 
-function applyEntry(
-  registry: RegistryFile,
-  asset: Asset,
-  entry: Record<string, unknown>,
-  report: WrappedExportReport
-): RegistryFile {
+type EntryStatus = 'missing' | 'same' | 'conflict';
+
+function entryStatus(registry: RegistryFile, asset: Asset, entry: Record<string, unknown>): EntryStatus {
   const existing = registry.entries[asset.id];
-  if (existing === undefined) {
-    report.entriesAdded.push(asset.id);
-    return { ...registry, entries: { ...registry.entries, [asset.id]: entry } };
-  }
-  if (isDeepStrictEqual(existing, entry)) {
-    report.entriesSkipped.push(asset.id);
-  } else {
-    report.conflicts.push(asset.id);
-  }
-  return registry;
+  if (existing === undefined) return 'missing';
+  return isDeepStrictEqual(existing, entry) ? 'same' : 'conflict';
 }
 
 /** 导出已声明的包装型资产：写包装文件 + 补 registry entry（幂等；dryRun 零写入） */
@@ -144,8 +149,20 @@ export async function exportWrapped(opts: ExportWrappedOpts): Promise<WrappedExp
 
   for (const asset of assets) {
     const targets = wrappedTargets(asset);
+    const entry = buildEntry(asset, targets);
+    const status = entryStatus(registry, asset, entry);
+    if (status === 'conflict') {
+      // 冲突资产不写任何文件、不加 entry，只记 conflicts 供人工裁决
+      report.conflicts.push(asset.id);
+      continue;
+    }
+    if (status === 'missing') {
+      report.entriesAdded.push(asset.id);
+      registry = { ...registry, entries: { ...registry.entries, [asset.id]: entry } };
+    } else {
+      report.entriesSkipped.push(asset.id);
+    }
     for (const target of targets) await writeTarget(opts.assetsRoot, target, dryRun, report);
-    registry = applyEntry(registry, asset, buildEntry(asset, targets), report);
   }
 
   if (report.entriesAdded.length > 0 && !dryRun) {

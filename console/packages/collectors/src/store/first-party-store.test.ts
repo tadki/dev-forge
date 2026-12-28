@@ -58,6 +58,20 @@ describe('first-party store（真源：create-only）', () => {
     expect((await readdir(sub)).filter((f) => f.endsWith('.json'))).toHaveLength(1);
   });
 
+  it('env 与 hook-registration 声明资产不入真源库（ADR-0011/0012 硬边界）', async () => {
+    const sub = join(dir, 'non-truth-kinds');
+    const env = mkAsset('env:user-settings', { kind: 'env' });
+    const hookReg = mkAsset('hook-registration:devforge_Stop-0-0', { kind: 'hook-registration' });
+    const skill = mkAsset('skill:kept');
+    const r = await syncFirstPartyStore([env, hookReg, skill], sub);
+    expect(r.written).toBe(1);
+    const loaded = await loadFirstPartyStore(sub);
+    expect(loaded.records.has('env:user-settings')).toBe(false);
+    expect(loaded.records.has('hook-registration:devforge_Stop-0-0')).toBe(false);
+    expect(loaded.records.has('skill:kept')).toBe(true);
+    expect((await readdir(sub)).filter((f) => f.endsWith('.json'))).toHaveLength(1);
+  });
+
   it('v1 记录迁移为 v4（按库内副本重算指纹），不报漂移', async () => {
     const sub = join(dir, 'migrate');
     const a = mkAsset('skill:old', { content: '现产' });
