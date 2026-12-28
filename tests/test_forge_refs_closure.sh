@@ -37,14 +37,18 @@ fi
 SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 
-# 1) 真实仓闸口（registry + assets 应 PASS）
-node "$CLI" --registry "$REPO_ROOT/forge-registry.json" --assets-root "$REPO_ROOT/assets" >"$SCRATCH/real.txt" 2>&1
-if [ $? -ne 0 ]; then
-  echo "FAIL: refs 闭包闸口未过（真实仓）"
-  cat "$SCRATCH/real.txt"
-  fail=1
+# 1) 真实仓闸口（assets/ 是 gitignore 嵌套资产仓，CI checkout 无此目录 → 显式 SKIP；本地有则强制）
+if [ -d "$REPO_ROOT/assets" ]; then
+  node "$CLI" --registry "$REPO_ROOT/forge-registry.json" --assets-root "$REPO_ROOT/assets" >"$SCRATCH/real.txt" 2>&1
+  if [ $? -ne 0 ]; then
+    echo "FAIL: refs 闭包闸口未过（真实仓）"
+    cat "$SCRATCH/real.txt"
+    fail=1
+  else
+    echo "PASS: refs 闭包闸口（真实仓）"
+  fi
 else
-  echo "PASS: refs 闭包闸口（真实仓）"
+  echo "SKIP: assets/ 未检出（嵌套资产仓不在本仓 checkout）——真实仓闸口跳过，负样本照跑"
 fi
 
 make_fixture() {

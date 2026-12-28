@@ -7,14 +7,18 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0
 
-# 1) 真实仓闸口
-python3 "$REPO_ROOT/tests/registry_closure_check.py" \
-  "$REPO_ROOT/forge-registry.json" "$REPO_ROOT/assets" >/dev/null 2>&1
-if [ $? -ne 0 ]; then
-  echo "FAIL: forge-registry 闭包/成员闸口未过（详见 python3 tests/registry_closure_check.py）"
-  fail=1
+# 1) 真实仓闸口（assets/ 是 gitignore 嵌套资产仓，CI checkout 无此目录 → 显式 SKIP；本地有则强制）
+if [ -d "$REPO_ROOT/assets" ]; then
+  python3 "$REPO_ROOT/tests/registry_closure_check.py" \
+    "$REPO_ROOT/forge-registry.json" "$REPO_ROOT/assets" >/dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    echo "FAIL: forge-registry 闭包/成员闸口未过（详见 python3 tests/registry_closure_check.py）"
+    fail=1
+  else
+    echo "PASS: forge-registry 闭包/成员闸口（真实仓）"
+  fi
 else
-  echo "PASS: forge-registry 闭包/成员闸口（真实仓）"
+  echo "SKIP: assets/ 未检出（嵌套资产仓不在本仓 checkout）——真实仓闸口跳过，负样本照跑"
 fi
 
 # 2) 负样本：闭包缺口必须被抓到（合成 registry + 合成 assets，scratch 内）
