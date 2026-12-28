@@ -49,7 +49,8 @@ export { syncFirstPartyStore, loadFirstPartyStore, writeStoreRecord, storeFileNa
 export { loadProjectionLinks, saveProjectionLinks, upsertLink, markLinkLost, reconcileProjectionLinks } from './store/projection-links.js';
 export type { ProjectionLink, LinksFile } from './store/projection-links.js';
 export type { StoreSyncResult, StoreRecord, LoadedStore } from './store/first-party-store.js';
-export { contentFingerprint, isTruthKind, TRUTH_KINDS } from './core/store-content.js';
+export { contentFingerprint, isTruthKind, TRUTH_KINDS, kindFileShape, wrappedFiles } from './core/store-content.js';
+export type { KindFileShape } from './core/store-content.js';
 export { splitDiff } from './core/split-diff.js';
 export type { SplitRow } from './core/split-diff.js';
 export { loadPlatforms, resolvePlatform, resolveWriteChannel, buildPlatformsView, DEFAULT_PLATFORMS } from './platforms/contract.js';
