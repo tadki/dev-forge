@@ -86,10 +86,51 @@ describe('平台适配层（platforms.d）', () => {
     expect(resolveWriteChannel(noId, platforms)?.write.type).toBe('none');
     const ap = mkAsset('autopilot-registration:multica-z', 'multica://autopilots/z', 'autopilot-registration', {}, ['multica']);
     expect(resolveWriteChannel(ap, platforms)?.write).toMatchObject({ type: 'none' });
+    const apWithId = mkAsset('autopilot-registration:multica-y', 'multica://autopilots/y', 'autopilot-registration', { platformId: 'ap-1' }, ['multica']);
+    expect(resolveWriteChannel(apWithId, platforms)).toMatchObject({
+      platformId: 'ap-1',
+      write: { type: 'command', cmd: ['multica', 'autopilot', 'update', '{platformId}', '--description', '{content}'] },
+    });
     const file = mkAsset('instruction:l', '/home/x/CLAUDE.md', 'instruction', {}, ['claude-code']);
     expect(resolveWriteChannel(file, platforms)?.write.type).toBe('file-write');
     // 投影 kind 已退役：platforms.d 契约中不再有 deployment 条目
     expect(resolveWriteChannel(mkAsset('skill:u', '/x', 'skill'), platforms)).toBeUndefined();
+  });
+
+  it('resolveWriteChannel：scopeField 命中 writeByScope 分流；缺省/未知 scope 落回默认 write', () => {
+    const defs: PlatformDef[] = [
+      {
+        id: 'scoped',
+        kinds: {
+          'mcp-endpoint': {
+            discovery: { mode: 'scan', how: 'cli', cmd: ['t', 'list'], note: '清单即归属' },
+            write: { type: 'none', advice: 'default-advice' },
+            scopeField: 'scope',
+            writeByScope: {
+              pool: { type: 'none', advice: 'pool-advice' },
+              private: { type: 'command', cmd: ['t', 'endpoint', 'set', '{platformId}', '{content}'], platformIdFrom: 'self' },
+            },
+          },
+        },
+      },
+    ];
+    const mk = (payload: Record<string, unknown>) => mkAsset('mcp-endpoint:e', 't://e', 'mcp-endpoint', payload, ['scoped']);
+    expect(resolveWriteChannel(mk({ scope: 'pool' }), defs)?.write).toEqual({ type: 'none', advice: 'pool-advice' });
+    expect(resolveWriteChannel(mk({ scope: 'private', platformId: 'p1' }), defs)?.write).toMatchObject({ type: 'command' });
+    expect(resolveWriteChannel(mk({ scope: 'private', platformId: 'p1' }), defs)?.platformId).toBe('p1');
+    // scope 缺省 / 未知值 / 非字符串 → 默认 write
+    expect(resolveWriteChannel(mk({}), defs)?.write).toEqual({ type: 'none', advice: 'default-advice' });
+    expect(resolveWriteChannel(mk({ scope: 'unknown' }), defs)?.write).toEqual({ type: 'none', advice: 'default-advice' });
+    expect(resolveWriteChannel(mk({ scope: 42 }), defs)?.write).toEqual({ type: 'none', advice: 'default-advice' });
+    // 真实声明：multica/claude-code 的 mcp-endpoint 三 scope 各自 advice，默认保持原值
+    for (const platform of ['multica', 'claude-code']) {
+      const asset = (scope?: string) =>
+        mkAsset('mcp-endpoint:real', 'x://e', 'mcp-endpoint', scope === undefined ? {} : { scope }, [platform]);
+      expect(resolveWriteChannel(asset('pool'), DEFAULT_PLATFORMS)?.write).toMatchObject({ type: 'none', advice: expect.stringContaining('write-only') });
+      expect(resolveWriteChannel(asset('agent-private'), DEFAULT_PLATFORMS)?.write).toMatchObject({ type: 'none', advice: expect.stringContaining('adopt') });
+      expect(resolveWriteChannel(asset('claude-file'), DEFAULT_PLATFORMS)?.write).toMatchObject({ type: 'none', advice: expect.stringContaining('.mcp.json') });
+      expect(resolveWriteChannel(asset(), DEFAULT_PLATFORMS)?.write.type).toBe('none');
+    }
   });
 
   afterAll(async () => {
@@ -131,6 +172,25 @@ describe('platforms.d 结构校验（坏文件出诊断并跳过）', () => {
     expect(platforms[0].kinds?.skill?.discovery).toMatchObject({ mode: 'scan', how: 'cli', files: true });
     expect(platforms[0].kinds?.['hook-rule']?.discovery).toMatchObject({ mode: 'declared', registry: 'devforge-hooks-engine' });
     expect(diagnostics).toHaveLength(8);
+    expect(diagnostics.every((d) => d.message.includes('结构违规'))).toBe(true);
+  });
+
+  it('scopeField/writeByScope 校验：缺 scopeField / 非映射 / 作用域通道形状非法 → 跳过；合法声明通过', async () => {
+    const badDir = join(dir, 'bad-scope');
+    await mkdir(badDir, { recursive: true });
+    const base = 'id: X\nkinds:\n  mcp-endpoint:\n    discovery: { mode: scan, how: file, paths: [x] }\n    write: { type: none, advice: d }\n';
+    await writeFile(join(badDir, 'a.yaml'), `${base.replace('id: X', 'id: bad-no-scopefield')}    writeByScope: { pool: { type: none, advice: p } }\n`);
+    await writeFile(join(badDir, 'b.yaml'), `${base.replace('id: X', 'id: bad-not-map')}    scopeField: scope\n    writeByScope: [pool]\n`);
+    await writeFile(join(badDir, 'c.yaml'), `${base.replace('id: X', 'id: bad-scope-write')}    scopeField: scope\n    writeByScope: { pool: { type: none } }\n`);
+    await writeFile(
+      join(badDir, 'd.yaml'),
+      `${base.replace('id: X', 'id: good-scope')}    scopeField: scope\n    writeByScope:\n      pool: { type: none, advice: p }\n      private: { type: command, cmd: [t, set, "{platformId}"], platformIdFrom: self }\n`
+    );
+    const { platforms, diagnostics } = await loadPlatforms(badDir);
+    expect(platforms.map((p) => p.id)).toEqual(['good-scope']);
+    expect(platforms[0].kinds?.['mcp-endpoint']?.scopeField).toBe('scope');
+    expect(Object.keys(platforms[0].kinds?.['mcp-endpoint']?.writeByScope ?? {}).sort()).toEqual(['pool', 'private']);
+    expect(diagnostics).toHaveLength(3);
     expect(diagnostics.every((d) => d.message.includes('结构违规'))).toBe(true);
   });
 

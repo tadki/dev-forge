@@ -123,6 +123,11 @@ kinds:
       note: '用户级与项目级 MCP 清单（url 脱敏）'
     read: { how: file }
     write: { type: none, advice: '.mcp.json 手工编辑（含密钥字段，采集已脱敏，不做自动物化）' }
+    scopeField: scope
+    writeByScope:
+      pool: { type: none, advice: '工作区 MCP 池子配置 write-only（仅 name/transport/id 可观测），只观测不可物化' }
+      agent-private: { type: none, advice: 'per-agent 私有 MCP endpoint 为脱敏视图，物化禁自动；平台侧修改后请走 adopt 回流' }
+      claude-file: { type: none, advice: '.mcp.json 为脱敏视图，请手工编辑 .mcp.json' }
   env:
     discovery:
       mode: scan

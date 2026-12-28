@@ -76,6 +76,11 @@ export interface PlatformKindDef {
   read?: PlatformRead;
   /** 适用 kind 必填；applicable=false 时禁止 */
   write?: PlatformWrite;
+  /** 通道作用域判别字段（ADR-0012 决策 4，仿 platformBasisField 先例）：payload 中判别作用域的字段名（如 scope）。
+   *  与 writeByScope 配套：payload[scopeField] 命中 writeByScope 键 → 取该作用域写通道，否则落回 write 默认。 */
+  scopeField?: string;
+  /** 按作用域分流的写通道：键为 payload[scopeField] 的取值；仅命中时覆盖 write，缺省/未知作用域用 write */
+  writeByScope?: Record<string, PlatformWrite>;
   /** 附带文件（非本体，如 skill 的 files[]）的以库为准写通道；{filePath} 为技能内相对路径。
    *  file-write 平台无需声明：附带文件路径 = dirname(本体路径)/{filePath}，同一本地写入通道。 */
   fileWrite?: PlatformWrite;
@@ -254,6 +259,12 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
         },
         read: { how: 'file' },
         write: { type: 'none', advice: '.mcp.json 手工编辑（含密钥字段，采集已脱敏，不做自动物化）' },
+        scopeField: 'scope',
+        writeByScope: {
+          pool: { type: 'none', advice: '工作区 MCP 池子配置 write-only（仅 name/transport/id 可观测），只观测不可物化' },
+          'agent-private': { type: 'none', advice: 'per-agent 私有 MCP endpoint 为脱敏视图，物化禁自动；平台侧修改后请走 adopt 回流' },
+          'claude-file': { type: 'none', advice: '.mcp.json 为脱敏视图，请手工编辑 .mcp.json' },
+        },
       },
       env: {
         discovery: {
@@ -331,7 +342,11 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
           note: 'agent instructions 随 agent list 采集（存于 agent 资产 payload）；另采样最新完成任务 workdir 的物化 CLAUDE.md（custom:multica-materialized-instructions，≤4 agent）作对账基准',
         },
         read: { how: 'file', note: '物化 CLAUDE.md 直接读 workdir 文件；agent instructions 在 agent list JSON（api）' },
-        write: { type: 'none', advice: 'multica agent update <AGENT_ID> --instructions "$(cat <资产路径>)"（需指定目标 agent）' },
+        write: {
+          type: 'none',
+          advice:
+            'multica 侧 instruction 按生产形态归为 agent instructions（ADR-0012 类 2 平台对象），写目标须指定 agent：multica agent update <AGENT_ID> --instructions "$(cat <资产路径>)"',
+        },
       },
       'autopilot-registration': {
         discovery: {
@@ -342,7 +357,9 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
           note: '清单 autopilot list，平台清单即平台域，命中即归属',
         },
         read: { how: 'api', cmd: ['multica', 'autopilot', 'trigger-list', '{id}'], note: '触发器逐条 trigger-list（取前 20 个）' },
-        write: { type: 'none', advice: 'multica autopilot 可用 `multica autopilot update` 更新 description 等字段；其余字段请在平台侧修改后重采，或改为「以生产为准」采纳进库' },
+        // 依据 `multica autopilot update --help`：位参为 autopilot id，--description 为可更新文本字段；
+        // 资产 payload.platformId = autopilot id，正文取 payload.description（defaultContentField 归一到 content，executors 解析）
+        write: { type: 'command', cmd: ['multica', 'autopilot', 'update', '{platformId}', '--description', '{content}'], platformIdFrom: 'self' },
       },
       'autopilot-script': {
         discovery: {
@@ -394,6 +411,12 @@ export const DEFAULT_PLATFORMS: PlatformDef[] = [
         },
         read: { how: 'api', cmd: ['multica', 'agent', 'list'], note: 'mcp_config 随 agent list JSON 返回（已脱敏）' },
         write: { type: 'none', advice: 'per-agent MCP 配置含密钥（已脱敏），请在平台侧修改' },
+        scopeField: 'scope',
+        writeByScope: {
+          pool: { type: 'none', advice: '工作区 MCP 池子配置 write-only（仅 name/transport/id 可观测），只观测不可物化' },
+          'agent-private': { type: 'none', advice: 'per-agent 私有 MCP endpoint 为脱敏视图，物化禁自动；平台侧修改后请走 adopt 回流' },
+          'claude-file': { type: 'none', advice: '.mcp.json 为脱敏视图，请手工编辑 .mcp.json' },
+        },
       },
       service: {
         discovery: {
@@ -528,9 +551,16 @@ function platformDefIssue(def: unknown): string | null {
     if (kv.applicable !== undefined) {
       if (kv.applicable !== false) return `kinds.${kind}.applicable 只接受 false（缺省即适用）`;
       if (typeof kv.note !== 'string') return `kinds.${kind}.applicable=false 需要 note 说明缘由`;
-      const body = v as { discovery?: unknown; read?: unknown; write?: unknown; fileWrite?: unknown };
-      if (body.discovery !== undefined || body.read !== undefined || body.write !== undefined || body.fileWrite !== undefined) {
-        return `kinds.${kind}.applicable=false 时不得声明 discovery/read/write/fileWrite`;
+      const body = v as { discovery?: unknown; read?: unknown; write?: unknown; fileWrite?: unknown; scopeField?: unknown; writeByScope?: unknown };
+      if (
+        body.discovery !== undefined ||
+        body.read !== undefined ||
+        body.write !== undefined ||
+        body.fileWrite !== undefined ||
+        body.scopeField !== undefined ||
+        body.writeByScope !== undefined
+      ) {
+        return `kinds.${kind}.applicable=false 时不得声明 discovery/read/write/fileWrite/scopeField/writeByScope`;
       }
       continue;
     }
@@ -549,6 +579,18 @@ function platformDefIssue(def: unknown): string | null {
     };
     const writeIssue = writeShapeIssue(write, 'write');
     if (writeIssue) return writeIssue;
+    const scopeField = (v as { scopeField?: unknown } | null)?.scopeField;
+    const writeByScope = (v as { writeByScope?: unknown } | null)?.writeByScope;
+    if (scopeField !== undefined && !isNonEmptyStr(scopeField)) return `kinds.${kind}.scopeField 必须是非空字符串`;
+    if (writeByScope !== undefined) {
+      if (!isNonEmptyStr(scopeField)) return `kinds.${kind}.writeByScope 需要 scopeField 指明判别字段`;
+      if (!isPlainObject(writeByScope)) return `kinds.${kind}.writeByScope 必须是映射`;
+      for (const [scope, w] of Object.entries(writeByScope)) {
+        if (!isNonEmptyStr(scope)) return `kinds.${kind}.writeByScope 键必须是非空作用域名`;
+        const scopeIssue = writeShapeIssue(w as typeof write, `writeByScope.${scope}`);
+        if (scopeIssue) return scopeIssue;
+      }
+    }
     const fileWrite = (v as { fileWrite?: unknown } | null)?.fileWrite as typeof write;
     if (fileWrite !== undefined) {
       const fileWriteIssue = writeShapeIssue(fileWrite, 'fileWrite');
@@ -610,6 +652,17 @@ export interface ResolvedWrite {
   advice?: string;
 }
 
+/** 按作用域分流写通道：payload[scopeField] 命中 writeByScope → 该作用域通道；否则落回默认 write */
+function resolveScopedWrite(kindDef: PlatformKindDef, payload: unknown): PlatformWrite | undefined {
+  if (kindDef.scopeField && kindDef.writeByScope) {
+    const scope = (payload as Record<string, unknown> | undefined)?.[kindDef.scopeField];
+    if (typeof scope === 'string' && Object.prototype.hasOwnProperty.call(kindDef.writeByScope, scope)) {
+      return kindDef.writeByScope[scope];
+    }
+  }
+  return kindDef.write;
+}
+
 /** 解析「以库为准物化」通道。返回 undefined = 该资产无对应平台 */
 export function resolveWriteChannel(asset: Asset, platforms: PlatformDef[]): ResolvedWrite | undefined {
   const platform = resolvePlatform(asset, platforms);
@@ -621,7 +674,7 @@ export function resolveWriteChannel(asset: Asset, platforms: PlatformDef[]): Res
   if (kindDef.applicable === false || !kindDef.write) {
     return { write: { type: 'none', advice: `平台 ${platform.id} 无 ${asset.kind} 对象（契约声明不适用）` }, platform };
   }
-  const write = kindDef.write;
+  const write = resolveScopedWrite(kindDef, asset.payload)!;
   if (write.type === 'command') {
     const from = write.platformIdFrom ?? 'self';
     let platformId: string | undefined;

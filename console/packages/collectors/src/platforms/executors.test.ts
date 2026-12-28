@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Asset } from '@forge/schema';
-import { clipOutput, rewriteStoreRecord, runCommandWithContent, trashStoreRecord, writeFileWithBackup } from './executors.js';
+import { clipOutput, resolveContent, rewriteStoreRecord, runCommandWithContent, trashStoreRecord, writeFileWithBackup } from './executors.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -67,6 +67,21 @@ describe('runCommandWithContent', () => {
   });
   it('有 {content} 占位而内容为 null → 抛错', async () => {
     await expect(runCommandWithContent(['x', '{content}'], null, { exec: async () => ({ ok: true, stdout: '', stderr: '' }) })).rejects.toThrow('无法解析');
+  });
+});
+
+describe('resolveContent', () => {
+  it('autopilot-registration 的 content 槽位映射到 payload.description；其余 kind 仍读 payload[field]', () => {
+    const ap: Asset = {
+      ...mkAsset('autopilot-registration:multica-abc'),
+      kind: 'autopilot-registration',
+      payload: { platformId: 'ap-1', description: '巡逻描述' },
+    };
+    const state = { assets: [ap] } as unknown as Parameters<typeof resolveContent>[1];
+    expect(resolveContent({ assetId: ap.id, field: 'content' }, state)).toBe('巡逻描述');
+    const skill = mkAsset('skill:s');
+    const state2 = { assets: [skill] } as unknown as Parameters<typeof resolveContent>[1];
+    expect(resolveContent({ assetId: skill.id, field: 'content' }, state2)).toBe('body');
   });
 });
 
