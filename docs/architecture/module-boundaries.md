@@ -23,6 +23,18 @@
 - **两个版本层的边界**：资产版本管理（组合树，人工/仲裁：sync-truth / adopt / replay）与
   文件层（指纹 + 内容级历史，自动：对账呈现漂移 → 裁决）各自独立，互不替代。
 
+### §0.1 资产三分类（ADR-0012，2026-12-28）
+
+按「真源承载 × 生效通道」切分，三类互斥且穷尽：
+
+| 类 | 真源 | 生效通道 | 现行例子 |
+|---|---|---|---|
+| 类 1 · 文件组合资产 | assets 仓真文件 + 组合树 | 文件投影（file-write / forge sync） | autopilot-script、hook-rule/hook-script、adapter |
+| 类 2 · 平台对象资产 | 包装文件（kindFileShape，ADR-0008）+ 组合树 | 适配器通道（读=序列化、写=还原） | agent、autopilot-registration、mcp-endpoint（per-agent/claude-file）、skill（multica 副本） |
+| 类 3 · 段级（通道生效）资产 | 自建面=文件组合（清单+安装器） | 安装器 verify/merge；落点共享宿主文件永不声明、不进树 | hook-registration（settings.json 挂载段）、patch（applier） |
+
+判定规则：真源=自有文件 → 类 1/2（按生产形态）；真源=共享文件中的段 → 类 3；非内容（秘密/运行态/观测/第三方未声明文件）→ 排除。资产引用（内容内引用 + registry refs 闭包）见 [ADR-0013](../adr/0013-asset-references.md)；平台适配框架见 [ADR-0014](../adr/0014-platform-adaptation-framework.md)。
+
 ## §1 模块清单与 owns
 
 | 模块 | owns | 不 owns |
