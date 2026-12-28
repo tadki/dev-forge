@@ -161,6 +161,21 @@ describe('per-kind payload 契约', () => {
       validateCollection({ ...validCollection, assets: [withPayload('agent', { skills: 'not-an-array' })] })
     ).toThrow(/payload\/agent skills/);
   });
+
+  it('agent.mcpAssignments 形状校验（id/name/enabled 必填，transport 可选）', () => {
+    const ok = withPayload('agent', {
+      mcpAssignments: [
+        { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+        { id: 'p2', name: 'beta', enabled: false },
+      ],
+    });
+    expect(assetSchema.safeParse(ok).success).toBe(true);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ id: 'p1', name: 'alpha' }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ id: 'p1', name: 'alpha', enabled: 'yes' }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ name: 'alpha', enabled: true }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ id: 'p1', name: 'alpha', transport: 1, enabled: true }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: 'nope' })).success).toBe(false);
+  });
 });
 
 describe('registry.d 声明契约（元信息层）', () => {
@@ -250,6 +265,10 @@ describe('资产引用节点与包装文件 schema（ADR-0013 / ADR-0008）', ()
       customArgs: ['--verbose'],
       disabledRuntimeSkills: ['old-skill'],
       skills: [{ name: 'code-review', id: 'skill:code-review', description: 'review', enabled: true }],
+      mcpAssignments: [
+        { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+        { id: 'p2', name: 'beta', enabled: false },
+      ],
     };
 
     it('接受完整包装内容', () => {
@@ -288,6 +307,20 @@ describe('资产引用节点与包装文件 schema（ADR-0013 / ADR-0008）', ()
       expect(wrappedAgentSchema.safeParse({ skills: [{ ref: 'bad' }] }).success).toBe(false);
       expect(wrappedAgentSchema.safeParse({ skills: [{}] }).success).toBe(false);
       expect(wrappedAgentSchema.safeParse({ skills: [{ name: 1 }] }).success).toBe(false);
+    });
+
+    it('mcpAssignments 槽位接受合法条目并拒绝非法形状', () => {
+      expect(
+        wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', enabled: true }] }).success
+      ).toBe(true);
+      expect(
+        wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', transport: 'http', enabled: false }] }).success
+      ).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha' }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', enabled: 'yes' }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ name: 'alpha', enabled: true }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', transport: 1, enabled: true }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: 'nope' }).success).toBe(false);
     });
 
     it('类型错误被拒', () => {

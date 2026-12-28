@@ -25,6 +25,30 @@ interface MulticaAgent {
   disabled_runtime_skills?: string[];
 }
 
+/** multica agent instructions 截断口径（单一实现）：超 60k 截断并带标记；采集与对账样本共用 */
+export const INSTRUCTIONS_MAX_CHARS = 60_000;
+export const TRUNCATION_MARK = '…(截断)';
+export function truncateInstructions(text: string): string {
+  return text.length > INSTRUCTIONS_MAX_CHARS
+    ? text.slice(0, INSTRUCTIONS_MAX_CHARS) + '\n' + TRUNCATION_MARK
+    : text;
+}
+
+interface MulticaWorkspaceMcp {
+  id: string;
+  name: string;
+  transport?: string;
+}
+
+interface MulticaAgentMcp {
+  id: string;
+  name: string;
+  transport?: string;
+  enabled?: boolean;
+  /** 旧版 CLI 口径：enabled|disabled；实况输出用布尔 enabled */
+  status?: string;
+}
+
 interface MulticaAutopilot {
   id: string;
   title: string;
@@ -151,6 +175,20 @@ export const multicaCollector: Collector = {
         seenAgentNames.add(a.name.toLowerCase());
         const instructions = a.instructions ?? '';
         const agentId = `agent:${a.name.toLowerCase()}`;
+        const mcpRaw = await multicaJson<MulticaAgentMcp[]>(ctx, ['agent', 'mcp', 'list', a.id], t);
+        let mcpAssignments: Array<{ id: string; name: string; transport?: string; enabled: boolean }> | undefined;
+        if (Array.isArray(mcpRaw)) {
+          mcpAssignments = mcpRaw
+            .map((m) => ({
+              id: m.id,
+              name: m.name,
+              ...(m.transport !== undefined ? { transport: m.transport } : {}),
+              enabled: typeof m.enabled === 'boolean' ? m.enabled : m.status === 'enabled',
+            }))
+            .sort((x, y) => x.name.localeCompare(y.name));
+        } else {
+          diagnostics.push({ level: 'warn', message: `[multica] agent mcp list 不可用（${a.name}）：分配关系未采集` });
+        }
         assets.push(
           asset({
             id: agentId,
@@ -166,13 +204,14 @@ export const multicaCollector: Collector = {
             source: { collector: 'multica', path: 'multica://agents/' + a.id, locator: `$.agents[${a.id}]` },
             payload: {
               description: a.description,
-              instructions: instructions.length > 60_000 ? instructions.slice(0, 60_000) + '\n…(截断)' : instructions,
+              instructions: truncateInstructions(instructions),
               instructionsHash: instructions ? sha256(instructions) : undefined,
               model: a.model,
               thinkingLevel: a.thinking_level,
               skills: a.skills ?? [],
               disabledRuntimeSkills: a.disabled_runtime_skills ?? [],
               mcp: redactObject(a.mcp_config?.mcpServers ?? {}),
+              ...(mcpAssignments ? { mcpAssignments } : {}),
               mcpRedacted: a.mcp_config_redacted,
               customEnvKeyCount: a.custom_env_key_count ?? 0,
               customArgs: a.custom_args ?? [],
@@ -203,7 +242,7 @@ export const multicaCollector: Collector = {
               enforcement: 'enforced',
               platforms: ['multica'],
               source: { collector: 'multica', path: 'multica://agents/' + a.id, locator: `$.mcp_config.mcpServers.${mcpName}` },
-              payload: { transport: 'stdio', config: redactObject(def), perAgent: true },
+              payload: { transport: 'stdio', config: redactObject(def), perAgent: true, scope: 'agent-private' },
               tags: ['mcp', 'multica'],
             })
           );
@@ -211,6 +250,29 @@ export const multicaCollector: Collector = {
       }
     } else {
       diagnostics.push({ level: 'warn', message: 'multica agent list 不可用（daemon 未运行或 CLI 失败）' });
+    }
+
+    // 工作区 MCP 池子（ADR-0012 决策 3）：配置 write-only 不可读，仅观测、不声明、不进库
+    const poolMcp = await multicaJson<MulticaWorkspaceMcp[]>(ctx, ['workspace', 'mcp', 'list'], t);
+    if (Array.isArray(poolMcp)) {
+      for (const m of poolMcp) {
+        assets.push(
+          asset({
+            id: `mcp-endpoint:multica-pool-${m.name}`,
+            kind: 'mcp-endpoint',
+            name: m.name,
+            summary: 'workspace mcp pool · 仅观测',
+            attach: { level: 'platform', ref: 'multica' },
+            enforcement: 'derived',
+            platforms: ['multica'],
+            source: { collector: 'multica', path: `multica://workspace/mcp/${m.id}` },
+            payload: { transport: m.transport, scope: 'pool' },
+            tags: ['mcp', 'multica', 'pool'],
+          })
+        );
+      }
+    } else {
+      diagnostics.push({ level: 'warn', message: 'multica workspace mcp list 不可用（CLI 失败），池子 endpoint 未采集' });
     }
 
     const apResult = await multicaJson<{ autopilots?: MulticaAutopilot[] }>(ctx, ['autopilot', 'list'], t);
@@ -369,7 +431,7 @@ export const multicaCollector: Collector = {
       if (md === null) continue;
       const body = extractAgentInstructions(md);
       // 与 agent.instructions 同口径 60k + 截断标记：对账的 update-agent 动作以样本为权威内容，低限截断会造成平台侧数据丢失
-      materialized.push({ agent: agentName, path: join(workdir, 'CLAUDE.md'), hash: sha256(body), body: body.length > 60_000 ? body.slice(0, 60_000) + '\n…(截断)' : body });
+      materialized.push({ agent: agentName, path: join(workdir, 'CLAUDE.md'), hash: sha256(body), body: truncateInstructions(body) });
     }
     if (materialized.length > 0) {
       assets.push(

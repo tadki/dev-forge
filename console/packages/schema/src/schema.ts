@@ -133,6 +133,14 @@ export type RegistryDeclaration = z.infer<typeof registryEntrySchema>;
  */
 const headingSchema = z.object({ level: z.number(), text: z.string() });
 
+/** multica 池子分配关系（ADR-0012 决策 3）：池子 endpoint 与 agent 的挂接开关，归 agent 内容 */
+const agentMcpAssignmentSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  transport: z.string().optional(),
+  enabled: z.boolean(),
+});
+
 const agentPayload = z.looseObject({
   // CC subagent（claude-projects 从 .claude/agents/*.md 采集）
   subagent: z.boolean().optional(),
@@ -148,6 +156,7 @@ const agentPayload = z.looseObject({
   skills: z.array(z.object({ name: z.string(), id: z.string().optional(), description: z.string().optional(), enabled: z.boolean().optional() })).optional(),
   disabledRuntimeSkills: z.array(z.string()).optional(),
   mcp: z.record(z.string(), z.unknown()).optional(),
+  mcpAssignments: z.array(agentMcpAssignmentSchema).optional(),
   mcpRedacted: z.boolean().optional(),
   customEnvKeyCount: z.number().optional(),
   customArgs: z.array(z.string()).optional(),
@@ -285,6 +294,8 @@ const mcpEndpointPayload = z.looseObject({
   url: z.string().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   perAgent: z.boolean().optional(),
+  /** 端点作用域（ADR-0012 决策 3/5）：通道按 (kind×platform×scope) 判别字段分流 */
+  scope: z.enum(['pool', 'agent-private', 'claude-file']).optional(),
 });
 
 const projectPayload = z.looseObject({
@@ -371,6 +382,7 @@ export const wrappedAgentSchema = z.looseObject({
   model: z.string().optional(),
   thinkingLevel: z.string().optional(),
   mcp: z.record(z.string(), agentMcpEntrySchema).optional(),
+  mcpAssignments: z.array(agentMcpAssignmentSchema).optional(),
   customArgs: z.array(z.string()).optional(),
   disabledRuntimeSkills: z.array(z.string()).optional(),
   skills: z.array(z.union([agentSkillEntrySchema, refNodeSchema])).optional(),

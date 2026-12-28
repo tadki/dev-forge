@@ -134,6 +134,41 @@ describe('wrappedFiles：json 成员与 contentFingerprint 锁步', () => {
     expect(contentFingerprint(contentChanged)).not.toBe(contentFingerprint(fixtures));
   });
 
+  it('agent：mcpAssignments 纳入 contentView，按 name 排序序列化确定；分配变化进指纹', () => {
+    const payload = (assignments: Array<Record<string, unknown>>) => ({
+      instructions: 'i1',
+      skills: [{ name: 'b' }, { name: 'a' }],
+      mcpAssignments: assignments,
+    });
+    const fixtures = mk('agent', payload([
+      { id: 'p2', name: 'zeta', transport: 'http', enabled: false },
+      { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+    ]));
+    const reordered = mk('agent', payload([
+      { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+      { id: 'p2', name: 'zeta', transport: 'http', enabled: false },
+    ]));
+    const toggled = mk('agent', payload([
+      { id: 'p2', name: 'zeta', transport: 'http', enabled: true },
+      { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+    ]));
+
+    const expected = canonical({
+      instructions: 'i1',
+      skills: [{ name: 'a' }, { name: 'b' }],
+      mcpAssignments: [
+        { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+        { id: 'p2', name: 'zeta', transport: 'http', enabled: false },
+      ],
+    });
+    expect(jsonMember(fixtures, 'agent.json')).toBe(expected);
+    expect(jsonMember(reordered, 'agent.json')).toBe(expected);
+    expect(contentFingerprint(reordered)).toBe(contentFingerprint(fixtures));
+
+    expect(jsonMember(toggled, 'agent.json')).not.toBe(expected);
+    expect(contentFingerprint(toggled)).not.toBe(contentFingerprint(fixtures));
+  });
+
   it('skill：json === canon(contentView)；registry/files 顺序变化不漂移，正文变化漂移', () => {
     const fixtures = mk('skill', {
       content: 'c1',

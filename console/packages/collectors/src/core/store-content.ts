@@ -66,8 +66,13 @@ function contentView(asset: Asset): Record<string, unknown> {
     }
     case 'agent': {
       const skills = sortedBy(p.skills as Array<{ name: string }> | undefined, (s) => s.name);
+      const mcpAssignments = sortedBy(p.mcpAssignments as Array<{ name: string }> | undefined, (m) => m.name);
       // 剔除 customEnvKeyCount（计数是投影，env 值不可对账）、instructionsHash、mcpRedacted
-      return { ...pick(p, ['instructions', 'description', 'model', 'thinkingLevel', 'mcp', 'customArgs', 'disabledRuntimeSkills']), ...(skills ? { skills } : {}) };
+      return {
+        ...pick(p, ['instructions', 'description', 'model', 'thinkingLevel', 'mcp', 'customArgs', 'disabledRuntimeSkills']),
+        ...(skills ? { skills } : {}),
+        ...(mcpAssignments ? { mcpAssignments } : {}),
+      };
     }
     case 'hook-rule': {
       const { registry: _r, fileDeclaredScope: _f, ...rest } = p;

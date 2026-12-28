@@ -68,6 +68,10 @@ describe('claude-projects collector（注册制 + harness 声明制）', () => {
 
     expect(r.assets.some((a) => a.id === 'hook-script:project-proj-alpha-guard.sh')).toBe(true);
     expect(r.assets.some((a) => a.id === 'mcp-endpoint:project-proj-alpha-grepai')).toBe(true);
+    expect(r.assets.find((a) => a.id === 'mcp-endpoint:project-proj-alpha-grepai')!.payload).toMatchObject({
+      transport: 'stdio',
+      scope: 'claude-file',
+    });
     // 项目级 env：settings.json 与 settings.local.json 分层各出一条，敏感值脱敏
     const envShared = r.assets.find((a) => a.id === 'env:project-proj-alpha-settings.json');
     expect(envShared).toBeDefined();
