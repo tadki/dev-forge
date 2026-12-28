@@ -35,8 +35,8 @@
 | **写执行原语**（executors.ts） | 备份→写文件、{content} 代入→执行命令、store 重写、白名单校验 | 树操作 |
 | **迁移**（@forge/migrate） | 批量投影规划（create/update/skip 三态）、审计回执与回滚 | 单资产裁决 |
 | **采集 state**（engine / RegistryState） | 每轮采集产物：asset 列表 + 声明盖戳 + reconcile 报告 + 诊断 | 不产生独立判定（reconcile 报告 = 对账模块产出，capture = 版本树钩子） |
-| **控制台**（console/apps/web） | 只读视图（三切片 + 对账列表）；动作按钮发出 confirm 请求 | 不产生判定 |
-| **forge 接口**（CLI/HTTP 信封） | 对外稳定契约（content + fingerprint + provenance；`forge get ref@hash` 读树历史） | 不暴露内部路径 |
+| **控制台**（console/apps/web） | 只读视图（资产页四切片：版本树 / 平台 / 注册表 / 文件 + 对账列表）；动作按钮发出 confirm 请求 | 不产生判定 |
+| **forge 接口**（CLI/HTTP 信封） | 对外稳定契约（content + fingerprint；`forge get ref@hash` 读树历史） | 不暴露内部路径 |
 
 **单一路径规则（禁重复）**：
 
@@ -51,7 +51,7 @@
 内置 14 个（`console/packages/collectors/src/index.ts:17` `builtinCollectors`）+ 外部 `console/collectors.d/`（可执行文件 stdout 输出 `forge-asset/1` 契约 JSON，超时 30s）：
 
 - **平台域**：`multicaCollector`（agent list / skill get --with-content / autopilot list / workdir CLAUDE.md 采样 / runtime list）、`claudeGlobalCollector`（~/.claude 配置域）、`claudeProjectsCollector`（项目注册路径）
-- **自有领地**：`devforge-adapters` / `devforge-autopilots` / `devforge-firelog` / `devforge-hooks` / `devforge-launch` / `devforge-patches` / `devforge-projections`（投影区 + capture 钩子）/ `devforge-shadow`（平台落点影子 + capture 钩子）
+- **自有领地**：`devforge-adapters` / `devforge-autopilots` / `devforge-firelog` / `devforge-hooks` / `devforge-launch` / `devforge-patches` / `devforge-projections`（投影区观测 + 树簿记 capture）/ `devforge-shadow`（平台落点观测，不建树）
 - **系统观测**：`services`（systemd 探针）、`health`（日检报告）、`sessions`（会话总览）
 
 所有采集器输出统一进 `state.assets`；归属由 overlay（`console/packages/collectors/src/store/overlay.ts`，registry.d 盖戳）在采集后判定，采集器不自判归属。
@@ -70,10 +70,10 @@
 |---|---|---|---|
 | `console/packages/server/src/reconcile-action.ts` | `.forge-bak-<ts>`（:75，store 写另 :96） | `runFileWrite` / `runCommand` / `runStoreWrite` / `runStoreDelete`（:62-137） | 对账动作统一入口；**`writeStoreRecord` :102** |
 | `console/packages/server/src/asset-content-action.ts` | `.forge-bak-<ts>`（:293） | 自己 exec + writeFile（:300-330 区间） | 技能编辑保存；**`writeStoreRecord` :322** |
-| `console/packages/server/src/intake-action.ts` | `.forge-bak-<stamp>`（:104） | 追加 registry + 读回校验 + 失败回滚（:110-125） | 收编声明落盘 |
+| `console/packages/server/src/declare-action.ts` | `.forge-bak-<stamp>` | 追加 registry + 读回校验 + 失败回滚 | 声明落盘（ADR-0011） |
 | `console/packages/migrate/src/apply.ts` | `.forge-bak-<ts>`（:84） | runStep / applyPlan / rollback / 审计回执（:72-190） | 批量迁移 |
 
-去重后在 `platforms/executors.ts` 提供：`writeFileWithBackup`（4 处共用）、`runCommandWithContent`（3 处共用）、`resolveContent`（原 `resolveReconcileContent`）、`writeStoreRecord` 调用规范化（reconcile / asset-content 2 处）。intake 的 registry 追加是"文本拼接 + 校验回滚"特例，保留自己的逻辑，但备份走同一原语。
+去重后在 `platforms/executors.ts` 提供：`writeFileWithBackup`（4 处共用）、`runCommandWithContent`（3 处共用）、`resolveContent`（原 `resolveReconcileContent`）、`writeStoreRecord` 调用规范化（reconcile / asset-content 2 处）。declare 的 registry 追加是"文本拼接 + 校验回滚"特例，保留自己的逻辑，但备份走同一原语。
 
 ## §2 数据流图（带代码锚点）
 
@@ -81,7 +81,7 @@
 ① 读（每轮采集 engine.collectNow，console/packages/server/src/engine.ts:171；interval 90s）
   adapter.read / collectors ──→ 采集 state.assets（payload + source.sha256）
         │                        │
-        │ 声明匹配（overlay 盖 registry.declared=true，store/overlay.ts）：first-party / third-party
+        │ 声明匹配（overlay 盖 registry.declared=true，store/overlay.ts）：declared 唯一归属标签（ADR-0011）
         ▼                        ▼
   ① 采集清单（注册表/平台页/对账）   ② capture（devforge-shadow / devforge-projections 内嵌钩子）
                                    └→ tree.syncTruth（真源基线：assets 仓/包装文件 → truth 分支，无变化不提交，tree.ts:197）
@@ -100,7 +100,7 @@
   规则层 × 名册层 → ledger-orphan / ledger-dangling / ledger-unregistered（reconcile.ts:163-199）
   patch 基线 × 外部文件现状 → patch-drift（reconcile.ts:343）
 ⑤ 视图
-  采集 state + tree overview（tree.ts:355）+ reconcile → 控制台三切片（平台/注册表/版本树）
+  采集 state + tree overview（tree.ts:355）+ reconcile → 控制台资产页四切片（版本树 / 平台 / 注册表 / 文件）
   forge CLI/HTTP 信封（server/src/forge-refs.ts）← 库内容/树历史
 ```
 
@@ -121,7 +121,7 @@
 | 组合同对文件比两次（git drift + 手搓 sha256） | `devforge-projections.ts` 同采集器内（`scanTree` 的 `tree.drift` vs 指纹层 `fileSha256(projFile) vs fileSha256(truthPath)`） | 诊断结论改源 `tree.drift`；保留 G4 缺失信号（§1.2） |
 | 副本对比 N 遍 | `reconcile.ts`（store-drift :286 / content-drift :489）vs 树 | segments 落地后退役对比条目（§3 映射） |
 | 指纹 4 处各算 | reconcile（`contentFingerprint` :237）/ first-party-store（`first-party-store.ts:150`）/ multica `instructionsHash`（`multica.ts:170`）/ projections（`fileSha256`） | 收敛为 capture 门控 + store 幂等 |
-| 备份实现 4 份 | reconcile-action:75 / asset-content-action:293 / intake-action:104 / migrate-apply:84 | 共享原语 `writeFileWithBackup` |
+| 备份实现 4 份 | reconcile-action / asset-content-action / declare-action / migrate-apply | 共享原语 `writeFileWithBackup` |
 | 执行器 3 套 | reconcile-action / migrate-apply / asset-content-action | `executors.ts` 共享原语 |
 | 写生产 vs 写树 | — | 单一路径：写生产 → capture 收编，禁双写 |
 
@@ -139,6 +139,6 @@
 
 ## §5 已知限制
 
-- **两个 id 空间并存**（批 G 决定 2，2026-12-18）：store assetId（shadow 树，如 `hook-script_*.sh.git`）与 forge ref（类 2 组合树）并行，统一留待后续；孤儿检测因此是 WARN 级（孤儿清单 = intake 收编候选，不是错误）。
+- **两个 id 空间并存**（批 G 决定 2，2026-12-18）：store assetId（shadow 树，如 `hook-script_*.sh.git`）与 forge ref（类 2 组合树）并行，统一留待后续；孤儿检测因此是 WARN 级（孤儿 = declaredBy 悬空诊断，处置走修订/删除声明——intake 收编已退役，ADR-0011，不是错误）。
 - **跨投影对比基座待补**：`tree.ts:328` 现只算 truth vs 单投影；`projection/<a>` vs `projection/<b>`（content-drift 的树内落点）待实现。
 - **类 1 直读库**：hooks 引擎经 `engine-paths.json` 直读资产库 = 框架内部消费，不经 forge 接口；类 1 平台落点继续 shadow 版本树（批 G 决定 1）。

@@ -13,7 +13,7 @@ function instr(id: string, path: string, hash: string, ws?: string, lines = 100)
     applies: ws ? { workspaces: [ws], origin: 'native' } : undefined,
     enforcement: 'derived',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: ws ? [ws] : [],
     enabled: true,
     source: { collector: 'test', path },

@@ -15,7 +15,6 @@
       "attach": { "level": "user" },
       "enforcement": "advisory",
       "platforms": ["claude-code"],
-      "provenance": "first-party",
       "tags": [],
       "source": { "collector": "my-domain", "path": "/whatever/source" },
       "payload": { "anything": true }

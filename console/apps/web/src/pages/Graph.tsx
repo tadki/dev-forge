@@ -123,7 +123,7 @@ export function GraphPage(_props: { ctx: PageCtx }) {
                 items={[
                   ['kind', <Badge tone="plain">{selected.kind}</Badge>],
                   ['挂载', <span className="mono">{selected.attach.level}{selected.attach.ref ? ` · ${selected.attach.ref}` : ''}</span>],
-                  ['归属', selected.provenance === 'first-party' ? <Badge tone="ok">first-party</Badge> : <Badge tone="off">third-party</Badge>],
+                  ['归属', selected.declared ? <Badge tone="ok">已声明</Badge> : <Badge tone="off">未声明</Badge>],
                   ['id', <span className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{selected.id}</span>],
                 ]}
               />

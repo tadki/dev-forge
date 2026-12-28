@@ -121,3 +121,41 @@ describe('devforge-hooks collector 平台继承（derive 框架）', () => {
     await rm(root, { recursive: true, force: true });
   });
 });
+
+
+describe('hook registration verify', () => {
+  it('records structured drift from the installer using isolated paths', async () => {
+    const root = join(tmpdir(), `forge-hooks-verify-${Date.now()}`);
+    try {
+      await mkdir(join(root, 'bootstrap'), { recursive: true });
+      await writeFile(join(root, 'bootstrap', 'hooks-registration.json'), '{}');
+      await writeFile(join(root, 'bootstrap', 'registry-patch.js'), `process.stdout.write(JSON.stringify({ok:false,missing:['Stop'],stale:[]})); process.exitCode=1;`);
+      const r = await devforgeHooksCollector.collect(makeContext(defaultConfig({ devforge: root, home: root })));
+      const record = r.assets.find((a) => a.id === 'custom:devforge-hook-registration-verify');
+      expect(record?.payload.registrationVerify).toMatchObject({ ok: false, missing: ['Stop'], stale: [], settingsPath: join(root, '.claude', 'settings.json'), manifestPath: join(root, 'bootstrap', 'hooks-registration.json') });
+      // verify 结果是独立观测记录，manifest 记录不携带（否则进真源库，翻转即 store-drift 噪声）
+      const manifestRecord = r.assets.find((a) => a.id === 'custom:devforge-hook-manifest');
+      expect(manifestRecord?.payload.registrationVerify).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+
+describe('hook registration verify process failure', () => {
+  it('reports a warning and exposes the error in the manifest record', async () => {
+    const root = join(tmpdir(), `forge-hooks-failure-${Date.now()}`);
+    try {
+      await mkdir(join(root, 'bootstrap'), { recursive: true });
+      await writeFile(join(root, 'bootstrap', 'hooks-registration.json'), '{}');
+      await writeFile(join(root, 'bootstrap', 'registry-patch.js'), "process.stderr.write('verify failed'); process.exitCode = 2;");
+      const result = await devforgeHooksCollector.collect(makeContext(defaultConfig({ devforge: root, home: root })));
+      const record = result.assets.find((a) => a.id === 'custom:devforge-hook-registration-verify');
+      expect(record?.payload.registrationVerify).toMatchObject({ ok: false, missing: [], stale: [], error: expect.stringContaining('verify failed') });
+      expect(result.diagnostics.some((d) => d.level === 'warn' && d.message.includes('verify failed'))).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

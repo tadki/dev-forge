@@ -13,11 +13,11 @@ function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/${id}` },
-    payload: {},
+    payload: { registry: { declared: true } },
     ...over,
   };
 }
@@ -453,5 +453,19 @@ describe('账本一致性（规则层 ↔ 名册层）', () => {
     const a = declared(mk('instruction:ok/CLAUDE.md', 'instruction', { payload: { content: 'ok' } }));
     const report = buildReconcileReport({ assets: [a] }, entries, new Date(), { store: new Map([[a.id, v3(a)]]) });
     expect(report.items.filter((i) => i.type.startsWith('ledger-'))).toHaveLength(0);
+  });
+});
+
+
+describe('hook registration drift', () => {
+  it('reports installer drift and exposes its merge action only when verification fails', () => {
+    const registrationVerify = { ok: false, missing: ['Stop'], stale: [], settingsPath: '/home/test/settings.json', manifestPath: '/repo/bootstrap/hooks-registration.json', engineDir: '/repo/packages/engine', scriptPath: '/repo/bootstrap/registry-patch.js' };
+    const manifest = mk('custom:devforge-hook-registration-verify', 'custom', { payload: { registrationVerify } });
+    const report = buildReconcileReport({ assets: [manifest] }, []);
+    const drift = report.items.find((i) => i.type === 'hook-registration-drift');
+    expect(drift?.copies[0].name).toContain('Stop');
+    expect(drift?.actions[0].steps[0]).toMatchObject({ type: 'command', cmd: ['node', registrationVerify.scriptPath, 'merge', '--settings', registrationVerify.settingsPath, '--manifest', registrationVerify.manifestPath, '--global-hooks', registrationVerify.engineDir] });
+    const healthy = { ...manifest, payload: { registrationVerify: { ...registrationVerify, ok: true } } };
+    expect(buildReconcileReport({ assets: [healthy] }, []).items.some((i) => i.type === 'hook-registration-drift')).toBe(false);
   });
 });

@@ -32,7 +32,6 @@ function rule(over: Partial<AssetLite> = {}, p: Partial<RulePayload> = {}): Asse
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
     tags: ['devforge'],
     enabled: true,
     source: { collector: 'devforge-hooks', path: '/x/rules-v2.json' },

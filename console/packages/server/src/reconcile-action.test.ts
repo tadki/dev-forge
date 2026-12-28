@@ -23,7 +23,6 @@ function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/${id}` },

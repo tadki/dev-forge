@@ -35,7 +35,7 @@ export function OverviewPage({ ctx }: { ctx: PageCtx }) {
       <div className="page-head">
         <div>
           <h2>总览</h2>
-          <div className="sub tagline">OVERVIEW · 采集于 {overview.lastCollectedAt.slice(11, 19)} UTC · 自建 {overview.firstPartyTotal}/{overview.total}</div>
+          <div className="sub tagline">OVERVIEW · 采集于 {overview.lastCollectedAt.slice(11, 19)} UTC · 已声明 {overview.declaredTotal}/{overview.total}</div>
         </div>
         <div className="page-actions">
           <Link to="/effective" className="btn btn-ghost">有效 HARNESS →</Link>

@@ -1,6 +1,7 @@
 // 迁移引擎服务端接线（Phase 4 批 6）：@forge/migrate 的 plan/apply/rollback 挂到 HTTP 面。
-// 输入组装：源资产 = first-party、有正文、platforms 含源平台、不在目标平台（目标平台上的
-// 同名资产是「目标侧现状」而非迁移源）；目标状态 = 平台侧同名资产（规范化名匹配）的 content + platformId。
+// 输入组装：源资产 = 已声明（declared，ADR-0011 唯一归属标签）、有正文、platforms 含源平台、
+// 不在目标平台（目标平台上的同名资产是「目标侧现状」而非迁移源）；
+// 目标状态 = 平台侧同名资产（规范化名匹配）的 content + platformId。
 // 步骤永远服务端生成（plan 内含），客户端只提交 op/targetPlatform/assets/confirm。
 import { join } from 'node:path';
 import {
@@ -12,6 +13,7 @@ import {
   type MigrationTargetState,
 } from '@forge/migrate';
 import type { RegistryState } from '@forge/collectors';
+import { isDeclared } from './declared.js';
 
 const MIGRATABLE_KINDS = new Set(['skill', 'instruction', 'agent']);
 
@@ -45,7 +47,7 @@ export function buildMigrateInputs(state: RegistryState, targetPlatform: string,
   }
   const assets: MigrateAssetLite[] = [];
   for (const a of state.assets) {
-    if (a.provenance !== 'first-party') continue;
+    if (!isDeclared(a)) continue;
     if (!MIGRATABLE_KINDS.has(a.kind)) continue;
     if (a.platforms.includes(targetPlatform)) continue; // 已在目标平台的不做迁移源
     const field = contentFieldOf(a.kind);

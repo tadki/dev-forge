@@ -64,17 +64,24 @@
 |---|---|
 | [`contracts/forge-cli.md`](contracts/forge-cli.md) | `forge-registry.json` entry schema、`bin/forge` 子命令面、两类投影、响应信封、投影区布局与同步纪律、forge HTTP 面 |
 | [`contracts/versioning.md`](contracts/versioning.md) | 组合版本树（git 语义映射、truth=库基线、物化布局、adopt 三向裁决、消费方矩阵） |
-| [`contracts/migrate.md`](contracts/migrate.md) | 迁移引擎 plan/apply/rollback、intake 收编流程、写入边界与共享原语 |
+| [`contracts/migrate.md`](contracts/migrate.md) | 迁移引擎 plan/apply/rollback、declare 声明动作、写入边界与共享原语 |
 | [`contracts/console.md`](contracts/console.md) | `forge-asset/1` 信封与 Asset 字段、kind 枚举、scope lattice、Effective 合并语义、API 面与采集器契约 |
 
 ### 3.4 决策记录
 
 | 编号 | 标题 |
 |---|---|
-| [ADR-0001](adr/0001-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进（裁决 2026-11-02，补录 2026-12-18） |
+| [ADR-0001](adr/0001-forge-console-four-layer-plan.md) | forge-console 四层解耦方案与演进（裁决 2026-11-02，补录 2026-12-18；provenance 双标签口径被 ADR-0011 收编） |
 | [ADR-0002](adr/0002-asset-model-v2-files-and-compositions.md) | 资产模型 v2：文件库 + 组合壳，文件不建版本树 |
 | [ADR-0003](adr/0003-adopt-gqt-layered-doc-system.md) | 采用 gqt 分层文档体系（补录：初版为十一类含归档，ADR-0004 撤销归档后为十类） |
 | [ADR-0004](adr/0004-drop-archive-category.md) | 撤销「归档」类别——拆净即删，不设 docs/archive/ |
+| [ADR-0005](adr/0005-adapter-per-platform-read-write.md) | 平台适配器统一——per-platform 读写收口 + 写执行原语共享 |
+| [ADR-0006](adr/0006-asset-page-four-slices.md) | 资产页四切片（版本树/平台/注册表/文件）+ 对账归注册表切片（文件切片口径被 ADR-0011 收编） |
+| [ADR-0007](adr/0007-version-tree-registry-only.md) | 版本树只给组合资产 + 文件层漂移归对账（Asset Model 收敛） |
+| [ADR-0008](adr/0008-segments-file-wrapping.md) | 非文件资产包装成文件（segments / kindFileShape） |
+| [ADR-0009](adr/0009-three-dimension-model.md) | 三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线（归属标签口径被 ADR-0011 收编） |
+| [ADR-0010](adr/0010-reconcile-versioning-unified-base.md) | 对账与版本管理统一基座——Git 为核心，杜绝重复对比/重复写入 |
+| [ADR-0011](adr/0011-provenance-retirement-declared-only.md) | provenance 退役——声明唯一归属，扫描纯化为观测，段改动走清单+通道 |
 
 ### 3.5 操作指南
 

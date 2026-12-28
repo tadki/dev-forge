@@ -213,14 +213,14 @@ function verify(settings, manifest, globalHooks) {
       }
     }
   }
-  if (stale.length > 0) return { ok: false, stale };
+  const missing = [];
   for (const point of manifest.hook_points) {
     const want = v2Command(globalHooks, manifest.wrapper, point, manifest.alias);
     const groups = Array.isArray(settings.hooks && settings.hooks[point]) ? settings.hooks[point] : [];
     const found = groups.some(g => Array.isArray(g.hooks) && g.hooks.some(h => h.command === want));
-    if (!found) return { ok: false, missing: point };
+    if (!found) missing.push(point);
   }
-  return { ok: true };
+  return { ok: stale.length === 0 && missing.length === 0, missing, stale };
 }
 
 function main() {
@@ -234,13 +234,18 @@ function main() {
 
     if (action === 'verify') {
       const r = verify(settings, manifest, globalHooks);
+      if (process.argv.includes('--json')) {
+        process.stdout.write(JSON.stringify(r) + '\n');
+        if (!r.ok) process.exitCode = 1;
+        return;
+      }
       if (!r.ok) {
         if (r.stale && r.stale.length > 0) {
           process.stderr.write('[registry-patch] VERIFY FAIL: stale unified-hook registrations pointing to other checkouts:\n');
           for (const s of r.stale) process.stderr.write(`  ${s}\n`);
         }
-        if (r.missing) {
-          process.stderr.write(`[registry-patch] VERIFY FAIL: missing ${r.missing}\n`);
+        if (r.missing.length > 0 && r.stale.length === 0) {
+          process.stderr.write(`[registry-patch] VERIFY FAIL: missing ${r.missing[0]}\n`);
         }
         process.exit(1);
       }

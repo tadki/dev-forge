@@ -1,8 +1,30 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { PLATFORM_IDS, type Asset, type Relation } from '@forge/schema';
 import { propagateStringSets } from '../../core/derive.js';
 import { join } from 'node:path';
 import { humanizeWhen, listDir, readJson, readText, sha256 } from '../../core/util.js';
 import { asset, type CollectContext, type Collector } from '../../core/types.js';
+
+const execFileAsync = promisify(execFile);
+
+async function verifyRegistration(ctx: CollectContext, manifestPath: string, engineDir: string) {
+  const settingsPath = join(ctx.paths.claude, 'settings.json');
+  const scriptPath = join(ctx.paths.devforge, 'bootstrap', 'registry-patch.js');
+  const paths = { settingsPath, manifestPath, engineDir, scriptPath };
+  try {
+    const { stdout } = await execFileAsync('node', [scriptPath, 'verify', '--settings', settingsPath, '--manifest', manifestPath, '--global-hooks', engineDir, '--json'], { timeout: 5000 });
+    return { ...JSON.parse(stdout), ...paths };
+  } catch (error) {
+    const stdout = (error as { stdout?: string }).stdout;
+    if (stdout) {
+      try { return { ...JSON.parse(stdout), ...paths }; } catch { /* report invalid output */ }
+    }
+    const message = String(error);
+    ctx.diagnostics.push({ level: 'warn', message: `[devforge-hooks] verify 失败：${message}`, path: settingsPath });
+    return { ok: false, missing: [], stale: [], error: message, ...paths };
+  }
+}
 
 interface RuleDef {
   name: string;
@@ -88,12 +110,14 @@ export const devforgeHooksCollector: Collector = {
     // 拆库终态：规则/脚本内容在资产库 <assetRoot>/hooks；机制（state/引擎）在 <devforge>/packages/engine
     const hooksDir = join(ctx.paths.assetRoot, 'hooks');
     const rulesDir = hooksDir;
-    const engineDir = join(ctx.paths.devforge, 'packages', 'engine');
+    const engineDir = ctx.config.hooksEngineDir ?? join(ctx.paths.devforge, 'packages', 'engine');
     const unified = join(engineDir, 'unified');
 
     // 注册清单 manifest
-    const manifest = await readJson<Record<string, unknown>>(join(ctx.paths.devforge, 'bootstrap', 'hooks-registration.json'));
+    const manifestPath = join(ctx.paths.devforge, 'bootstrap', 'hooks-registration.json');
+    const manifest = await readJson<Record<string, unknown>>(manifestPath);
     if (manifest) {
+      const registrationVerify = await verifyRegistration(ctx, manifestPath, engineDir);
       const stateCount = (await listDir(join(unified, 'state'))).length;
       assets.push(
         asset({
@@ -108,6 +132,22 @@ export const devforgeHooksCollector: Collector = {
           source: { collector: 'devforge-hooks', path: join(ctx.paths.devforge, 'bootstrap', 'hooks-registration.json'), sha256: sha256(JSON.stringify(manifest)) },
           payload: { ...manifest, stateSentinels: stateCount },
           tags: ['devforge', 'manifest'],
+        })
+      );
+      // verify 结果是独立观测记录（ADR-0011）：挂 manifest payload 会进真源库（manifest 被 devforge-core
+      // 认领），verify 翻转即持久 store-drift 噪声；未声明记录不进库，漂移只走 hook-registration-drift 条目
+      assets.push(
+        asset({
+          id: 'custom:devforge-hook-registration-verify',
+          kind: 'custom',
+          name: 'Hooks 注册核验（registry-patch verify）',
+          summary: registrationVerify.ok ? 'verify OK' : `verify 失败 · missing ${(registrationVerify.missing ?? []).length} · stale ${(registrationVerify.stale ?? []).length}`,
+          attach: { level: 'user' },
+          enforcement: 'derived',
+          platforms: [],
+          source: { collector: 'devforge-hooks', path: registrationVerify.settingsPath },
+          payload: { registrationVerify },
+          tags: ['devforge', 'verify'],
         })
       );
     }

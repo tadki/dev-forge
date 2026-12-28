@@ -24,6 +24,7 @@
               "agent",
               "instruction",
               "skill",
+              "hook-registration",
               "hook-rule",
               "hook-script",
               "service",
@@ -123,13 +124,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "provenance": {
-            "type": "string",
-            "enum": [
-              "first-party",
-              "third-party"
-            ]
           },
           "tags": {
             "default": [],
@@ -253,7 +247,6 @@
           "attach",
           "enforcement",
           "platforms",
-          "provenance",
           "tags",
           "enabled",
           "source",

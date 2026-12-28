@@ -532,7 +532,6 @@ export interface PlatformAssetLite {
   path: string;
   platformId?: string;
   enabled: boolean;
-  provenance?: 'first-party' | 'third-party';
   /** 资产自身 platforms 声明（逐资产显示归属） */
   platforms: string[];
 }
@@ -552,8 +551,8 @@ export interface PlatformKindView {
   read?: PlatformRead;
   write?: PlatformWrite;
   assetCount: number;
-  /** 该 kind 归属资产中的自建数（provenance=first-party） */
-  firstPartyCount: number;
+  /** 该 kind 归属资产中的已声明数（declared） */
+  declaredAssetCount: number;
   collectors: string[];
   assets: PlatformAssetLite[];
 }
@@ -568,7 +567,7 @@ export interface PlatformView {
 export interface PlatformsUnadaptedKind {
   kind: string;
   count: number;
-  firstPartyCount: number;
+  declaredAssetCount: number;
   collectors: string[];
   assets: PlatformAssetLite[];
 }
@@ -603,7 +602,6 @@ function assetLite(a: Asset): PlatformAssetLite {
     path: a.source.path,
     ...(platformId !== undefined ? { platformId } : {}),
     enabled: a.enabled,
-    ...(a.provenance ? { provenance: a.provenance } : {}),
     platforms: a.platforms,
   };
 }
@@ -660,7 +658,7 @@ export function buildPlatformsView(
         ...(d?.write ? { write: d.write } : {}),
         platforms: [...new Set(list.flatMap((a) => a.platforms))].sort(),
         assetCount: list.length,
-        firstPartyCount: list.filter((a) => a.provenance === 'first-party').length,
+        declaredAssetCount: list.filter((a) => (a.payload as { registry?: { declared?: boolean } }).registry?.declared === true).length,
         collectors: [...new Set(list.map((a) => a.source.collector))].sort(),
         assets: list.map(assetLite),
       };
@@ -685,7 +683,7 @@ export function buildPlatformsView(
         return {
           kind,
           count: list.length,
-          firstPartyCount: list.filter((a) => a.provenance === 'first-party').length,
+          declaredAssetCount: list.filter((a) => (a.payload as { registry?: { declared?: boolean } }).registry?.declared === true).length,
           collectors: [...new Set(list.map((a) => a.source.collector))].sort(),
           assets: list.map(assetLite),
         };

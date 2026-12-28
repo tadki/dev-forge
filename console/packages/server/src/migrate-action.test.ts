@@ -7,6 +7,7 @@ import type { RegistryState } from '@forge/collectors';
 import { buildMigrateInputs, executeMigrate } from './migrate-action.js';
 
 function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
+  const { payload, ...rest } = over;
   return {
     id,
     kind,
@@ -15,17 +16,24 @@ function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/skills/${id.split(':')[1]}/SKILL.md` },
-    payload: { content: `body of ${id}` },
-    ...over,
+    // 缺省 = registry.d 已声明（declared 是唯一归属标签，ADR-0011）；payload 覆盖浅合并保留盖章
+    payload: { content: `body of ${id}`, registry: { declared: true }, ...payload },
+    ...rest,
   };
 }
 
 function stateWith(assets: Asset[]): RegistryState {
   return { assets, relations: [], diagnostics: [], collectorStatus: [], lastCollectedAt: '' };
+}
+
+/** 未声明变体：剥掉 registry 盖章（ADR-0011：declared 是唯一归属标签） */
+function undeclared(a: Asset): Asset {
+  const payload = { ...(a.payload as Record<string, unknown>) };
+  delete payload.registry;
+  return { ...a, payload };
 }
 
 describe('buildMigrateInputs', () => {
@@ -45,9 +53,9 @@ describe('buildMigrateInputs', () => {
     expect(inputs.target['skill:local-one']).toMatchObject({ content: 'old', platformId: 'pid-r1' });
   });
 
-  it('excludes third-party sources and assets already on the target platform', () => {
+  it('excludes undeclared sources and assets already on the target platform', () => {
     const state = stateWith([
-      mk('skill:third', 'skill', { provenance: 'third-party' }),
+      undeclared(mk('skill:undeclared', 'skill')),
       mk('skill:already-there', 'skill', { platforms: ['claude-code', 'multica'] }),
       mk('skill:source-only', 'skill'),
     ]);

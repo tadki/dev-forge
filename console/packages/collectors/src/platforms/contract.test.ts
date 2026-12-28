@@ -26,11 +26,11 @@ function mkAsset(
     attach: { level: 'platform' },
     enforcement: 'enforced',
     platforms,
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path, ...(sourcePlatform ? { platform: sourcePlatform } : {}) },
-    payload,
+    payload: { registry: { declared: true }, ...payload },
   };
 }
 
@@ -281,8 +281,8 @@ describe('buildPlatformsView', () => {
     expect(ccRule?.registryPlatforms).toEqual(['claude-code']);
     expect(mcRule?.registryPlatforms).toBeUndefined();
     // 自建数：全量计数（不受清单截断影响）
-    expect(ccRule?.firstPartyCount).toBe(1);
-    expect(ccRule?.firstPartyCount).toBeLessThanOrEqual(ccRule?.assetCount ?? 0);
+    expect(ccRule?.declaredAssetCount).toBe(1);
+    expect(ccRule?.declaredAssetCount).toBeLessThanOrEqual(ccRule?.assetCount ?? 0);
     // declaredCount 唯一计数：shared + cc-only = 2（none-tagged 进未适配）
     expect(v.declaredCount).toBe(2);
     expect(v.unadapted.assetCount).toBe(1);

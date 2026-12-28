@@ -231,11 +231,6 @@ function UnclassifiedDetail({ asset }: { asset: UnclassifiedAsset }) {
           {asset.name}
         </span>
         <Badge tone="warn">{asset.kind}</Badge>
-        {asset.provenance === 'first-party' && (
-          <Badge tone="default" style={{ background: '#cca700' }}>
-            自建
-          </Badge>
-        )}
         <Badge tone={asset.enabled ? 'ok' : 'off'}>{asset.enabled ? '启用' : '停用'}</Badge>
       </div>
       <div className="dim" style={{ ...SMALL, marginBottom: 'var(--sp-3)' }}>
@@ -260,15 +255,6 @@ function UnclassifiedDetail({ asset }: { asset: UnclassifiedAsset }) {
           </FieldLine>
         </div>
         <div>
-          <FieldLine label="来源">
-            {asset.provenance === 'first-party' ? (
-              '自建 first-party'
-            ) : asset.provenance === 'third-party' ? (
-              '第三方 third-party'
-            ) : (
-              <Dash />
-            )}
-          </FieldLine>
           <FieldLine label="采集器">
             {asset.collectors.length ? (
               <span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
@@ -332,7 +318,7 @@ export function PlatformsPage() {
           read: decl?.read,
           write: decl?.write,
           assetCount: decl?.assetCount ?? 0,
-          firstPartyCount: decl?.firstPartyCount ?? 0,
+          declaredAssetCount: decl?.declaredAssetCount ?? 0,
           collectors: decl?.collectors ?? [],
           assets: decl?.assets ?? [],
         };
@@ -437,9 +423,9 @@ export function PlatformsPage() {
                       {k.kind}
                     </span>
                     <Badge tone="ok">{k.count}</Badge>
-                    {k.firstPartyCount > 0 && (
-                      <Badge tone="default" style={{ background: '#cca700' }} title={`自建 ${k.firstPartyCount} / ${k.count} 个资产`}>
-                        {k.firstPartyCount}
+                    {k.declaredAssetCount > 0 && (
+                      <Badge tone="default" style={{ background: '#cca700' }} title={`已声明 ${k.declaredAssetCount} / ${k.count} 个资产`}>
+                        {k.declaredAssetCount}
                       </Badge>
                     )}
                     {k.collectors.map((c) => (
@@ -470,21 +456,6 @@ export function PlatformsPage() {
                             {a.path}
                           </div>
                         </div>
-                        {a.provenance === 'first-party' && (
-                          <span
-                            className="mono"
-                            style={{
-                              background: '#cca700',
-                              color: 'var(--ink)',
-                              borderRadius: 3,
-                              padding: '0 5px',
-                              fontSize: 'var(--fs-label)',
-                              fontWeight: 600,
-                            }}
-                          >
-                            自建
-                          </span>
-                        )}
                       </div>
                     );
                   })}
@@ -546,9 +517,9 @@ export function PlatformsPage() {
                             {r.assetCount}
                           </Badge>
                         )}
-                        {r.firstPartyCount > 0 && (
-                          <Badge tone="default" title={`自建 ${r.firstPartyCount} / ${r.assetCount} 个资产`} style={{ background: '#cca700' }}>
-                            {r.firstPartyCount}
+                        {r.declaredAssetCount > 0 && (
+                          <Badge tone="default" title={`已声明 ${r.declaredAssetCount} / ${r.assetCount} 个资产`} style={{ background: '#cca700' }}>
+                            {r.declaredAssetCount}
                           </Badge>
                         )}
                       </span>
@@ -618,21 +589,6 @@ export function PlatformsPage() {
                     <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                       {sel.assets.map((a) => (
                       <div key={a.id} className="row" style={{ padding: '3px 0', borderBottom: '1px solid var(--khaki)' }}>
-                        {a.provenance === 'first-party' && (
-                          <span
-                            className="mono"
-                            style={{
-                              background: '#cca700',
-                              color: 'var(--ink)',
-                              borderRadius: 3,
-                              padding: '0 5px',
-                              fontSize: 'var(--fs-label)',
-                              fontWeight: 600,
-                            }}
-                          >
-                            自建
-                          </span>
-                        )}
                         <span className="mono" style={SMALL}>
                           {a.name}
                         </span>

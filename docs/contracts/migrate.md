@@ -1,8 +1,8 @@
-# 迁移与收编契约（@forge/migrate 与 intake）
+# 迁移与声明契约（@forge/migrate 与 declare）
 
-> **入口**：CLI `bin/forge`（投影执行）；HTTP `POST /api/migrate/{plan,apply,rollback}`、`GET /api/intake/candidates`、`POST /api/intake/confirm`；Console 页 `/migrate`、`/intake`
+> **入口**：CLI `bin/forge`（投影执行）；HTTP `POST /api/migrate/{plan,apply,rollback}`、`POST /api/declare`；Console 页 `/migrate`、资产页文件切片（未声明行「声明」动作）
 >
-> **源码入口**：`console/packages/migrate/src/`（plan / apply / rollback）；`console/packages/collectors/src/scan/intake.ts`
+> **源码入口**：`console/packages/migrate/src/`（plan / apply / rollback）；`console/packages/collectors/src/scan/intake.ts`（declare 确认单纯逻辑）；`console/packages/server/src/declare-action.ts`
 >
 > 投影与解析链见 [forge-cli.md](forge-cli.md)；能力矩阵真源 `console/platforms.d/*.yaml`；导航见 [docs/contract.md](../contract.md)。
 >
@@ -47,20 +47,20 @@ interface MigrationApplyResult {
 - 只读/不适用：`service`、`mcp-endpoint`、`env`（`write: none`，仅给建议）。
 - `hook-rule` / `hook-script`：claude-code 文件写回；multica 侧 `applicable: false`。
 
-## 2. 收编流程（intake）
+## 2. 声明动作（declare，ADR-0011）
 
-目标：平台扫描发现未归属/未声明资产时，提供「登记为候选 → 确认归属 → 建 truthId → 入库」通道（替代手改 `registry.d`）。
+目标：对未声明文件/资产生成 registry.d 声明（truthId）→ 下轮采集 overlay 盖 declared 归属（替代手改 `registry.d`）。
 
 ```
-scan(platform) → candidates[] → 人工/策略 confirm → create manifest + store record → truthId
+未声明文件/资产 → POST /api/declare（confirm 门）→ 追加 registry.d 条目 → 重采后 declared 盖章
 ```
 
-- `GET /api/intake/candidates`：收编候选清单（观测 kind：custom / project / service / env **不进候选**）。
-- `POST /api/intake/confirm`：**confirm 门 + 备份 + 写后读回校验 + 失败回滚**；追加 registry 声明并落盘。
-- 孤儿检测为 WARN 级：孤儿清单 = intake 收编候选，不是错误（批 G 决定 5，见 [ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)）。
+- `POST /api/declare`：目标二选一——`assetId` = 单条目 `match: { ids: [assetId] }`（精确认领，truthId 缺省从 id 的 name 段派生）；`path` = 按文件整领 `match: { pathPrefix: <精确路径> }`（认领该文件当前与未来全部段记录，truthId 缺省从 basename 派生，platforms 缺省 = 该路径下记录平台并集）。
+- **confirm 门 + 备份 + 写后读回校验 + 失败回滚**；assetId/path 必须在当前采集 state 中存在（否则 409/400）。
+- 孤儿检测为 WARN 级：孤儿 = `declaredBy` 指向不存在的账本条目（规则改名/删除），处置 = 修订或删除声明，不是错误（批 G 决定 5，见 [ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)）。
 
 ## 3. 写入边界
 
-- apply / intake 的文件写入走共享原语（备份 `.forge-bak-<ts>` 后写）；store 写入统一 `writeStoreRecord` 规范化入口。
-- 4 处写侧调用方（reconcile-action / asset-content-action / intake-action / migrate-apply）共用同一备份与执行原语；intake 的 registry 追加是「文本拼接 + 校验回滚」特例，备份仍走同一原语（见 [module-boundaries.md §1.3](../architecture/module-boundaries.md)）。
+- apply / declare 的文件写入走共享原语（备份 `.forge-bak-<ts>` 后写）；store 写入统一 `writeStoreRecord` 规范化入口。
+- 4 处写侧调用方（reconcile-action / asset-content-action / declare-action / migrate-apply）共用同一备份与执行原语；declare 的 registry 追加是「文本拼接 + 校验回滚」特例，备份仍走同一原语（见 [module-boundaries.md §1.3](../architecture/module-boundaries.md)）。
 - 全部写动作过 confirm 门；dry-run / rollback 语义见上。

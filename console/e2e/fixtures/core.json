@@ -21,7 +21,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "jerry"
       ],
@@ -68,7 +67,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "jerry"
       ],
@@ -112,7 +110,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "claude-md",
         "jerry"
@@ -161,7 +158,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "claude-md",
         "jerry"
@@ -201,7 +197,6 @@
       },
       "enforcement": "enforced",
       "platforms": [],
-      "provenance": "first-party",
       "tags": [],
       "enabled": true,
       "source": {
@@ -256,7 +251,6 @@
       },
       "enforcement": "enforced",
       "platforms": [],
-      "provenance": "first-party",
       "tags": [],
       "enabled": true,
       "source": {
@@ -299,7 +293,6 @@
         "claude-code",
         "multica"
       ],
-      "provenance": "first-party",
       "tags": [
         "blocking",
         "agent:Revy",
@@ -366,7 +359,6 @@
         "claude-code",
         "multica"
       ],
-      "provenance": "first-party",
       "tags": [
         "devforge"
       ],
@@ -407,7 +399,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "devforge",
         "script"
@@ -434,7 +425,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "skill",
         "global"
@@ -461,7 +451,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "third-party",
       "tags": [
         "skill",
         "ecc"
@@ -488,7 +477,6 @@
       "platforms": [
         "multica"
       ],
-      "provenance": "first-party",
       "tags": [
         "skill",
         "multica"
@@ -523,7 +511,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "systemd",
         "system"
@@ -578,7 +565,6 @@
       "platforms": [
         "multica"
       ],
-      "provenance": "first-party",
       "tags": [
         "autopilot",
         "multica"
@@ -619,7 +605,6 @@
       },
       "enforcement": "derived",
       "platforms": [],
-      "provenance": "first-party",
       "tags": [
         "report",
         "health",
@@ -664,7 +649,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "mcp",
         "jerry"
@@ -695,7 +679,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "report",
         "activity"
@@ -742,7 +725,6 @@
       "platforms": [
         "multica"
       ],
-      "provenance": "first-party",
       "tags": [
         "reconcile"
       ],
@@ -774,7 +756,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "hindsight"
       ],
@@ -800,7 +781,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "systemd",
         "user"
@@ -840,7 +820,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "third-party",
       "tags": [
         "systemd",
         "user"
@@ -871,7 +850,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "repo-sync",
         "devforge"
@@ -901,7 +879,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "repo-sync",
         "devforge"
@@ -931,7 +908,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "repo-sync",
         "devforge"
@@ -960,7 +936,6 @@
       "platforms": [
         "claude-code"
       ],
-      "provenance": "first-party",
       "tags": [
         "PreToolUse",
         "devforge"

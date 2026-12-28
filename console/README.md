@@ -75,12 +75,12 @@ token 按 origin 存 localStorage：`localhost:5173` 与 `192.168.1.105:5173` �
 | `console.config.yaml` | workspace 注册表（可提交；当前单 workspace `jerry`，kol/godot-mcp/gqt/grepai/dev-forge 均为项目）+ multica/hindsight 配置 |
 | `collectors.d/` | 外部采集器投放目录（可执行，stdout 吐契约 JSON；见下） |
 
-## 自建资产注册（registry.d）与通用 metadata
+## 自建文件注册（registry.d）与通用 metadata
 
-每个资产除基础信封（kind/attach/provenance/owner/tags/source 溯源）外，还有一套**通用 meta 词汇表**：
+每个扫描记录除基础信封（kind/attach/owner/tags/source 溯源）外，声明还会盖上一套**通用 meta 词汇表**：
 `owner` / `category` / `lifecycle(stable|experimental|deprecated)` / `criticality(high|medium|low)` / `runtime(claude-code|multica|both|standalone)` / `docs` / `since` / `notes`。
 
-**声明即归属**：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix}` 声明我们的资产并写 meta；引擎采集后统一盖戳（覆盖采集器对 provenance 的推断）。声明没命中 → 「未匹配声明」；自建但没声明 → 「未登记」。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给自建资产标 ◆ 自建（外部 ◇ EXT）。
+**声明即归属**（ADR-0011）：`console/registry.d/*.yaml` 里按 `match: {idPrefix|pathPrefix|ids}` 声明我们的文件并写 meta；引擎采集后 overlay 命中 → 盖 `payload.registry = {declared: true, declaredBy}`（声明优先于扫描，扫描器不带归属语义）。声明没命中 → 「未匹配声明」；未命中 = 未声明 = 外部，无中间态。资产页「注册表」标签（`/assets?tab=registry`）的「注册管理」区做覆盖核对，服务页等处在 name 上给已声明文件标 ◆（未声明 ◇）。
 
 ```yaml
 entries:
@@ -93,24 +93,28 @@ entries:
 
 `POST /api/services/actions` `{unit, action: start|stop|restart}` 支持两类资产：
 
-- **systemd**：仅接受注册表内 first-party 且 user 级单元；外部/第三方与 system 级一律 403（system 级需 root）。
+- **systemd**：仅接受已声明（registry.d 盖 declared）且 user 级单元；未声明与 system 级一律 403（system 级需 root）。
 - **repo-sync 进程服务**：按 `repo-sync/repos.d/<name>.json` 实值执行。严格 `enabled === false` 时 start/restart 返回 `ok:false`（输出含 `enabled=false`，且不执行任何进程命令），UI 显示中性停用态并隐藏启动/重启；disabled 时仅 API/服务端 stop 可用于清理残留（UI 不提供 start/stop/restart，调用 `POST /api/services/actions`）。注册必须声明非空 `pid_file`，否则所有动作零 exec 拒绝。停止前核对 `/proc/<pid>/cmdline` 的 daemon 与 config；stale pid 按未运行恢复，活 PID 身份不匹配拒杀。
 
 repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。console 自身保持 `ProtectSystem=strict` / `ProtectHome=read-only` / `ReadWritePaths=`，只通过 `systemd-run --user` 创建**自动命名的 transient oneshot launcher**（不显式指定 `--unit`，由 systemd 分配独立且唯一的 transient unit 名称，具体名称格式由 systemd 决定）越过沙箱；launcher 以 `KillMode=process` + `--collect` 运行并退出，真正 daemon 始终由 `nohup python3 … --config …` 启动，stdout/stderr 追加到注册 `log_dir/repo-sync-daemon.log`，pid/state 由 daemon 按注册文件写入。它**不是**按仓命名的 transient daemon unit，也不会被首个 daemon 钉住共享名；pid_file 自锁与 SIGTERM 才是 daemon 生命周期契约。
 
 动作结果以 HTTP 200 + `{ok, output}` 返回；业务拒绝（如停用门、身份不匹配）为 `ok:false`，前端直接展示 output。鉴权、注册表和参数校验错误仍用相应非 2xx。UI 在「服务」页给可控行加 ■停止/▶启动/↻ 按钮（停 forge-console 自身有二次警告）。`FORGE_CONSOLE_DRY_ACTIONS=1` 时只回显命令不执行（E2E 用）。「注册表」页给 kind×自建/外部的统计表与自建资产全量清单，外部服务在服务页标 ◇ EXT。
 
+## 版本树（组合资产）
+
+资产页「版本树」标签（`/assets?tab=versions`）**只列 registry 组合**（`forge-registry.json` entries）——左右布局：左栏按 kind 分组的组合列表，右栏平台指针（truth / projection 指针状态、物化、捕获改动、采纳为真源、删除投影、同步真源）+ 历史树（提交、回拨）+ 成员闭包（各 rev 的 truth 指纹/一致性/共享）+ 漂移左右对照。**文件不建版本树**（文件层漂移在对账区）；非组合 id 的版本树详情 404。
+
 ## 平台对账（声明 × 实际 + 双向同步）
 
-资产页「版本树」标签（`/assets?tab=versions`）顶部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账，差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
+资产页「注册表」标签（`/assets?tab=registry`）底部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账（非组合文件的差异视图 — 组合（资产）的版本差异在「版本树」标签），差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
 
-**声明**：`registry.d/*.yaml` entry 增加 `platforms: [claude-code, multica]`（不写 = 不参与归属对账），盖戳到资产 `payload.registry.declaredPlatforms`；资产的 `platforms` 保持采集实际值。
+**声明**：`registry.d/*.yaml` entry 增加 `platforms: [claude-code, multica]`（不写 = 不参与归属对账），盖戳到扫描记录 `payload.registry.declaredPlatforms`；记录的 `platforms` 保持采集实际值。
 
 **差异类型**：
-- `missing-on-platform`：声明已应用平台 P 但采集未发现 P 上实例（声明未匹配到资产时也触发）。
-- `undeclared-platform`：资产实际出现在 P 但声明未包含 P。
+- `missing-on-platform`：声明已应用平台 P 但采集未发现 P 上实例（声明未匹配到文件时也触发）。
+- `undeclared-platform`：文件实际出现在 P 但声明未包含 P。
 - `content-drift`：multica agent instructions ↔ 最新物化 workdir CLAUDE.md 分叉（与平台对账同源）；同 entry 内同名副本 sha 分叉；已声明本地技能 ↔ multica 同名技能（名称归一化配对，如 taskassign ↔ task-assign）内容分叉。
-- `uncovered-assets`：有平台归属但未被任何 `platforms` 声明覆盖的自建资产，按 kind×平台分组提示补声明（`custom`/`report` 是采集器派生的观测视图，不参与）。
+- `uncovered-assets`：有平台归属但未被任何 `platforms` 声明覆盖的自建文件，按 kind×平台分组提示补声明（`custom`/`report` 是采集器派生的观测视图，不参与）。
 
 **动作**（按差异类型给出，方向由用户裁决）：
 - 平台 → 本地：`采纳现状`（把实际平台回写进声明）/ `撤销声明`（从声明移除未落地的平台）/ `以 agent instructions 回写 workdir 物化文件`（保留 MULTICA-RUNTIME 前缀）。
@@ -118,14 +122,20 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 **写安全**：
 - 客户端只提交 `{key, actionId, confirm:true}`，步骤完全由服务端按当前 state 重算生成——路径、命令、内容均不可由客户端注入；对账项已变化时返回 409 强制刷新。
-- 文件写只允许当前采集到的资产路径（白名单），覆盖前自动备份 `*.forge-bak-<ts>`；registry 改写经 YAML Document 保留注释。
+- 文件写只允许当前采集到的文件路径（白名单），覆盖前自动备份 `*.forge-bak-<ts>`；registry 改写经 YAML Document 保留注释。
 - `FORGE_CONSOLE_DRY_ACTIONS=1` 时只回显计划不落盘（E2E 用）；沙箱 `ReadWritePaths` 只放行 registry.d、~/.claude、~/multica_workspaces 与项目根（见 deploy/forge-console.service）。
 
 **API**：`GET /api/reconcile`（报告与每条的 actions/steps 预览）；`POST /api/reconcile/actions` `{key, actionId, confirm:true}` → `{ok, output}`（缺 confirm 400、动作不可执行 400、项已变化 409、执行失败 200 + `ok:false`）。每次 collect 后报告入 `state.reconcile`，warn 诊断（前缀 `[reconcile]`）进 Overview 诊断尾部，`/api/overview` 附 `reconcile` 计数。
 
+## 文件切片（扫描器扫出来的文件并集）
+
+资产页「文件」标签（`/assets?tab=files`）列出所有扫描器扫出来的文件（底层文件层，不是资产）：**按文件坐标去重，一文件一行**（同文件 N 条段级记录折叠为一行，行上显示 kind 构成摘要与扫到它的采集器标签）；可按 已声明 / 未声明 过滤与搜索（文件级 declared = 该路径任一记录 declared）。未声明行有「声明」动作（confirm 门）→ `POST /api/declare` 生成 registry.d 条目（path 模式 `match.pathPrefix` 按文件整领），重采后整行翻已声明。`registry:unmatched-*` 合成诊断不是文件，不进文件层（未匹配声明只在注册表切片呈现）。声明（registry.d）只盖在文件上，组合（registry entry）才是资产。
+
 ## 平台适配（platforms.d）与平台页
 
-每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）；安全校验（路径白名单/备份/dry-run）仍在执行器代码。
+每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）。
+
+**平台适配器**（`collectors/src/platforms/{adapter,plan,executors}.ts`）：每平台一个 `PlatformAdapter { read, planWrite, planFileWrite }`（`getAdapter(id)`，注册表与 `DEFAULT_PLATFORMS` 锁步）——read 委托对应采集器；write 规划走 `plan.ts`（通道取 YAML 声明，command 模板与 YAML `write.cmd` 锁步）；写执行走共享原语 `executors.ts`（`writeFileWithBackup` / `runCommandWithContent` / `resolveContent` / `rewriteStoreRecord` / `trashStoreRecord`），四处调用方（reconcile-action / asset-content-action / intake-action / migrate apply）共用；安全编排（白名单、dry-run）留在各动作。
 
 资产页「平台」标签（`/assets?tab=platforms`）按平台归集实有资产（按 kind 分类，点行看清单），并展示每 kind 的读写契约；`GET /api/platforms` 返回同一视图（payload 不进 JSON），无声明命中的资产（如 `systemd://`）落「未适配」桶。
 

@@ -1,42 +1,36 @@
-// 收编流程（intake）MVP（Phase 4 批 4；设计见 docs/refactor/migration.md「扫描收编流程」）：
-// 扫描发现「未归属/未声明」的自建资产 → 登记为候选 → 人工确认归属 → 生成 registry.d 声明（truthId）→ 入库。
+// 声明通道（declare，ADR-0011：intake 收编退役为 declare 动作）：
+// 人工对未声明文件/资产生成 registry.d 声明（truthId）→ overlay 盖 declared 归属。
 //
-// 纯逻辑层（本文件）：候选发现 + 确认单生成（declaration YAML 文本 + 校验）；不碰磁盘。
-// 落盘执行在服务端 reconcile-action / app 路由（registry-edit 同一通道，先备份）。
+// 纯逻辑层（本文件）：确认单生成（declaration YAML 文本 + 校验）；不碰磁盘。
+// 落盘执行在服务端 declare-action / app 路由（registry-edit 同一通道，先备份）。
 //
-// 归属口径：
-// - 候选 = first-party 且 未被任何 registry.d 声明（payload.registry.declared !== true）
-//   且 非采集器派生观测（requirePlatform：有平台归属；纯 local 资产无平台归属语义）且 kind 可入库（TRUTH_KINDS）。
-// - 确认单 = registry.d entry：id（truthId）、match.ids [assetId]、kind（可覆盖）、platforms、meta。
-//   id 必须满足 entry 契约；同一 candidate 确认过（registry 已有 match 命中）后候选自动消失。
-import { registryEntrySchema, type Asset } from '@forge/schema';
-import { isTruthKind } from '../core/store-content.js';
-import { matchesRegistryEntry, type RegistryEntry } from '../store/overlay.js';
+// 目标两种形状（ADR-0011 决策 2，同一本账的两种条目）：
+// - assetId：单文件条目 match.ids [assetId]（现状行为）
+// - path：按文件整领 match.pathPrefix <精确路径>（认领该文件当前与未来全部段记录）
+import { registryEntrySchema } from '@forge/schema';
+import type { RegistryEntry } from '../store/overlay.js';
 
-/** intake 只需要 entry 的 id/match（引擎全量 RegistryEntry 满足；精简形状 match 缺省 = 永不匹配） */
+/** declare 只需要 entry 的 id/match（引擎全量 RegistryEntry 满足；精简形状 match 缺省 = 永不匹配） */
 export type IntakeEntry = { id: string; match?: RegistryEntry['match'] };
 
-export interface IntakeCandidate {
-  /** 候选稳定 key：asset id（同一资产重复扫描 → 同一候选） */
-  key: string;
-  assetId: string;
-  kind: string;
-  name: string;
-  sourcePath: string;
-  platforms: string[];
-  sha256?: string;
-  /** 该资产为何算「未归属」：declared=false 或 平台未被覆盖（供 UI 展示决策依据） */
-  reason: string;
+/** 声明目标（调用方从资产行/文件行构造；存在性由调用方对当前采集校验） */
+export interface DeclareTarget {
+  /** assetId 模式：单文件条目 match.ids [assetId]；truthId 缺省从 id 的 name 段派生 */
+  assetId?: string;
+  /** path 模式：按文件整领 match.pathPrefix <精确路径>；truthId 缺省从 basename 派生 */
+  path?: string;
+  /** 目标资产 kind（assetId 模式由调用方从资产带出；confirm.kind 与其相同则 entry 省略 kind 键） */
+  kind?: string;
+  /** platforms 缺省（调用方带出目标资产自声明 platforms；空 = 不参与平台对账，entry 省略 platforms 键） */
+  platforms?: string[];
 }
 
 export interface IntakeConfirm {
-  /** 本单候选 key */
-  key: string;
-  /** 目标 registry.d 条目 id（truthId）；缺省 = 资产 id 的 name 段 */
-  truthId: string;
-  /** kind 覆盖（缺省沿用资产 kind） */
+  /** 目标 registry.d 条目 id（truthId）；缺省 = assetId 的 name 段或 path 的 basename（defaultTruthId 风格） */
+  truthId?: string;
+  /** kind 覆盖（缺省不写 kind 键 = 不覆盖命中资产 kind） */
   kind?: string;
-  /** 声明的平台归属（缺省沿用资产自声明 platforms；空 = 不参与平台对账） */
+  /** 声明的平台归属（缺省沿用目标自声明 platforms；空 = 不参与平台对账） */
   platforms?: string[];
   /** 归属元数据（owner/category/lifecycle…） */
   meta?: Record<string, unknown>;
@@ -50,43 +44,12 @@ export interface IntakeDeclaration {
   entry: Record<string, unknown>;
 }
 
-// 观测/派生 kind 不是可收编资产：custom（聚合观测）、project（登记派生）、service（机器运行时对象）、env（脱敏配置观测）
-const INTAKE_SKIP_KINDS = new Set(['custom', 'project', 'service', 'env']);
-const INTAKE_SKIP_ID_PREFIXES = ['registry:unmatched-'];
-
-/**
- * 候选发现（纯函数）：扫描 state.assets，找出「自建、内容型、未被任何 registry.d 声明覆盖」的平台资产。
- * - 被某条 entry 命中（哪怕只声明了 meta 没声明 platforms）→ 不算候选（已有归属记录）
- * - 观测/派生 kind（custom/project/service）不入候选：它们不是可收编的资产
- */
-export function buildIntakeCandidates(assets: Asset[], entries: IntakeEntry[]): IntakeCandidate[] {
-  const out: IntakeCandidate[] = [];
-  for (const a of assets) {
-    if (a.provenance !== 'first-party') continue;
-    if (!isTruthKind(a.kind)) continue;
-    if (INTAKE_SKIP_KINDS.has(a.kind)) continue;
-    if (INTAKE_SKIP_ID_PREFIXES.some((p) => a.id.startsWith(p))) continue;
-    if (entries.some((e) => matchesRegistryEntry(a, e))) continue;
-    if (a.platforms.length === 0) continue; // 无平台归属语义（adapter 等）不是「收编对象」
-    const reg = (a.payload as { registry?: { declared?: boolean } }).registry;
-    out.push({
-      key: a.id,
-      assetId: a.id,
-      kind: a.kind,
-      name: a.name,
-      sourcePath: a.source.path,
-      platforms: [...a.platforms].sort(),
-      ...(a.source.sha256 ? { sha256: a.source.sha256 } : {}),
-      reason: reg?.declared === true ? 'declared（未被任何 entry 的 match 覆盖）' : 'undeclared（自建未声明）',
-    });
-  }
-  out.sort((x, y) => x.key.localeCompare(y.key));
-  return out;
-}
-
-function defaultTruthId(assetId: string): string {
-  const tail = assetId.slice(assetId.indexOf(':') + 1);
-  return tail.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'intake';
+function defaultTruthId(target: DeclareTarget): string {
+  const raw =
+    target.assetId !== undefined
+      ? target.assetId.slice(target.assetId.indexOf(':') + 1)
+      : (target.path ?? '').split('/').pop() ?? '';
+  return raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'declare';
 }
 
 function yamlScalar(v: unknown): string {
@@ -115,32 +78,32 @@ function renderEntryYaml(entry: Record<string, unknown>): string {
 }
 
 /**
- * 确认单 → registry.d entry（校验 id 唯一且符合 entry 契约；返回可直接追加的 YAML）。
- * 返回 { ok:false, error } 时原因面向调用方（四成：id 冲突/无效平台/无此候选/契约不符）。
+ * 确认单 → registry.d entry（校验 truthId 唯一且符合 entry 契约；返回可直接追加的 YAML）。
+ * 返回 { ok:false, error } 时原因面向调用方（truthId 冲突/非法平台/目标形状不符/契约不符）。
+ * 存在性校验在调用方（对当前采集的 assets 按 id 或 source.path 查），本函数只做纯逻辑。
  */
 export function confirmIntake(
   confirm: IntakeConfirm,
-  candidate: IntakeCandidate | undefined,
-  assets: Asset[],
+  target: DeclareTarget,
   entries: IntakeEntry[]
 ): { ok: true; declaration: IntakeDeclaration } | { ok: false; error: string } {
-  if (!candidate) return { ok: false, error: `候选不存在（可能已被声明）：${confirm.key}` };
-  const id = (confirm.truthId ?? '').trim() || defaultTruthId(candidate.assetId);
+  if ((target.assetId !== undefined) === (target.path !== undefined)) {
+    return { ok: false, error: '声明目标必须二选一：assetId 或 path' };
+  }
+  const id = (confirm.truthId ?? '').trim() || defaultTruthId(target);
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) {
     return { ok: false, error: `truthId 非法（仅字母数字 . _ -，首字符字母数字）：${id}` };
   }
   if (entries.some((e) => e.id === id)) {
     return { ok: false, error: `truthId 已被占用：${id}（已有 entry 同名，请另取名或合并）` };
   }
-  const asset = assets.find((a) => a.id === candidate.assetId);
-  if (!asset) return { ok: false, error: `候选资产已不在当前采集中：${candidate.assetId}` };
-
-  const kind = confirm.kind ?? candidate.kind;
-  const platforms = confirm.platforms ?? candidate.platforms;
+  const match = target.assetId !== undefined ? { ids: [target.assetId] } : { pathPrefix: target.path };
+  const kind = confirm.kind ?? target.kind;
+  const platforms = confirm.platforms ?? target.platforms ?? [];
   const entry: Record<string, unknown> = {
     id,
-    match: { ids: [candidate.assetId] },
-    ...(kind !== candidate.kind ? { kind } : {}),
+    match,
+    ...(kind !== undefined && kind !== target.kind ? { kind } : {}),
     ...(confirm.meta && Object.keys(confirm.meta).length > 0 ? { meta: confirm.meta } : {}),
     // platforms 为空 = 不参与平台对账：省略该键（不写空数组）
     ...(platforms.length > 0 ? { platforms } : {}),

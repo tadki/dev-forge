@@ -16,11 +16,11 @@ function mkAsset(file: string, id = 'skill:demo', over: Partial<Asset> = {}): As
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'claude-global', path: file, sha256: 'abc' },
-    payload: { content: readFileSync(file, 'utf8') },
+    payload: { content: readFileSync(file, 'utf8'), registry: { declared: true } },
     ...over,
   };
 }
@@ -69,7 +69,7 @@ describe('devforge-shadow collector (class-1 platform落点观测)', () => {
 
   it('ignores third-party assets, non-absolute paths and non-claude-code platforms', async () => {
     const env = setup({ 'platform/skill-a/SKILL.md': 'a' });
-    const third = mkAsset(env.assets[0].source.path, 'skill:third', { provenance: 'third-party' });
+    const third = mkAsset(env.assets[0].source.path, 'skill:third', { payload: {} });
     const uri = { ...mkAsset(env.assets[0].source.path, 'skill:remote', { platforms: ['multica'] }), source: { collector: 'multica', path: 'multica://skills/x' } };
     const res = await devforgeShadowCollector.collect({ ...env.ctx, shadowAssets: () => [third, uri] } as never);
     const summary = res.assets.find((a) => a.id === 'custom:shadow-summary')!;

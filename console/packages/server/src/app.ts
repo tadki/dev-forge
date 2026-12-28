@@ -9,8 +9,8 @@ import type { StoreRecord } from '@forge/collectors';
 import { validateCollection } from '@forge/schema';
 import { checkAuth } from './auth.js';
 import { serveStatic } from './static.js';
-import { buildIntakeCandidates } from '@forge/collectors';
-import { executeIntakeConfirm, type IntakeConfirmInput } from './intake-action.js';
+import { executeDeclare, type DeclareInput } from './declare-action.js';
+import { isDeclared } from './declared.js';
 import type { MigrateOpInput, MigrateResult } from './migrate-action.js';
 import {
   listVersioningAssets,
@@ -35,7 +35,7 @@ export interface AppDeps {
   pushAssets: (assets: Asset[], collector: string) => void;
   /** workspace 注册表（console.config.yaml 权威，getter 以支持配置热重载）；项目页层级与顶栏过滤的数据源 */
   workspaces: () => WorkspaceDef[];
-  /** 服务启停（只允许注册表内 first-party · user 级单元）；注入以便测试/dry-run */
+  /** 服务启停（只允许已声明（registry.d 盖 declared）· user 级单元）；注入以便测试/dry-run */
   serviceAction: (unit: string, action: 'start' | 'stop' | 'restart') => Promise<{ ok: boolean; output: string }>;
   /** 平台对账报告（collectNow 已计算；缺失时调用端按当前 state 重算） */
   getReconcileReport: () => ReconcileReport;
@@ -55,8 +55,8 @@ export interface AppDeps {
   projectionLinks: () => Array<{ truthId: string; ref: string; status: string; linkedBy: string; linkedAt: string }>;
   /** forge 统一取用接口的路径依赖（devforgeRoot/home；来自 console.config） */
   forgeDeps: () => { devforgeRoot: string; home: string };
-  /** 收编（intake）声明的落点 registry.d 文件（默认 <devforge>/console/registry.d/owned.yaml） */
-  registryFile?: () => string;
+  /** 声明（declare，ADR-0011）的落点 registry.d 文件（默认 <devforge>/console/registry.d/owned.yaml） */
+  declareRegistryFile?: () => string;
   /** 资产版本树（@forge/versioning）依赖：未配置时 /api/versioning/* 返回 501 */
   versioningDeps?: () => VersioningEnv;
   /** 迁移引擎（@forge/migrate）动作：未配置时 /api/migrate/* 返回 501 */
@@ -155,7 +155,7 @@ export function createHandler(deps: AppDeps) {
         return json(res, 200, {
           counts,
           total: state.assets.length,
-          firstPartyTotal: state.assets.filter((a) => a.provenance === 'first-party').length,
+          declaredTotal: state.assets.filter(isDeclared).length,
           health,
           collectors: state.collectorStatus,
           diagnostics: state.diagnostics.slice(-30),
@@ -210,12 +210,13 @@ export function createHandler(deps: AppDeps) {
         const kind = url.searchParams.get('kind');
         const kindSet = kind ? new Set(kind.split(',').map((k) => k.trim()).filter(Boolean)) : null;
         const q = (url.searchParams.get('q') ?? '').toLowerCase();
-        const provenance = url.searchParams.get('provenance');
+        const declared = url.searchParams.get('declared');
         const workspace = url.searchParams.get('workspace');
         const attachLevel = url.searchParams.get('attach');
         let list = state.assets;
         if (kindSet) list = list.filter((a) => kindSet.has(a.kind));
-        if (provenance) list = list.filter((a) => a.provenance === provenance);
+        if (declared === 'true') list = list.filter(isDeclared);
+        if (declared === 'false') list = list.filter((a) => !isDeclared(a));
         if (attachLevel) list = list.filter((a) => a.attach.level === attachLevel);
         if (workspace) {
           list = list.filter(
@@ -324,7 +325,7 @@ export function createHandler(deps: AppDeps) {
         const kindSet = kindFilter ? new Set(kindFilter.split(',').map((k) => k.trim()).filter(Boolean)) : null;
         const nodes = state.assets
           .filter((a) => !kindSet || kindSet.has(a.kind))
-          .map((a) => ({ id: a.id, kind: a.kind, name: a.name, attach: a.attach, provenance: a.provenance }));
+          .map((a) => ({ id: a.id, kind: a.kind, name: a.name, attach: a.attach, declared: isDeclared(a) }));
         const ids = new Set(nodes.map((n) => n.id));
         const edges = state.relations.filter((r) => ids.has(r.from) && ids.has(r.to));
         return json(res, 200, { nodes, edges });
@@ -351,8 +352,8 @@ export function createHandler(deps: AppDeps) {
         }
         const asset = state.assets.find((a) => a.id === `service:systemd-${unit}` || a.id === `service:${unit}` || a.source.path === `systemd://user/${unit}` || a.source.path === `systemd://system/${unit}`);
         if (!asset) return json(res, 404, { error: 'unit 不在注册表中', unit });
-        if (asset.provenance !== 'first-party') {
-          return json(res, 403, { error: '外部/第三方服务不做启停（仅限自建）', unit });
+        if (!isDeclared(asset)) {
+          return json(res, 403, { error: '未声明服务不做启停（仅限已声明自建）', unit });
         }
         const isRepoSync = asset.id.startsWith('service:repo-sync-');
         const scope = (asset.payload as { scope?: string }).scope;
@@ -468,23 +469,19 @@ export function createHandler(deps: AppDeps) {
         return json(res, 200, { ok: r.ok, assetId, op, output: r.output, ...(r.data ?? {}) });
       }
 
-      // 收编（intake）MVP：候选发现 + 确认归属（追加 registry.d 声明 → 重采后建 truthId）
-      if (path === '/api/intake/candidates' && req.method === 'GET') {
-        const candidates = buildIntakeCandidates(state.assets, deps.registryEntries());
-        return json(res, 200, { generatedAt: new Date().toISOString(), candidates });
-      }
-      if (path === '/api/intake/confirm' && req.method === 'POST') {
-        if (!deps.registryFile) return json(res, 500, { error: 'registryFile 未配置（intake 不可用）' });
-        let body: IntakeConfirmInput;
+      // 声明（declare，ADR-0011：intake 收编退役）：未声明文件/资产 → 追加 registry.d 声明 → 重采后盖 declared
+      if (path === '/api/declare' && req.method === 'POST') {
+        if (!deps.declareRegistryFile) return json(res, 500, { error: 'declareRegistryFile 未配置（declare 不可用）' });
+        let body: DeclareInput;
         try {
-          body = JSON.parse(await readBody(req, 64 * 1024)) as IntakeConfirmInput;
+          body = JSON.parse(await readBody(req, 64 * 1024)) as DeclareInput;
         } catch {
           return json(res, 400, { error: 'invalid json' });
         }
-        const result = await executeIntakeConfirm(body, {
+        const result = await executeDeclare(body, {
           assets: state.assets,
           entries: deps.registryEntries(),
-          registryFile: deps.registryFile(),
+          registryFile: deps.declareRegistryFile(),
         });
         if (result.status === 'gone') return json(res, 409, { error: result.output });
         if (result.status === 'invalid') return json(res, 400, { error: result.output });

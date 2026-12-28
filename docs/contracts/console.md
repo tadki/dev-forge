@@ -34,8 +34,9 @@
 | `applies` | `{ workspaces?, projects?, agents: { include?, except? }?, origin: native\|overlay? }` | 生效域细化；缺省 = 自挂载点向下全量继承 |
 | `enforcement` | `enforced \| advisory \| derived` | 强制力 |
 | `platforms` | `claude-code \| multica`（`PLATFORM_IDS`） | 当前生效平台 |
-| `provenance` | `first-party \| third-party` | 归属（第三方 → 依赖架） |
-| `meta` | `{ owner, lifecycle: stable\|experimental\|deprecated, criticality: high\|medium\|low, runtime: claude-code\|multica\|both\|standalone }` | 通用 metadata 词汇表；registry.d 声明盖戳优先于采集器推断 |
+| `meta` | `{ owner, lifecycle: stable\|experimental\|deprecated, criticality: high\|medium\|low, runtime: claude-code\|multica\|both\|standalone }` | 通用 metadata 词汇表；registry.d 声明盖章写入 |
+
+归属唯一标签 = `payload.registry.declared`（registry.d overlay 命中盖章，附 `declaredBy`；未命中 = 未声明 = 外部，无中间态。ADR-0011：provenance 字段已退役，扫描器不带归属语义）。
 | `source` | `{ collector, path, locator, sha256, … }` | 溯源（「不用查源码」的依据）；sha256 兼作漂移分组 |
 | `payload` | kind 专属 | 见 `payloadSchemas` |
 | `state` | `applied \| drifted \| stale \| unverified` | 投影/声明状态 |
@@ -83,15 +84,15 @@
 
 | 域 | 端点 |
 |---|---|
-| 总览/资产/图 | `GET /api/overview`、`GET /api/assets`（`?kind=&scope=&q=&tag=`）、`GET /api/assets/:id`、`GET /api/graph`、`GET /api/effective`（有效 harness 解析）、`GET /api/workspaces`、`GET /api/platforms` |
+| 总览/资产/图 | `GET /api/overview`、`GET /api/assets`（`?kind=&q=&declared=&workspace=&attach=`）、`GET /api/assets/:id`、`GET /api/graph`、`GET /api/effective`（有效 harness 解析）、`GET /api/workspaces`、`GET /api/platforms` |
 | 事件 | `GET /api/events`（SSE：资产变更 / firelog tail / 报告更新） |
 | 对账动作 | `GET/POST /api/reconcile`、`POST /api/reconcile/actions`（confirm 门） |
 | 服务动作 | `POST /api/services/actions`（confirm 门） |
 | 规则开关 | `POST /api/hooks/rules/toggle` |
 | 兜底推送 | `POST /api/custom/assets` |
-| 版本树 | `/api/versioning/assets/:id/…`（见 [versioning.md](versioning.md)） |
+| 版本树 | `/api/versioning/assets`（清单只列 registry 组合）、`/api/versioning/assets/:id/…`（见 [versioning.md](versioning.md)） |
 | 迁移 | `POST /api/migrate/{plan,apply,rollback}`（见 [migrate.md](migrate.md)） |
-| 收编 | `GET /api/intake/candidates`、`POST /api/intake/confirm`（见 [migrate.md](migrate.md)） |
+| 声明 | `POST /api/declare`（confirm 门；assetId = 单条目 `match.ids`，path = 按文件整领 `match.pathPrefix`；见 [migrate.md](migrate.md)） |
 | forge | `/api/forge/assets/:ref[/history|/versions]`、`POST …/sync`、`POST …/adopt`（见 [forge-cli.md](forge-cli.md)） |
 
 ## 6. 注册中心行为

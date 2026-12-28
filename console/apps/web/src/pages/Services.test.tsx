@@ -12,11 +12,10 @@ function row(payload: Record<string, unknown>, over: Partial<AssetLite> = {}): A
     summary: '',
     attach: { level: 'user' },
     enforcement: 'enforced',
-    provenance: 'first-party',
     platforms: ['claude-code'],
     enabled: true,
     source: { collector: 'test', path: '/e2e/gqt.json' },
-    payload,
+    payload: { registry: { declared: true }, ...payload },
     tags: [],
     ...over,
   };
@@ -52,9 +51,9 @@ describe('ServiceSwitch repo-sync 状态分支', () => {
     expect(html).not.toContain('button');
   });
 
-  it('非自建（EXT）repo-sync 行不提供启停按钮', () => {
-    const html = renderToStaticMarkup(<ServiceSwitch row={row({ active: 'dead' }, { provenance: 'third-party' })} onAction={() => undefined} />);
-    expect(html).toContain('EXT 外部');
+  it('未声明（EXT）repo-sync 行不提供启停按钮', () => {
+    const html = renderToStaticMarkup(<ServiceSwitch row={row({ active: 'dead' }, { payload: { active: 'dead' } })} onAction={() => undefined} />);
+    expect(html).toContain('未声明');
     expect(html).not.toContain('<button');
   });
 });

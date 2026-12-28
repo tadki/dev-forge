@@ -21,11 +21,11 @@ function mkAsset(id: string, path: string): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path },
-    payload: { content: 'body' },
+    payload: { content: 'body', registry: { declared: true } },
   };
 }
 

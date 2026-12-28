@@ -25,7 +25,7 @@ describe('planRows', () => {
 });
 
 describe('ACTION_LABEL / defaultTruthId', () => {
-  it('labels actions and derives intake truthId defaults', () => {
+  it('labels actions and derives declared truthId defaults', () => {
     expect(ACTION_LABEL.update).toBe('更新');
     expect(defaultTruthId('skill:My Cool_Skill!')).toBe('My-Cool_Skill');
     expect(defaultTruthId('weird')).toBe('weird');

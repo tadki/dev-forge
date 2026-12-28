@@ -135,7 +135,7 @@ export const servicesCollector: Collector = {
           name: 'multica daemon',
           summary: daemonAlive ? `进程在运行（${lifecycle}）` : `进程未运行（${lifecycle}）`,
           attach: { level: 'user' },
-          provenance: 'third-party',
+
           enforcement: 'enforced',
           platforms: [],
           enabled: true,
@@ -166,7 +166,7 @@ export const servicesCollector: Collector = {
           name: `${b.label} 桥（残留脚本）`,
           summary: '计划任务已删除，脚本残留',
           attach: { level: 'user' },
-          provenance: 'third-party',
+
           enforcement: 'advisory',
           platforms: [],
           enabled: false,
@@ -186,7 +186,7 @@ export const servicesCollector: Collector = {
           name: `${b.label} 桥（windows 登录任务 · ${statusWord}）`,
           summary: script ? script.split('\n').join(' ').slice(0, 120) : '脚本不存在（任务仍在）',
           attach: { level: 'user' },
-          provenance: 'third-party',
+
           enforcement: 'advisory',
           platforms: [],
           enabled: statusWord !== 'Disabled',

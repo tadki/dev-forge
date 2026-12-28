@@ -119,7 +119,7 @@ export async function editRegistryPlatforms(
 }
 
 /**
- * 声明即归属：把 registry.d 的 meta/归属盖到匹配资产上（覆盖采集器推断）；
+ * 声明即归属：把 registry.d 的 meta/归属盖到匹配资产上；
  * entry.platforms 声明平台归属时同步盖到 asset.platforms（Owner 2026-11-11：dev-forge 内部文件
  * 的扫描路径证明不了平台归属，归属由声明层决定；未声明 platforms 的 entry 不动资产声明）。
  * entry.kind 声明 kind 覆盖时改写资产 kind 并同步改 id 前缀（保持 kind:name 不变量）；
@@ -127,7 +127,7 @@ export async function editRegistryPlatforms(
  * （Owner 2026-11-18）。
  * 指纹核对（Owner 2026-11-18）：核对「是不是同一个东西」不能只看名称/路径——entry 声明了 sha256 时
  * 与实测 source.sha256 比对，不符则该条声明不生效（fallthrough 下一条 entry）+ warn 提醒重新认可。
- * 未匹配声明 → 合成 registry:unmatched-* 资产 + 诊断；自建未声明 → payload.registry.declared=false。
+ * 未匹配声明 → 合成 registry:unmatched-* 资产 + 诊断；未命中资产保持原样。
  */
 export function applyRegistryOverlay(state: RegistryState, entries: RegistryEntry[]): RegistryState {
   const matchedEntryIds = new Set<string>();
@@ -147,12 +147,7 @@ export function applyRegistryOverlay(state: RegistryState, entries: RegistryEntr
       entry = e;
       break;
     }
-    if (!entry) {
-      if (asset.provenance === 'first-party') {
-        return { ...asset, payload: { ...asset.payload, registry: { declared: false } } };
-      }
-      return asset;
-    }
+    if (!entry) return asset;
     matchedEntryIds.add(entry.id);
     const idTail = asset.id.slice(asset.id.indexOf(':') + 1);
     const kindOverride =
@@ -161,7 +156,6 @@ export function applyRegistryOverlay(state: RegistryState, entries: RegistryEntr
     return {
       ...asset,
       ...kindOverride,
-      provenance: 'first-party' as const,
       ...(entry.platforms ? { platforms: entry.platforms } : {}),
       ...(entry.platforms && exempt === 'none' ? { source: sourceRest } : {}),
       meta: { ...entry.meta, ...asset.meta },
@@ -185,7 +179,6 @@ export function applyRegistryOverlay(state: RegistryState, entries: RegistryEntr
       attach: { level: 'user' },
       enforcement: 'advisory',
       platforms: [],
-      provenance: 'first-party',
       tags: ['registry', 'unmatched'],
       enabled: true,
       source: { collector: 'registry-overlay', path: entry.file, platform: 'none' },

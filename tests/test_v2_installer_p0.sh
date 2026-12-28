@@ -148,6 +148,35 @@ V1_COUNT=$(count_v1_entries)
 grep -q "hook points registered" "$FIXTURE/install1.log" \
     && pass "1e: verify OK reported by bootstrap" || fail "1e: no verify-OK in bootstrap log"
 
+separator "1f. verify JSON"
+VERIFY_SETTINGS="$FIXTURE/verify-settings.json"
+cp "$SETTINGS" "$VERIFY_SETTINGS"
+verify_json() {
+    node "$PATCHER" verify --settings "$VERIFY_SETTINGS" --manifest "$MANIFEST" --global-hooks "$WRAPPER_DIR" --json > "$FIXTURE/verify-output.json"
+}
+verify_json; RC=$?
+if [ "$RC" -eq 0 ] && node -e 'const x=require(process.argv[1]); process.exit(x.ok === true && Array.isArray(x.missing) && x.missing.length === 0 && Array.isArray(x.stale) && x.stale.length === 0 ? 0 : 1)' "$FIXTURE/verify-output.json"; then
+    pass "1f: verify JSON reports healthy registration"
+else
+    fail "1f: verify JSON healthy result or exit code incorrect"
+fi
+node -e 'const fs=require("fs"); const p=process.argv[1]; const x=JSON.parse(fs.readFileSync(p)); delete x.hooks.Stop; fs.writeFileSync(p, JSON.stringify(x));' "$VERIFY_SETTINGS"
+cp "$VERIFY_SETTINGS" "$FIXTURE/verify-before.json"
+verify_json; RC=$?
+if [ "$RC" -eq 1 ] && node -e 'const x=require(process.argv[1]); process.exit(x.ok === false && Array.isArray(x.missing) && x.missing.includes("Stop") && Array.isArray(x.stale) && x.stale.length === 0 ? 0 : 1)' "$FIXTURE/verify-output.json" && cmp -s "$VERIFY_SETTINGS" "$FIXTURE/verify-before.json"; then
+    pass "1g: verify JSON reports missing registration without writing"
+else
+    fail "1g: verify JSON missing result, exit code, or zero-write contract incorrect"
+fi
+cp "$SETTINGS" "$VERIFY_SETTINGS"
+node -e 'const fs=require("fs"); const p=process.argv[1]; const x=JSON.parse(fs.readFileSync(p)); x.hooks.Stop.push({matcher:"*",hooks:[{type:"command",command:"/other/checkout/hook-wrapper.sh Stop unified-hook"}]}); fs.writeFileSync(p, JSON.stringify(x));' "$VERIFY_SETTINGS"
+verify_json; RC=$?
+if [ "$RC" -eq 1 ] && node -e 'const x=require(process.argv[1]); process.exit(x.ok === false && Array.isArray(x.missing) && Array.isArray(x.stale) && x.stale.length > 0 ? 0 : 1)' "$FIXTURE/verify-output.json"; then
+    pass "1h: verify JSON reports stale registration"
+else
+    fail "1h: verify JSON stale result or exit code incorrect"
+fi
+
 #####################################################################
 # 2. 幂等：二次运行 settings diff=0（契约：备份无条件，每次运行 +1）
 #####################################################################

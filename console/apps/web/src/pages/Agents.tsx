@@ -68,8 +68,9 @@ export function AgentsPage(_props: { ctx: PageCtx }) {
   const [sel, setSel] = useState<string | null>(null);
 
   const rows = [...(agents.data?.assets ?? [])].sort((a, b) => a.name.localeCompare(b.name));
-  const ownRows = rows.filter((a) => a.provenance === 'first-party');
-  const discoveredRows = rows.filter((a) => a.provenance !== 'first-party');
+  const isDeclared = (a: AssetLite) => (a.payload as { registry?: { declared?: boolean } }).registry?.declared === true;
+  const ownRows = rows.filter(isDeclared);
+  const discoveredRows = rows.filter((a) => !isDeclared(a));
   const selId = sel ?? rows[0]?.id ?? null;
   const selected = rows.find((a) => a.id === selId);
   const detail = useQuery({
@@ -95,7 +96,7 @@ export function AgentsPage(_props: { ctx: PageCtx }) {
       <div className="page-head">
         <div>
           <h2>智能体</h2>
-          <div className="sub tagline">AGENTS · 自建 {ownRows.length} · 探测 {discoveredRows.length} · 部署 {rows.filter((a) => ((a.payload as AgentPayload).deployments ?? []).length > 0).length}</div>
+          <div className="sub tagline">AGENTS · 已声明 {ownRows.length} · 探测 {discoveredRows.length} · 部署 {rows.filter((a) => ((a.payload as AgentPayload).deployments ?? []).length > 0).length}</div>
         </div>
         <div className="page-actions">
           <a className="btn btn-ghost" href={`#/effective`} style={{ textDecoration: 'none' }}>有效 HARNESS →</a>
@@ -104,7 +105,7 @@ export function AgentsPage(_props: { ctx: PageCtx }) {
 
       <div className="grid" style={{ gridTemplateColumns: 'minmax(380px, 1fr) 1.2fr' }}>
         <div className="col">
-          <Panel title="自建 AGENTS" en={`FIRST-PARTY · ${ownRows.length}`}>
+          <Panel title="自建 AGENTS" en={`DECLARED · ${ownRows.length}`}>
             <div className="card-grid">
               {ownRows.map((a) => (
                 <AgentCard key={a.id} a={a} selId={selId} onSelect={setSel} />
@@ -118,7 +119,7 @@ export function AgentsPage(_props: { ctx: PageCtx }) {
                   <AgentCard key={a.id} a={a} selId={selId} onSelect={setSel} />
                 ))}
               </div>
-              <div className="dim" style={{ fontSize: 'var(--fs-label)', padding: '4px 0' }}>harness / 项目目录扫描发现，非自建 roster；确认为自建后可在 registry.d/owned.yaml 声明收编。</div>
+              <div className="dim" style={{ fontSize: 'var(--fs-label)', padding: '4px 0' }}>harness / 项目目录扫描发现，未声明；确认为自建后在文件页声明。</div>
             </Panel>
           )}
         </div>

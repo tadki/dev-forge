@@ -74,7 +74,7 @@ export function CustomPage(_props: { ctx: PageCtx }) {
         <textarea
           className="gate-input"
           style={{ height: 120, width: '100%' }}
-          placeholder='{"collectedAt":"…","assets":[{"id":"custom:my-thing","kind":"custom","name":"…","attach":{"level":"user"},"enforcement":"advisory","provenance":"first-party","source":{"collector":"push","path":"/tmp/x"}}]}'
+          placeholder='{"collectedAt":"…","assets":[{"id":"custom:my-thing","kind":"custom","name":"…","attach":{"level":"user"},"enforcement":"advisory","source":{"collector":"push","path":"/tmp/x"}}]}'
           value={pushText}
           onChange={(e) => setPushText(e.target.value)}
         />

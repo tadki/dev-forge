@@ -22,7 +22,7 @@ const mkAsset = (id: string): Asset => ({
   attach: { level: 'user' },
   enforcement: 'enforced',
   platforms: [],
-  provenance: 'first-party',
+
   tags: [],
   enabled: true,
   source: { collector: 'test', path: `/tmp/${id}` },

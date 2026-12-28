@@ -7,7 +7,6 @@ export interface AssetLite {
   applies?: { workspaces?: string[]; projects?: string[]; agents?: { include?: string[]; except?: string[] }; origin?: string };
   enforcement: string;
   platforms: string[];
-  provenance: 'first-party' | 'third-party';
   tags: string[];
   enabled: boolean;
   owner?: string;
@@ -39,7 +38,7 @@ export interface CollectorStatus {
 export interface Overview {
   counts: Record<string, number>;
   total: number;
-  firstPartyTotal: number;
+  declaredTotal: number;
   health: { status: string; generatedAt?: string; redlineCount: number };
   collectors: CollectorStatus[];
   diagnostics: Array<{ level: string; message: string; path?: string }>;
@@ -147,7 +146,6 @@ export interface PlatformAssetLite {
   path: string;
   platformId?: string;
   enabled: boolean;
-  provenance?: 'first-party' | 'third-party';
   platforms: string[];
 }
 export interface PlatformKindContract {
@@ -163,8 +161,8 @@ export interface PlatformKindContract {
   read?: PlatformReadChannel;
   write?: PlatformWriteChannel;
   assetCount: number;
-  /** 自建（provenance=first-party）资产数 */
-  firstPartyCount: number;
+  /** 已声明（registry.d 盖章，payload.registry.declared）资产数 */
+  declaredAssetCount: number;
   collectors: string[];
   assets: PlatformAssetLite[];
 }
@@ -179,13 +177,13 @@ export interface PlatformsView {
   declaredCount: number;
   unadapted: {
     assetCount: number;
-    kinds: Array<{ kind: string; count: number; firstPartyCount: number; collectors: string[]; assets: PlatformAssetLite[] }>;
+    kinds: Array<{ kind: string; count: number; declaredAssetCount: number; collectors: string[]; assets: PlatformAssetLite[] }>;
   };
   generatedAt: string;
   diagnostics: Array<{ level: string; message: string; path?: string }>;
 }
 
 export interface GraphData {
-  nodes: Array<{ id: string; kind: string; name: string; attach: { level: string; ref?: string }; provenance: string }>;
+  nodes: Array<{ id: string; kind: string; name: string; attach: { level: string; ref?: string }; declared: boolean }>;
   edges: Array<{ from: string; to: string; type: string }>;
 }

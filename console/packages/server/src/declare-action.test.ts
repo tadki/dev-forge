@@ -17,7 +17,6 @@ function mk(id: string, kind: Asset['kind'], over: Partial<Asset> = {}): Asset {
     attach: { level: 'user' },
     enforcement: 'enforced',
     platforms: ['claude-code'],
-    provenance: 'first-party',
     tags: [],
     enabled: true,
     source: { collector: 'test', path: `/tmp/${id}`, sha256: 'a'.repeat(64) },
@@ -39,8 +38,8 @@ const state: RegistryState = {
     mk('skill:covered', 'skill'),
     mk('skill:loose', 'skill'),
     mk('agent:loose-agent', 'agent', { platforms: ['multica'] }),
-    mk('custom:observation', 'custom'),
-    mk('skill:third', 'skill', { provenance: 'third-party' }),
+    mk('skill:shared-record-a', 'skill', { source: { collector: 'test', path: '/tmp/shared-file.json', sha256: 'b'.repeat(64) } }),
+    mk('skill:shared-record-b', 'skill', { platforms: ['multica'], source: { collector: 'test', path: '/tmp/shared-file.json', sha256: 'b'.repeat(64) } }),
   ],
   relations: [],
   diagnostics: [],
@@ -49,7 +48,7 @@ const state: RegistryState = {
 };
 
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), 'forge-intake-'));
+  root = mkdtempSync(join(tmpdir(), 'forge-declare-'));
   ownedYaml = join(root, 'owned.yaml');
   writeFileSync(ownedYaml, OWNED_HEADER);
 
@@ -61,7 +60,7 @@ beforeAll(async () => {
     pushAssets: () => undefined,
     platforms: () => [],
     registryEntries: () => [{ id: 'already-owned', match: { ids: ['skill:covered'] }, file: ownedYaml }],
-    registryFile: () => ownedYaml,
+    declareRegistryFile: () => ownedYaml,
     serviceAction: async () => ({ ok: true, output: '' }),
     getReconcileReport: () => ({ generatedAt: '', items: [], summary: { missing: 0, undeclared: 0, drift: 0, store: 0, patch: 0, uncovered: 0, total: 0 } }),
     reconcileAction: async () => ({ status: 'gone', ok: false, output: '' }),
@@ -88,26 +87,23 @@ async function post(path: string, body: unknown): Promise<{ status: number; body
   return { status: res.status, body: await res.json() };
 }
 
-describe('GET /api/intake/candidates', () => {
-  it('lists undeclared first-party assets, excluding entry-covered / observational / third-party ones', async () => {
-    const res = await fetch(`${base}/api/intake/candidates`);
-    const body = (await res.json()) as { candidates: Array<{ key: string; reason: string }> };
-    expect(res.status).toBe(200);
-    expect(body.candidates.map((c) => c.key)).toEqual(['agent:loose-agent', 'skill:loose']);
-    expect(body.candidates[0].reason).toBeTruthy();
-  });
-});
-
-describe('POST /api/intake/confirm', () => {
+describe('POST /api/declare（assetId 模式）', () => {
   it('requires confirm:true', async () => {
-    const r = await post('/api/intake/confirm', { key: 'skill:loose', truthId: 'loose-skill' });
+    const r = await post('/api/declare', { assetId: 'skill:loose', truthId: 'loose-skill' });
     expect(r.status).toBe(400);
     expect(String(r.body.error)).toContain('confirm');
   });
 
+  it('rejects a request with both or neither of assetId/path', async () => {
+    expect((await post('/api/declare', { confirm: true })).status).toBe(400);
+    const both = await post('/api/declare', { assetId: 'skill:loose', path: '/tmp/skill:loose', confirm: true });
+    expect(both.status).toBe(400);
+    expect(String(both.body.error)).toContain('二选一');
+  });
+
   it('appends the declaration to the registry file and triggers recollect', async () => {
     afterActionCalls = 0;
-    const r = await post('/api/intake/confirm', { key: 'skill:loose', truthId: 'loose-skill', meta: { owner: 'jerry' }, confirm: true });
+    const r = await post('/api/declare', { assetId: 'skill:loose', truthId: 'loose-skill', meta: { owner: 'jerry' }, confirm: true });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, truthId: 'loose-skill' });
     const text = readFileSync(ownedYaml, 'utf8');
@@ -126,26 +122,32 @@ describe('POST /api/intake/confirm', () => {
     expect(loaded.diagnostics).toHaveLength(0);
   });
 
+  it('defaults truthId from the asset id name segment', async () => {
+    const r = await post('/api/declare', { assetId: 'agent:loose-agent', confirm: true });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, truthId: 'loose-agent' });
+  });
+
   it('rejects a duplicate truthId and leaves the file untouched', async () => {
     const before = readFileSync(ownedYaml, 'utf8');
     // 已有 entry（registryEntries 静态注入）：同 id 必须拒绝
-    const r = await post('/api/intake/confirm', { key: 'agent:loose-agent', truthId: 'already-owned', confirm: true });
+    const r = await post('/api/declare', { assetId: 'skill:covered', truthId: 'already-owned', confirm: true });
     expect(r.status).toBe(400);
     expect(String(r.body.error)).toContain('已被占用');
     expect(readFileSync(ownedYaml, 'utf8')).toBe(before);
   });
 
-  it('409s when the candidate key is unknown or no longer undeclared', async () => {
-    const r = await post('/api/intake/confirm', { key: 'skill:covered', truthId: 'covered', confirm: true });
+  it('409s when the assetId is missing from the current collection', async () => {
+    const r = await post('/api/declare', { assetId: 'skill:ghost', truthId: 'ghost', confirm: true });
     expect(r.status).toBe(409);
   });
 
   it('rolls the file back when post-write verification fails', async () => {
     const before = readFileSync(ownedYaml, 'utf8');
     // 直接打动作层：verify 注入为恒 false 模拟「写入后读不回」
-    const { executeIntakeConfirm } = await import('./intake-action.js');
-    const result = await executeIntakeConfirm(
-      { key: 'agent:loose-agent', truthId: 'rollback-test', confirm: true },
+    const { executeDeclare } = await import('./declare-action.js');
+    const result = await executeDeclare(
+      { assetId: 'skill:loose', truthId: 'rollback-test', confirm: true },
       {
         assets: state.assets,
         entries: [{ id: 'already-owned', match: { ids: ['skill:covered'] }, file: ownedYaml }],
@@ -159,10 +161,35 @@ describe('POST /api/intake/confirm', () => {
   });
 
   it('writes a backup before modifying the registry file', async () => {
-    const r = await post('/api/intake/confirm', { key: 'agent:loose-agent', truthId: 'agent-loose', confirm: true });
+    const r = await post('/api/declare', { assetId: 'skill:covered', truthId: 'covered-again', confirm: true });
     expect(r.status).toBe(200);
     const backups = readdirSync(root).filter((f) => f.startsWith('owned.yaml.forge-bak-'));
     expect(backups.length).toBeGreaterThanOrEqual(1);
     expect(existsSync(ownedYaml)).toBe(true);
+  });
+});
+
+describe('POST /api/declare（path 模式：按文件整领）', () => {
+  it('appends a pathPrefix entry claiming the whole file, platforms unioned across records', async () => {
+    const r = await post('/api/declare', { path: '/tmp/shared-file.json', confirm: true });
+    expect(r.status).toBe(200);
+    const body = r.body;
+    expect(body.ok).toBe(true);
+    expect(body.truthId).toBe('shared-file.json'); // basename 派生
+    const text = readFileSync(ownedYaml, 'utf8');
+    expect(text).toContain('pathPrefix: "/tmp/shared-file.json"');
+    expect(text).toContain('platforms: [claude-code, multica]');
+    // 追加条目能被真实 registry 加载读回
+    const { loadRegistryEntries } = await import('@forge/collectors');
+    const loaded = await loadRegistryEntries(root);
+    const entry = loaded.entries.find((e) => e.id === 'shared-file.json');
+    expect(entry?.match.pathPrefix).toBe('/tmp/shared-file.json');
+    expect(loaded.diagnostics).toHaveLength(0);
+  });
+
+  it('rejects a path that is not in the current collection', async () => {
+    const r = await post('/api/declare', { path: '/tmp/never-collected.md', confirm: true });
+    expect(r.status).toBe(400);
+    expect(String(r.body.error)).toContain('path 不在当前采集中');
   });
 });

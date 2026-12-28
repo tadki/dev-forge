@@ -17,7 +17,7 @@ function mkAsset(id: string, kind: Asset['kind'], path: string, payload: Record<
     attach: { level: 'platform' },
     enforcement: 'enforced',
     platforms,
-    provenance: 'first-party',
+
     tags: [],
     enabled: true,
     source: { collector: 'test', path },

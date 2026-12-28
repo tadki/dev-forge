@@ -15,6 +15,7 @@ export type ReconcileItemType =
   | 'content-drift'
   | 'store-drift'
   | 'patch-drift'
+  | 'hook-registration-drift'
   | 'uncovered-assets'
   | 'ledger-orphan'
   | 'ledger-dangling'
@@ -185,7 +186,7 @@ function buildLedgerConsistencyItems(
   // 覆盖对照：声明为自建（registry 盖章）的内容型资产，名册里必须有记录（入库环节遗漏）
   for (const a of state.assets) {
     if (!isTruthKind(a.kind)) continue;
-    if (a.provenance !== 'first-party') continue;
+    if ((a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true) continue;
     const declared = (a.payload as { registry?: { declared?: boolean } } | undefined)?.registry?.declared === true;
     if (!declared || store.has(a.id)) continue;
     items.push({
@@ -355,6 +356,22 @@ function buildPatchDriftItems(state: { assets: Asset[] }): ReconcileItem[] {
         ],
       };
     });
+}
+
+function buildHookRegistrationDriftItems(state: { assets: Asset[] }): ReconcileItem[] {
+  return state.assets.flatMap((a) => {
+    if (a.id !== 'custom:devforge-hook-registration-verify') return [];
+    const v = (a.payload as { registrationVerify?: { ok: boolean; missing: string[]; stale: string[]; error?: string; settingsPath: string; manifestPath: string; engineDir: string; scriptPath: string } }).registrationVerify;
+    if (!v || v.ok !== false) return [];
+    return [{
+      key: 'hook-registration-drift', type: 'hook-registration-drift' as const, severity: 'warn' as const,
+      platform: 'claude-code', name: 'Hooks 注册漂移', detail: v.error ?? '安装器 verify 检测到注册漂移',
+      copies: [...v.missing.map((name) => ({ assetId: a.id, name: `缺失：${name}`, path: v.settingsPath, platforms: ['claude-code'] })),
+        ...v.stale.map((name) => ({ assetId: a.id, name: `过期：${name}`, path: v.settingsPath, platforms: ['claude-code'] }))],
+      actions: [{ id: 'reapply', direction: 'local-to-platform' as const, label: '重跑安装器 merge', executable: true,
+        steps: [{ type: 'command' as const, cmd: ['node', v.scriptPath, 'merge', '--settings', v.settingsPath, '--manifest', v.manifestPath, '--global-hooks', v.engineDir], note: '重跑安装器 merge' }] }],
+    }];
+  });
 }
 
 /**
@@ -559,7 +576,7 @@ export function buildReconcileReport(
   const NET_EXCLUDED_KINDS = new Set(['custom']);
   const uncoveredGroups = new Map<string, Asset[]>();
   for (const a of state.assets) {
-    if (a.provenance !== 'first-party' || a.platforms.length === 0 || covered.has(a.id)) continue;
+    if ((a.payload as { registry?: { declared?: boolean } }).registry?.declared !== true || a.platforms.length === 0 || covered.has(a.id)) continue;
     if (NET_EXCLUDED_KINDS.has(a.kind) || a.id.startsWith('registry:unmatched-')) continue;
     const k = `${a.kind}:${[...a.platforms].sort().join('+')}`;
     uncoveredGroups.set(k, [...(uncoveredGroups.get(k) ?? []), a]);
@@ -677,6 +694,7 @@ export function buildReconcileReport(
   // 规则层（registry.d）↔ 名册层（store）：四项一致性校验（Owner 2026-11-18：两层为一体，分叉即提示）
   items.push(...buildLedgerConsistencyItems(state, opts, entries));
 
+  items.push(...buildHookRegistrationDriftItems(state));
   // 本地补丁 vs 现状：基线失配 → patch-drift（reapply 单向）
   items.push(...buildPatchDriftItems(state));
 
@@ -704,6 +722,7 @@ export function reconcileDiagnostics(report: ReconcileReport, limit = 30): Array
     'content-drift': '内容漂移',
     'store-drift': '库与生产分叉',
     'patch-drift': '补丁漂移',
+    'hook-registration-drift': 'Hooks 注册漂移',
     'uncovered-assets': '未纳入对账',
     'ledger-orphan': '名册孤儿记录',
     'ledger-dangling': 'declaredBy 悬空',

@@ -1,4 +1,6 @@
-# E2E 专用声明：只覆盖 fixture 的 multica:// 资产（store-drift 用例需要 agent:fronti declared）
+# E2E 专用声明：declared 口径（ADR-0011，provenance 退役）——覆盖 fixture 全部「自建」资产，
+# skill:ecc-deep-research（/e2e/.agents/）与 service:systemd-external-agent 保持未声明（供未声明侧断言），
+# /e2e/settings.json 永远未声明（ADR-0011 决策 7：多主人共享平台文件只观测）。
 # 不能依赖真实 console/registry.d/owned.yaml——CI 机器上没有 /home/jerry/tools/dev-forge 路径
 entries:
   - id: multica-platform-agents
@@ -15,3 +17,51 @@ entries:
     match: { pathPrefix: "multica://skills/" }
     platforms: [multica]
     meta: { owner: jerry, category: platform, lifecycle: stable, criticality: medium, runtime: multica }
+
+  - id: multica-workdirs
+    match: { pathPrefix: "multica://workdirs" }
+    meta: { owner: jerry, category: observe, lifecycle: stable, criticality: low, runtime: multica }
+
+  - id: e2e-kol-project
+    match: { pathPrefix: "/e2e/king-of-likes" }
+    meta: { owner: jerry, category: project, lifecycle: stable, criticality: high }
+
+  - id: e2e-godot-mcp-worktree
+    match: { pathPrefix: "/e2e/s5recheck-worktree" }
+    meta: { owner: jerry, category: project, lifecycle: stable, criticality: medium }
+
+  - id: e2e-rules-v2
+    match: { pathPrefix: "/e2e/rules-v2.json" }
+    meta: { owner: Atlas, category: rules, lifecycle: stable, criticality: high }
+
+  - id: e2e-hook-scripts
+    match: { pathPrefix: "/e2e/scripts/" }
+    meta: { owner: jerry, category: script, lifecycle: stable, criticality: medium }
+
+  - id: e2e-skill-recall
+    match: { pathPrefix: "/e2e/skills/" }
+    meta: { owner: jerry, category: skill, lifecycle: stable, criticality: medium }
+
+  - id: e2e-toolchain-report
+    match: { pathPrefix: "/e2e/toolchain-reports/" }
+    meta: { owner: jerry, category: report, lifecycle: stable, criticality: low }
+
+  - id: e2e-hook-firelog
+    match: { pathPrefix: "/e2e/hook-fire.log" }
+    meta: { owner: jerry, category: report, lifecycle: stable, criticality: low }
+
+  - id: e2e-hindsight-config
+    match: { pathPrefix: "/e2e/.hindsight/" }
+    meta: { owner: jerry, category: service, lifecycle: stable, criticality: medium }
+
+  - id: e2e-repo-sync
+    match: { pathPrefix: "/e2e/devforge/repo-sync/" }
+    meta: { owner: jerry, category: service, lifecycle: stable, criticality: medium }
+
+  - id: e2e-toolchain-start-all
+    match: { ids: ["service:systemd-toolchain-start-all.service"] }
+    meta: { owner: jerry, category: service, lifecycle: stable, criticality: high }
+
+  - id: e2e-grepai-watch
+    match: { ids: ["service:systemd-grepai-watch.service"] }
+    meta: { owner: jerry, category: service, lifecycle: stable, criticality: medium }
