@@ -3,6 +3,7 @@ import {
   buildTreeRows,
   diffLines,
   groupByKind,
+  isChannelComposition,
   pointerBadgeTone,
   pointerStatusText,
   pointerSummary,
@@ -97,5 +98,21 @@ describe('groupByKind', () => {
     ];
     expect(groupByKind(rows).map((g) => g.kind)).toEqual(['adapter', 'agent', 'weird']);
     expect(groupByKind(rows)[0].items[0].assetId).toBe('adapter:a');
+  });
+});
+
+describe('isChannelComposition（类 3 判定）', () => {
+  it('组合 ref 为 hook:* 时判为通道组合', () => {
+    expect(isChannelComposition('hook:devforge-hooks', [])).toBe(true);
+  });
+
+  it('成员含 hooks-registration.json 时判为通道组合', () => {
+    const members = [{ rel: 'bootstrap/hooks-registration.json', treePath: 'hooks-registration.json', truthSha256: 't', pointers: {} }];
+    expect(isChannelComposition('toolchain:devforge', members)).toBe(true);
+  });
+
+  it('普通文件组合不是通道组合', () => {
+    const members = [{ rel: 'demo.sh', treePath: 'demo.sh', truthSha256: 't', pointers: {} }];
+    expect(isChannelComposition('script:demo', members)).toBe(false);
   });
 });

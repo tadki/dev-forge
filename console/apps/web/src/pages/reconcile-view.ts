@@ -7,6 +7,7 @@ export const RECONCILE_LABEL: Record<ReconcileItem['type'], string> = {
   'content-drift': '内容漂移',
   'store-drift': '库与生产分叉',
   'patch-drift': '补丁漂移',
+  'hook-registration-drift': 'Hooks 注册漂移',
   'uncovered-assets': '未纳入对账',
   'ledger-orphan': '名册孤儿记录',
   'ledger-dangling': 'declaredBy 悬空',

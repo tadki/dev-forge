@@ -122,20 +122,59 @@ export interface VMemberRow {
   /** 该成员被多个 ref 共享（组合件波及提示，批 D） */
   shared: boolean;
   sharedWith: string[];
+  /** 文件类型徽标（按 treePath 后缀通用判断；非 md/json 为 null） */
+  fileKind: 'md' | 'json' | null;
+  /** 包装资产成员（路径为包装文件或所属组合为包装 kind，ADR-0008/0012 类 2） */
+  wrapper: boolean;
+  /** 包装来源注记：包装文件 · 正文 / 包装文件 · 内容视图 */
+  wrapperNote?: string;
+}
+
+/** 包装 kind（ADR-0012 类 2）：所属组合为这些 kind 时成员按包装资产注记 */
+const WRAPPER_KINDS = new Set(['agent', 'skill', 'autopilot-registration', 'mcp-endpoint']);
+/** 包装文件路径（kindFileShape 产物；按 basename 通用识别） */
+const WRAPPER_FILES = new Set(['agent.md', 'agent.json', 'SKILL.md', 'skill.json', 'registration.json', 'endpoint.json']);
+
+function baseName(path: string): string {
+  const seg = path.split('/');
+  return seg[seg.length - 1] ?? path;
+}
+
+/** 文件类型徽标：按路径后缀判断（.md → md、.json → json，其余不显示） */
+export function fileKindOf(treePath: string): 'md' | 'json' | null {
+  const lower = treePath.toLowerCase();
+  if (lower.endsWith('.md')) return 'md';
+  if (lower.endsWith('.json')) return 'json';
+  return null;
+}
+
+/** 包装成员判定：路径命中包装文件或所属组合 kind 为包装 kind */
+export function isWrapperMember(treePath: string, kind = ''): boolean {
+  return WRAPPER_KINDS.has(kind) || WRAPPER_FILES.has(baseName(treePath));
+}
+
+/** 成员是否属于类 3 段级通道组合（组合 ref 为 hook:* 或成员含 hooks-registration.json） */
+export function isChannelComposition(assetId: string, members: VMember[] = []): boolean {
+  return assetId.startsWith('hook:') || members.some((m) => baseName(m.treePath) === 'hooks-registration.json' || baseName(m.rel) === 'hooks-registration.json');
 }
 
 /** members + usage → 成员行（rel 排序；consistent = 各指针 truthSha == pointers[p]） */
-export function memberRows(members: VMember[], usage: VUsage, currentRef = ''): VMemberRow[] {
+export function memberRows(members: VMember[], usage: VUsage, currentRef = '', kind = ''): VMemberRow[] {
   const rows = members.map((m) => {
     const perPlatform = Object.entries(m.pointers ?? {});
     const consistent = perPlatform.length === 0 ? true : perPlatform.every(([, sha]) => sha === m.truthSha256);
     const u = usage[m.rel];
+    const fileKind = fileKindOf(m.treePath);
+    const wrapper = isWrapperMember(m.treePath, kind);
     return {
       rel: m.rel,
       short: m.truthSha256.slice(0, 10),
       consistent,
       shared: u?.shared ?? false,
       sharedWith: (u?.refs ?? []).filter((r) => r !== currentRef),
+      fileKind,
+      wrapper,
+      ...(wrapper ? { wrapperNote: fileKind === 'json' ? '包装文件 · 内容视图' : '包装文件 · 正文' } : {}),
     };
   });
   return rows.sort((a, b) => a.rel.localeCompare(b.rel));

@@ -2,7 +2,33 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { apiGet, apiPost } from '../api';
 import { Badge, ConfirmCard, Panel, SectionHeader, SplitDiff } from '../components/ui';
-import { buildTreeRows, diffLines, groupByKind, memberRows, pointerStatusText, type VAssetDetail } from './version-tree';
+import { ChannelPanel } from '../components/ChannelPanel';
+import { RefsPanel } from '../components/RefsPanel';
+import {
+  buildTreeRows,
+  diffLines,
+  groupByKind,
+  isChannelComposition,
+  memberRows,
+  pointerStatusText,
+  type VAssetDetail,
+  type VMemberRow,
+} from './version-tree';
+
+/** 成员单元格：rel + 文件类型徽标（md/json）+ 包装资产来源注记（类 2，ADR-0012 决策 5） */
+export function MemberFileBadge({ row }: { row: VMemberRow }) {
+  return (
+    <span className="row" style={{ gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+      <span className="mono">{row.rel}</span>
+      {row.fileKind && <Badge tone="plain" title={`文件类型：${row.fileKind}`}>{row.fileKind}</Badge>}
+      {row.wrapper && row.wrapperNote && (
+        <span className="dim" title={row.wrapperNote} style={{ fontSize: 'var(--fs-label)' }}>
+          {row.wrapperNote}
+        </span>
+      )}
+    </span>
+  );
+}
 
 interface VAssetList {
   assets: Array<{ assetId: string; kind: string; name: string; declaredPlatforms: string[]; truthFiles: string[] }>;
@@ -128,9 +154,9 @@ function HistorySection({
                 <tr><th>成员</th><th>truth 指纹</th><th>一致性</th><th>共享</th></tr>
               </thead>
               <tbody>
-                {memberRows(d.members, d.usage ?? {}, selected).map((r) => (
+                {memberRows(d.members, d.usage ?? {}, selected, d.kind).map((r) => (
                   <tr key={r.rel}>
-                    <td className="mono">{r.rel}</td>
+                    <td><MemberFileBadge row={r} /></td>
                     <td className="mono dim" style={{ fontSize: 'var(--fs-label)' }}>{r.short}</td>
                     <td><Badge tone={r.consistent ? 'ok' : 'warn'}>{r.consistent ? '一致' : '漂移'}</Badge></td>
                     <td>{r.shared ? <Badge tone="plain">共享 · {r.sharedWith.join(', ')}</Badge> : <span className="dim">—</span>}</td>
@@ -265,6 +291,14 @@ export function VersionTreePage() {
                 </div>
                 {notice && <div className="dim mt mono" style={{ fontSize: 'var(--fs-label)' }}>{notice}</div>}
                 <HistorySection d={d} rows={rows} selected={selected ?? ''} setPending={setPending} />
+                {isChannelComposition(d.assetId, d.members) && (
+                  <div className="mt">
+                    <ChannelPanel />
+                  </div>
+                )}
+                <div className="mt">
+                  <RefsPanel assetId={d.assetId} />
+                </div>
               </>
             )}
           </div>

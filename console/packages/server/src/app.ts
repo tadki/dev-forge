@@ -4,7 +4,7 @@ import { forgeEnvelope, forgeHistory, forgeHistoryContent, forgeVersions, loadRe
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Asset } from '@forge/schema';
 import type { PlatformDef, ReconcileReport, RegistryEntry, RegistryState, WorkspaceDef } from '@forge/collectors';
-import { buildPlatformsView, contentFingerprint, isTruthKind, resolveEffective } from '@forge/collectors';
+import { buildPlatformsView, contentFingerprint, isTruthKind, refsOfAsset, resolveEffective, resolveRef } from '@forge/collectors';
 import type { StoreRecord } from '@forge/collectors';
 import { validateCollection } from '@forge/schema';
 import { checkAuth } from './auth.js';
@@ -318,6 +318,25 @@ export function createHandler(deps: AppDeps) {
             ? { source: 'store', recordHash: rec.hash.slice(0, 16), drift }
             : { source: 'collected' },
         });
+      }
+
+      if (path === '/api/refs' && req.method === 'GET') {
+        const byId = new Map(state.assets.map((a) => [a.id, a] as const));
+        const index: Array<{ from: string; to: string; pin?: string; status: string }> = [];
+        const inboundSets = new Map<string, Set<string>>();
+        for (const asset of state.assets) {
+          for (const node of refsOfAsset(asset)) {
+            if (node.ref === asset.id) continue;
+            const { status } = resolveRef(node, byId);
+            index.push({ from: asset.id, to: node.ref, ...(node.pin ? { pin: node.pin } : {}), status });
+            const set = inboundSets.get(node.ref) ?? new Set<string>();
+            set.add(asset.id);
+            inboundSets.set(node.ref, set);
+          }
+        }
+        const inbound: Record<string, string[]> = {};
+        for (const [id, set] of inboundSets) inbound[id] = [...set].sort();
+        return json(res, 200, { index, inbound });
       }
 
       if (path === '/api/graph') {
