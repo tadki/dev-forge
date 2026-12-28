@@ -453,8 +453,15 @@ cmd_tree() {
     local counts; counts=$(GIT_DIR="$tree" git rev-list --left-right --count "truth...$b" 2>/dev/null || echo "0	0")
     local behind=${counts%$'\t'*} ahead=${counts#*$'\t'}
     local tip; tip=$(GIT_DIR="$tree" git rev-parse --short "$b")
+    # 漂移 = 内容差异（与 @forge/versioning tree.drift 同口径）：提交图分叉但内容一致 → 不算漂移
     local drift="in-sync"
-    [ "$((ahead + behind))" -gt 0 ] && drift="DRIFTED(+${ahead}/-${behind})"
+    if [ "$((ahead + behind))" -gt 0 ]; then
+      if GIT_DIR="$tree" git diff --quiet truth "$b" 2>/dev/null; then
+        drift="in-sync(提交图 +${ahead}/-${behind}，内容一致)"
+      else
+        drift="DRIFTED(+${ahead}/-${behind})"
+      fi
+    fi
     echo "pointer ${p}: ${tip} ${drift}"
   done
   echo "--- commits (newest first) ---"

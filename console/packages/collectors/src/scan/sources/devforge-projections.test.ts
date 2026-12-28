@@ -229,4 +229,23 @@ describe('asset model v2: capture & stale chains', () => {
     expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('autopilot:b') && d.message.includes('分叉') && d.message.includes('共享件'))).toBe(true);
     rmSync(env.root, { recursive: true, force: true });
   });
+
+  it('truth sync commit subject pins assets HEAD sha (not no-commit)', async () => {
+    const env = mkEnv('v1');
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const { materialize } = await import('../../../../versioning/src/layouts.js');
+    const treeRoot = join(env.home, '.local', 'share', 'dev-forge', 'versioning');
+    const t = AssetTree.open('script:demo', { treeRoot });
+    t.syncTruth([{ treePath: 'demo.sh', content: 'v1' }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    materialize(t, 'claude-code', env.proj);
+    execFileSync('git', ['init', '-q'], { cwd: env.devforge });
+    execFileSync('git', ['add', '-A'], { cwd: env.devforge });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@l', 'commit', '-qm', 'assets init'], { cwd: env.devforge });
+    const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: env.devforge, encoding: 'utf8' }).trim();
+    writeFileSync(join(env.devforge, 'scripts', 'demo.sh'), 'v2');
+    await devforgeProjectionsCollector.collect(makeContext(env.cfg));
+    expect(t.log('truth', 1)[0]?.subject).toBe(`sync: from truth assets@${sha}`);
+    rmSync(env.root, { recursive: true, force: true });
+  });
 });

@@ -105,4 +105,20 @@ G=$("$FORGE" get "autopilot:multi@$H2:lib/helper.py")
 check "get @hash:path reads member" "$(echo "$G" | jq -r .content)" "helper=1"
 check "get @hash carries files list" "$(echo "$G" | jq -r '.files | keys | length')" "2"
 
+# 12) forge tree 漂移口径 = 内容 diff（与 @forge/versioning tree.drift 同口径）
+TREE3="$HOME/.local/share/dev-forge/versioning/script_drift.git"
+git init -q --bare "$TREE3"
+WT3="$SCRATCH/wt3"; mkdir -p "$WT3"; git init -q "$WT3"
+printf 'a\n' > "$WT3/f"; ( cd "$WT3" && git add -A && git -c user.name=t -c user.email=t@l commit -qm t1 )
+git -C "$WT3" push -q "$TREE3" "HEAD:refs/heads/truth" 2>/dev/null
+printf 'b\n' > "$WT3/f"; ( cd "$WT3" && git add -A && git -c user.name=t -c user.email=t@l commit -qm p1 )
+git -C "$WT3" push -q "$TREE3" "HEAD:refs/heads/projection/claude-code" 2>/dev/null
+TOUT3=$("$FORGE" tree script:drift 2>&1)
+echo "$TOUT3" | grep -q "DRIFTED" && echo "PASS: tree marks content drift" || { echo "FAIL: content drift not marked"; echo "$TOUT3"; fail=1; }
+# 同内容新提交（提交图分叉，内容一致）→ 不算漂移
+printf 'a\n' > "$WT3/f"; ( cd "$WT3" && git add -A && git -c user.name=t -c user.email=t@l commit -qm p2 )
+git -C "$WT3" push -q "$TREE3" "HEAD:refs/heads/projection/claude-code" 2>/dev/null
+TOUT4=$("$FORGE" tree script:drift 2>&1)
+echo "$TOUT4" | grep -q "DRIFTED" && { echo "FAIL: same-content graph divergence should not be DRIFTED"; echo "$TOUT4"; fail=1; } || echo "PASS: same-content graph divergence not drift"
+
 exit $fail
