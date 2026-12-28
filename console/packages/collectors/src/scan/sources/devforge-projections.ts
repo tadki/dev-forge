@@ -12,6 +12,7 @@
 //   扫描层只做簿记写（syncTruth / captureExternalChanges），不做仲裁（adopt/replay/指针移动）。
 import type { Relation } from '@forge/schema';
 import { AssetTree, captureExternalChanges, worktreePathFor } from '@forge/versioning';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -70,8 +71,6 @@ function scanTree(
 
 function assetRev(assetRoot: string): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
     return execFileSync('git', ['-C', assetRoot, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
   } catch {
     return 'no-commit';
