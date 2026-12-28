@@ -21,10 +21,10 @@ entry 字段（实测 2026-12-18；hybrid sidecar 退役后现存 10 条）：
 
 | 字段 | 必填 | 类型 | 语义 |
 |---|---|---|---|
-| `kind` | 是 | 枚举：`adapter` / `autopilot` / `toolchain` / `hook` / `script` | 资产类别 |
+| `kind` | 是 | 枚举：`adapter` / `autopilot` / `toolchain` / `hook` / `script`，包装 kind：`agent` / `skill` / `autopilot-registration` / `mcp-endpoint` | 资产类别 |
 | `name` | 是 | string | 人读名 |
 | `truth_files` | 是 | string[] | 运行闭包成员清单，相对 `assets/` 根；必须 ⊇ 脚本 import/source 图；同一文件可被多条 entry 声明（合法共享） |
-| `proj_rel` | 是 | string | 投影区相对路径，必须是目录；非主平台物化在 `proj_rel@<platform>` |
+| `proj_rel` | 是（包装 kind `agent` / `skill` / `autopilot-registration` / `mcp-endpoint` 不适用，可缺省） | string | 投影区相对路径，必须是目录；非主平台物化在 `proj_rel@<platform>` |
 | `platforms` | 否 | string[] | 适用的平台 id；缺省 = 平台无关 |
 | `primary_platform` | 否 | string | 主平台；非主平台以 `proj_rel@<platform>` 区分物化 |
 | `run` | 否 | string | 执行命令模板，`{proj}` 替换为投影根 |
