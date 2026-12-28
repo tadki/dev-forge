@@ -66,6 +66,26 @@ export interface CaptureResult {
   changedFiles: string[];
 }
 
+/** 内存文件成员（类 2 包装资产投影捕获的入参形状） */
+export interface CaptureFile {
+  treePath: string;
+  content: Buffer | string;
+}
+
+/**
+ * 内存文件捕获：把一组内存文件快照与 projection/<platform> 分支当前内容比较。
+ * 无差异 → 返回 null 不产生提交；有差异 → 以该快照提交到投影分支（提交/空提交门控复用
+ * commitProjection → commitFiles 单一实现，不另写 git 逻辑）。
+ */
+export function captureFiles(
+  tree: AssetTree,
+  platform: string,
+  files: CaptureFile[],
+  message?: string
+): string | null {
+  return tree.commitProjection(platform, files, message ?? `capture: ${platform} snapshot`);
+}
+
 /**
  * 外部改动捕获：目录内容 vs 投影分支 tip。
  * - 修改/新增：目录里的文件内容与 tip 不同（或 tip 没有）→ 纳入提交

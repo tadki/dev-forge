@@ -10,14 +10,16 @@
 // - 共享件：组合成员被多个组合声明（usedBy>1）时，分叉 warn 附 adopt 波及面提示。
 // - 边界契约：组合解析归 store/composition（单一实现）；树操作归 @forge/versioning；
 //   扫描层只做簿记写（syncTruth / captureExternalChanges），不做仲裁（adopt/replay/指针移动）。
-import type { Relation } from '@forge/schema';
-import { AssetTree, captureExternalChanges, worktreePathFor } from '@forge/versioning';
+import type { Asset, Relation } from '@forge/schema';
+import { AssetTree, captureExternalChanges, captureFiles, worktreePathFor } from '@forge/versioning';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readJson } from '../../core/util.js';
 import { type CollectContext, type Collector } from '../../core/types.js';
+import { kindFileShape, wrappedFiles } from '../../core/store-content.js';
+import { TRUNCATION_MARK } from '../../platforms/multica/multica.js';
 import { fileUsageIndex, memberFileSet, peelMember, type CompositionEntry } from '../../store/composition.js';
 
 interface Registry {
@@ -25,6 +27,86 @@ interface Registry {
 }
 
 type TreeDrift = Record<string, { ahead: number; behind: number; drifted: boolean }>;
+
+interface ProjectionsCtx extends CollectContext {
+  /** 采集轮资产注入（engine 经既有注入点传上一轮 state.assets；测试注入本轮采集资产） */
+  shadowAssets?: () => Asset[];
+}
+
+/** 包装 kind 目录（ADR-0008/0012 类 2；即使 kind 未在 kindFileShape 映射也按目录识别） */
+const WRAPPER_DIR_PREFIXES = ['agents/', 'skills/', 'registrations/', 'endpoints/'];
+
+/** 包装 kind entry：kindFileShape 已映射，或 truth_files 落在包装目录下 */
+function isWrappedEntry(e: CompositionEntry): boolean {
+  if (e.kind && kindFileShape(e.kind) !== null) return true;
+  return (e.truth_files ?? []).some((rel) => WRAPPER_DIR_PREFIXES.some((dir) => rel.startsWith(dir)));
+}
+
+/** 截断守卫：multica agent instructions 带截断标记 → 禁止 capture（防截断版本进历史） */
+function isTruncatedAgent(asset: Asset): boolean {
+  if (asset.kind !== 'agent') return false;
+  const instructions = (asset.payload as { instructions?: unknown }).instructions;
+  return typeof instructions === 'string' && instructions.includes(TRUNCATION_MARK);
+}
+
+/** 类 2 包装资产树扫描：truth ← assets 包装文件；projection/<p> ← 本轮采集资产（wrappedFiles 内存捕获） */
+function scanWrappedTree(
+  ctx: CollectContext,
+  ref: string,
+  e: CompositionEntry,
+  roundAssets: Asset[]
+): { treeDrift: TreeDrift; notes: string[] } {
+  const tree = AssetTree.open(ref, { treeRoot: ctx.paths.versioningRoot });
+  const missing: string[] = [];
+  const files = memberFileSet(e, ctx.paths.assetRoot, { onMissing: (rel) => missing.push(rel) }).map(
+    ({ treePath, content }) => ({ treePath, content })
+  );
+  const notes: string[] = [];
+  if (missing.length > 0) {
+    // 闭包不完整 → 不同步基线（防止用残缺成员集覆盖库基线），只记 note
+    notes.push(`${ref}: 库基线同步跳过缺失成员 ${missing.join(', ')}（组合闭包不完整，不写残缺基线）`);
+  } else if (files.length > 0) {
+    tree.syncTruth(files, `sync: from truth assets@${assetRev(ctx.paths.assetRoot)}`);
+  }
+  const treeDrift: TreeDrift = {};
+  for (const p of e.platforms ?? []) {
+    const asset = roundAssets.find((a) => a.id === ref && a.platforms.includes(p));
+    if (asset) {
+      if (isTruncatedAgent(asset)) {
+        ctx.diagnostics.push({
+          level: 'warn',
+          message: `[projection] ${ref} 采集内容被截断（${TRUNCATION_MARK}）——禁止 capture 到 projection/${p}`,
+          path: asset.source.path,
+        });
+      } else {
+        const wrapped = wrappedFiles(asset);
+        if (wrapped.length > 0) {
+          const hash = captureFiles(
+            tree,
+            p,
+            wrapped,
+            `capture: ${asset.kind} wrapped from collected assets@${assetRev(ctx.paths.assetRoot)}`
+          );
+          if (hash) notes.push(`${ref}: ${p} 包装资产已捕获 → projection/${p} @ ${hash.slice(0, 10)}`);
+        }
+      }
+    }
+    const d = tree.drift(p);
+    if (d) treeDrift[p] = d;
+  }
+  return { treeDrift, notes };
+}
+
+function warnTreeDrift(ctx: CollectContext, ref: string, treeDrift: TreeDrift, path?: string): void {
+  for (const [p, d] of Object.entries(treeDrift)) {
+    if (!d.drifted) continue;
+    ctx.diagnostics.push({
+      level: 'warn',
+      message: `[projection] ${ref} 投影分支 projection/${p} 与库基线分叉（+${d.ahead} / -${d.behind}）——裁决：重投对齐 或 采纳为库基线`,
+      ...(path ? { path } : {}),
+    });
+  }
+}
 
 function fileSha256(path: string): string | null {
   if (!existsSync(path) || !statSync(path).isFile()) return null;
@@ -132,22 +214,26 @@ export const devforgeProjectionsCollector: Collector = {
     const projRoot = ctx.paths.projectionsRoot;
     const reg = (await readJson<Registry>(ctx.paths.forgeRegistry)) ?? { entries: {} };
     const usage = fileUsageIndex(reg.entries ?? {});
+    const roundAssets = (ctx as ProjectionsCtx).shadowAssets?.() ?? [];
 
     for (const [ref, e] of Object.entries(reg.entries ?? {})) {
+      if (isWrappedEntry(e)) {
+        if (!e.truth_files?.length) continue;
+        try {
+          const info = scanWrappedTree(ctx, ref, e, roundAssets);
+          for (const note of info.notes) ctx.diagnostics.push({ level: 'info', message: `[projection-tree] ${note}` });
+          warnTreeDrift(ctx, ref, info.treeDrift);
+        } catch (err) {
+          ctx.diagnostics.push({ level: 'warn', message: `[projection-tree] ${ref} 版本树扫描失败：${String(err).slice(0, 200)}` });
+        }
+        continue;
+      }
       if (!e.proj_rel || !e.truth_files?.length) continue;
       let treeInfo: ReturnType<typeof scanTree> = null;
       try {
         treeInfo = scanTree(ctx, ref, e, projRoot);
         for (const note of treeInfo?.notes ?? []) ctx.diagnostics.push({ level: 'info', message: `[projection-tree] ${note}` });
-        for (const [p, d] of Object.entries(treeInfo?.treeDrift ?? {})) {
-          if (d.drifted) {
-            ctx.diagnostics.push({
-              level: 'warn',
-              message: `[projection] ${ref} 投影分支 projection/${p} 与库基线分叉（+${d.ahead} / -${d.behind}）——裁决：重投对齐 或 采纳为库基线`,
-              path: join(projRoot, e.proj_rel),
-            });
-          }
-        }
+        warnTreeDrift(ctx, ref, treeInfo?.treeDrift ?? {}, join(projRoot, e.proj_rel));
       } catch (err) {
         ctx.diagnostics.push({ level: 'warn', message: `[projection-tree] ${ref} 版本树扫描失败：${String(err).slice(0, 200)}` });
       }
