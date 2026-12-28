@@ -15,12 +15,10 @@ export const TRUTH_KINDS: readonly AssetKind[] = [
   'agent',
   'hook-rule',
   'hook-script',
-  'hook-registration',
   'service',
   'adapter',
   'patch',
   'mcp-endpoint',
-  'env',
   'project',
   'custom',
   'autopilot-script',
@@ -66,8 +64,13 @@ function contentView(asset: Asset): Record<string, unknown> {
     }
     case 'agent': {
       const skills = sortedBy(p.skills as Array<{ name: string }> | undefined, (s) => s.name);
+      const mcpAssignments = sortedBy(p.mcpAssignments as Array<{ name: string }> | undefined, (m) => m.name);
       // 剔除 customEnvKeyCount（计数是投影，env 值不可对账）、instructionsHash、mcpRedacted
-      return { ...pick(p, ['instructions', 'description', 'model', 'thinkingLevel', 'mcp', 'customArgs', 'disabledRuntimeSkills']), ...(skills ? { skills } : {}) };
+      return {
+        ...pick(p, ['instructions', 'description', 'model', 'thinkingLevel', 'mcp', 'customArgs', 'disabledRuntimeSkills']),
+        ...(skills ? { skills } : {}),
+        ...(mcpAssignments ? { mcpAssignments } : {}),
+      };
     }
     case 'hook-rule': {
       const { registry: _r, fileDeclaredScope: _f, ...rest } = p;
@@ -84,8 +87,9 @@ function contentView(asset: Asset): Record<string, unknown> {
       // 补丁脚本正文 + 应用基线；appliedAt 随重贴变化不进指纹
       return { sha256: asset.source.sha256, ...pick(p, ['content', 'state']) };
     case 'mcp-endpoint':
-      // 脱敏后的连接定义（url/command/args 均为确定性掩码，不含密钥原文）
-      return pick(p, ['transport', 'command', 'args', 'url']);
+      // 脱敏后的连接定义（url/command/args 均为确定性掩码，不含密钥原文）；
+      // scope/perAgent/config（config 已由 collector redact）纳入内容视图，canon 保证确定性序列化
+      return pick(p, ['transport', 'command', 'args', 'url', 'scope', 'perAgent', 'config']);
     case 'env':
       // 脱敏键值集 + 键数：增删键即漂移
       return pick(p, ['values', 'count']);
@@ -125,4 +129,66 @@ export function contentFingerprint(asset: Asset): string {
 export function contentViewLines(asset: Asset): string[] {
   const view = contentView(asset) as Record<string, unknown>;
   return Object.keys(view).sort().map((k) => `${k}: ${JSON.stringify(view[k])}`);
+}
+
+/** 包装文件形状（ADR-0008/0012 阶段 A）：把非文件/平台对象资产包装成文件成员，纳入版本树 */
+export type KindFileShape = {
+  files: Array<{
+    treePath: string;
+    from: 'content' | 'instructions' | 'contentView' | `payload.${string}`;
+    serialize: 'md' | 'json';
+  }>;
+};
+
+const KIND_FILE_SHAPES: Map<string, KindFileShape> = new Map([
+  [
+    'agent',
+    {
+      files: [
+        { treePath: 'agent.md', from: 'instructions', serialize: 'md' },
+        { treePath: 'agent.json', from: 'contentView', serialize: 'json' },
+      ],
+    },
+  ],
+  [
+    'skill',
+    {
+      files: [
+        { treePath: 'SKILL.md', from: 'content', serialize: 'md' },
+        { treePath: 'skill.json', from: 'contentView', serialize: 'json' },
+      ],
+    },
+  ],
+  [
+    'autopilot-registration',
+    { files: [{ treePath: 'registration.json', from: 'contentView', serialize: 'json' }] },
+  ],
+  ['mcp-endpoint', { files: [{ treePath: 'endpoint.json', from: 'contentView', serialize: 'json' }] }],
+  // 其余 kind（instruction、env、hook-registration、custom 等）不包装：
+  // instruction 按 ADR-0012 按生产形态归类（CC 侧本就是文件，multica 侧并入 agent.md）；
+  // env 只观测、永不入真源。
+]);
+
+/** kind 级包装文件形状（平台无关）；未映射 kind 返回 null */
+export function kindFileShape(kind: string): KindFileShape | null {
+  return KIND_FILE_SHAPES.get(kind) ?? null;
+}
+
+function memberValue(asset: Asset, from: KindFileShape['files'][number]['from']): unknown {
+  if (from === 'contentView') return contentView(asset);
+  const p = asset.payload as Record<string, unknown>;
+  if (from === 'content' || from === 'instructions') return p[from];
+  return p[from.slice('payload.'.length)];
+}
+
+/** 按 kindFileShape 渲染包装文件成员（唯一实现，供导出脚本与采集接线共用）；
+ *  未映射 kind 返回空数组。json 与 contentFingerprint 同源用 canon() 规范化。 */
+export function wrappedFiles(asset: Asset): Array<{ treePath: string; content: string }> {
+  const shape = kindFileShape(asset.kind);
+  if (!shape) return [];
+  return shape.files.map(({ treePath, from, serialize }) => {
+    const value = memberValue(asset, from);
+    const content = serialize === 'json' ? canon(value) : typeof value === 'string' ? value : '';
+    return { treePath, content };
+  });
 }

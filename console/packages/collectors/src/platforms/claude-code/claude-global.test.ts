@@ -170,6 +170,25 @@ describe('claude-global collector（hook-registration 归属按声明清单判�
   });
 });
 
+describe('claude-global collector（.mcp.json → mcp-endpoint）', () => {
+  it('用户级 .mcp.json 的 mcp-endpoint payload 标 scope: claude-file', async () => {
+    const mcpRoot = await mkdtemp(join(tmpdir(), 'forge-claude-mcp-'));
+    try {
+      await mkdir(join(mcpRoot, '.claude'), { recursive: true });
+      await writeFile(
+        join(mcpRoot, '.claude', '.mcp.json'),
+        JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['demo-mcp'] } } })
+      );
+      const r = await claudeGlobalCollector.collect(makeContext(defaultConfig({ home: mcpRoot, devforge: mcpRoot })));
+      const ep = r.assets.find((a) => a.id === 'mcp-endpoint:user-demo');
+      expect(ep).toBeDefined();
+      expect(ep!.payload).toMatchObject({ transport: 'stdio', command: 'npx', args: ['demo-mcp'], scope: 'claude-file' });
+    } finally {
+      await rm(mcpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('claude-global collector（agents）', () => {
   it('用户级 ~/.claude/agents 采集为第三方 agent', async () => {
     const r = await claudeGlobalCollector.collect(ctx());

@@ -23,13 +23,25 @@
 - **两个版本层的边界**：资产版本管理（组合树，人工/仲裁：sync-truth / adopt / replay）与
   文件层（指纹 + 内容级历史，自动：对账呈现漂移 → 裁决）各自独立，互不替代。
 
+### §0.1 资产三分类（ADR-0012，2026-12-28）
+
+按「真源承载 × 生效通道」切分，三类互斥且穷尽：
+
+| 类 | 真源 | 生效通道 | 现行例子 |
+|---|---|---|---|
+| 类 1 · 文件组合资产 | assets 仓真文件 + 组合树 | 文件投影（file-write / forge sync） | autopilot-script、hook-rule/hook-script、adapter |
+| 类 2 · 平台对象资产 | 包装文件（kindFileShape，ADR-0008）+ 组合树 | 适配器通道（读=序列化、写=还原） | agent、autopilot-registration、mcp-endpoint（per-agent/claude-file）、skill（multica 副本） |
+| 类 3 · 段级（通道生效）资产 | 自建面=文件组合（清单+安装器） | 安装器 verify/merge；落点共享宿主文件永不声明、不进树 | hook-registration（settings.json 挂载段）、patch（applier） |
+
+判定规则：真源=自有文件 → 类 1/2（按生产形态）；真源=共享文件中的段 → 类 3；非内容（秘密/运行态/观测/第三方未声明文件）→ 排除。资产引用（内容内引用 + registry refs 闭包）见 [ADR-0013](../adr/0013-asset-references.md)；平台适配框架见 [ADR-0014](../adr/0014-platform-adaptation-framework.md)。
+
 ## §1 模块清单与 owns
 
 | 模块 | owns | 不 owns |
 |---|---|---|
 | **扫描面**（adapter.read / collectors） | 按位置读回现状（平台域 + 自有领地）；capture 钩子（簿记写：sync-truth 基线 + 外部改动 capture，指纹门控） | 归属判定、对比结论、仲裁 |
 | **声明面**（registry.d + asset.platforms） | 认领（自建/第三方）、支持平台、meta 盖章 | 读/写 |
-| **版本树**（@forge/versioning + versioning-action） | **组合资产**的版本：truth ← sync-truth（成员闭包快照），projection/\<p\> ← capture，adopt 三向合并；同一组合任意两副本：一致？/差在哪/**谁领先**（git diff / merge-base）；成员指纹（truthSha/指针 sha） | 文件层漂移、声明覆盖 |
+| **版本树**（@forge/versioning + versioning-action） | **组合资产**的版本：truth ← sync-truth（成员闭包快照；类 2 为 assets 包装文件），projection/\<p\> ← capture / captureFiles（包装资产快照），adopt 三向合并；同一组合任意两副本：一致？/差在哪/**谁领先**（git diff / merge-base）；成员指纹（truthSha/指针 sha） | 文件层漂移、声明覆盖 |
 | **对账**（scan/reconcile.ts） | 非组合资产的差异视图（文件层：store-drift / content-drift / patch-drift）+ 声明覆盖（missing-on-platform / undeclared-platform / uncovered-assets）+ 名册完整性（ledger-*） | 组合资产版本差异（归版本树） |
 | **适配器**（platforms.d 声明 + adapter 执行） | 读（平台→文件/内容）/写（文件/内容→平台实时生效）的通道规划与执行 | 对比、仲裁、归属判定 |
 | **写执行原语**（executors.ts） | 备份→写文件、{content} 代入→执行命令、store 重写、白名单校验 | 树操作 |
@@ -40,7 +52,7 @@
 
 **单一路径规则（禁重复）**：
 
-- 对比/合并/谁领先：只在树内（含跨投影 projection/\<a\> vs projection/\<b\>——基座待补，`tree.ts:328` 现只算 truth vs projection/\<p\>）
+- 对比/合并/谁领先：只在树内（`tree.branchDiff` 单一实现覆盖 truth vs projection/\<p\> 与跨投影 projection/\<a\> vs projection/\<b\>）
 - 指纹：唯一合法用途 = capture 门控 + store 同步幂等（现 4 处各自算 → 收敛，见 §4）
 - 写生产不写树：写 = adapter(planWrite) → 共享原语 → 生产 → 下轮扫描 capture 收编（同内容 no-op）
 - 扫描器只读 + capture：不得自产对比结论（devforge-projections 的 sha256 指纹层诊断必须改源 tree.drift，见 §1.2）
@@ -85,11 +97,11 @@
         ▼                        ▼
   ① 采集清单（注册表/平台页/对账）   ② capture（devforge-shadow / devforge-projections 内嵌钩子）
                                    └→ tree.syncTruth（真源基线：assets 仓/包装文件 → truth 分支，无变化不提交，tree.ts:197）
-                                   └→ tree.captureExternalChanges / captureShadow（指纹门控 → projection/<platform> 分支）
+                                   └→ tree.captureExternalChanges / captureShadow / captureFiles（指纹门控 / 包装资产快照 → projection/<platform> 分支）
 ② 版本（@forge/versioning：tree.ts；动作：server/src/versioning-action.ts）
   truth ──sync-truth──← assets 仓 / （segments 后）包装文件
   projection/<p> ──capture──← 本轮采集读到的新版本
-  对比 = tree.drift(truth vs projection/<p>，tree.ts:328)｜（跨投影，待补）｜ tree.diff(tree.ts:346) / mergeBase(tree.ts:291)
+  对比 = tree.branchDiff（truth vs projection/<p> 与跨投影 projection/<a> vs projection/<b>，单一实现）｜ tree.diff / mergeBase
   仲裁 = adopt-truth（versioningAdoptTruth，versioning-action.ts:463，三向 mergeTrees）｜ replay（versioningReplay :443）｜ 删除投影
 ③ 写（人确认；confirm 门）
   树内当前内容 → adapter.planWrite（通道 = PlatformDef/YAML read/write）→ plan（WriteStep[]）
@@ -110,7 +122,7 @@
 - **声明后果族 + 平台落点闭环**：声明 → push 配置到平台 → 平台扫描读到 → 认领 → capture 持续感知。
 - **对账条目退役映射**：
   - `store-drift` → truth vs projection/\<p\>（树内漂移，`tree.drift`）
-  - `content-drift` → 跨投影对（projection/\<a\> vs projection/\<b\>，基座待补）
+  - `content-drift` → 跨投影对（projection/\<a\> vs projection/\<b\>，经 `tree.branchDiff`；同名副本/物化样本类仍由对账产出）
   - 保留：`patch-drift` / 覆盖类（missing-on-platform 等）/ 名册类（ledger-*）
 - **触发模型**：`engine.ts:201` `syncFirstPartyStore` 在采集轮内；声明命中只是标签，下一轮采集触发该做的。
 
@@ -119,7 +131,7 @@
 | 重复 | 位置 | 去重去向 |
 |---|---|---|
 | 组合同对文件比两次（git drift + 手搓 sha256） | `devforge-projections.ts` 同采集器内（`scanTree` 的 `tree.drift` vs 指纹层 `fileSha256(projFile) vs fileSha256(truthPath)`） | 诊断结论改源 `tree.drift`；保留 G4 缺失信号（§1.2） |
-| 副本对比 N 遍 | `reconcile.ts`（store-drift :286 / content-drift :489）vs 树 | segments 落地后退役对比条目（§3 映射） |
+| 副本对比 N 遍 | `reconcile.ts`（store-drift / content-drift 的同名副本与物化样本对比；跨投影对已走 `tree.branchDiff`）vs 树 | segments 落地后退役剩余对比条目（§3 映射） |
 | 指纹 4 处各算 | reconcile（`contentFingerprint` :237）/ first-party-store（`first-party-store.ts:150`）/ multica `instructionsHash`（`multica.ts:170`）/ projections（`fileSha256`） | 收敛为 capture 门控 + store 幂等 |
 | 备份实现 4 份 | reconcile-action / asset-content-action / declare-action / migrate-apply | 共享原语 `writeFileWithBackup` |
 | 执行器 3 套 | reconcile-action / migrate-apply / asset-content-action | `executors.ts` 共享原语 |
@@ -139,6 +151,5 @@
 
 ## §5 已知限制
 
-- **两个 id 空间并存**（批 G 决定 2，2026-12-18）：store assetId（shadow 树，如 `hook-script_*.sh.git`）与 forge ref（类 2 组合树）并行，统一留待后续；孤儿检测因此是 WARN 级（孤儿 = declaredBy 悬空诊断，处置走修订/删除声明——intake 收编已退役，ADR-0011，不是错误）。
-- **跨投影对比基座待补**：`tree.ts:328` 现只算 truth vs 单投影；`projection/<a>` vs `projection/<b>`（content-drift 的树内落点）待实现。
+- **两个 id 空间并存**（批 G 决定 2，2026-12-18）：store assetId（shadow 树，如 `hook-script_*.sh.git`）与 forge ref（类 2 组合树）并行，统一留待后续；孤儿检测因此是 WARN 级（孤儿 = declaredBy 悬空诊断，处置走修订/删除声明——ADR-0011，不是错误）。
 - **类 1 直读库**：hooks 引擎经 `engine-paths.json` 直读资产库 = 框架内部消费，不经 forge 接口；类 1 平台落点继续 shadow 版本树（批 G 决定 1）。

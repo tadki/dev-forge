@@ -82,6 +82,9 @@
 | [ADR-0009](adr/0009-three-dimension-model.md) | 三维正交模型——扫描锚位置 / 归属靠声明 / 版本分两线（归属标签口径被 ADR-0011 收编） |
 | [ADR-0010](adr/0010-reconcile-versioning-unified-base.md) | 对账与版本管理统一基座——Git 为核心，杜绝重复对比/重复写入 |
 | [ADR-0011](adr/0011-provenance-retirement-declared-only.md) | provenance 退役——声明唯一归属，扫描纯化为观测，段改动走清单+通道 |
+| [ADR-0012](adr/0012-asset-three-classes.md) | 资产三分类——文件组合 / 平台对象包装 / 段级通道生效 |
+| [ADR-0013](adr/0013-asset-references.md) | 资产引用模型——内容内引用 + 派生索引 + refs 闭包 |
+| [ADR-0014](adr/0014-platform-adaptation-framework.md) | 平台适配框架——变/不变分离 + 适配契约 schema + 完整性门禁 |
 
 ### 3.5 操作指南
 

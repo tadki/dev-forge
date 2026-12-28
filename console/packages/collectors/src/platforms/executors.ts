@@ -42,7 +42,9 @@ export function resolveContent(ref: ContentRef, state: RegistryState, storeRecor
   if (!asset) return null;
   const payload = asset.payload as Record<string, unknown>;
   if (ref.field === 'content' || ref.field === 'instructions') {
-    const value = payload[ref.field];
+    // autopilot-registration 无 payload.content，可写正文是 payload.description（defaultContentField 归一到 'content'）
+    const key = ref.field === 'content' && asset.kind === 'autopilot-registration' ? 'description' : ref.field;
+    const value = payload[key];
     return typeof value === 'string' ? value : null;
   }
   const samples = (payload.samples as Array<{ agent: string; body: string }> | undefined) ?? [];

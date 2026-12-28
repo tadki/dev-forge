@@ -68,7 +68,7 @@ token 按 origin 存 localStorage：`localhost:5173` 与 `192.168.1.105:5173` �
 | 路径 | 职责 |
 |---|---|
 | `packages/schema` | forge-asset/1 契约：zod schema + JSON Schema（`asset.schema.json`）+ 类型 |
-| `packages/collectors` | 12 个内置采集器 + registry（合并/漂移分组/快照）+ effective harness 解析 + 平台适配 |
+| `packages/collectors` | 14 个内置采集器 + registry（合并/引用派生/漂移分组/快照）+ effective harness 解析 + 平台适配 |
 | `packages/server` | 零框架 HTTP：token 鉴权（除 `/healthz` 与静态资源）、SSE、静态托管、chokidar watch（/mnt 9p 走 polling） |
 | `apps/web` | Vite + React UI：11 页，设计 tokens 见 `src/styles/tokens.css` |
 | `e2e` | Playwright：fixture 采集器 + 24 条用例（真后端真浏览器） |
@@ -104,6 +104,8 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 资产页「版本树」标签（`/assets?tab=versions`）**只列 registry 组合**（`forge-registry.json` entries）——左右布局：左栏按 kind 分组的组合列表，右栏平台指针（truth / projection 指针状态、物化、捕获改动、采纳为真源、删除投影、同步真源）+ 历史树（提交、回拨）+ 成员闭包（各 rev 的 truth 指纹/一致性/共享）+ 漂移左右对照。**文件不建版本树**（文件层漂移在对账区）；非组合 id 的版本树详情 404。
 
+类 2 成员在闭包表带 `md`/`json` 徽标与来源注记（`包装文件 · 正文` / `包装文件 · 内容视图`）；类 3 组合（`hook:*` 或成员含 `hooks-registration.json`）内嵌「生效通道」面板（安装器 verify 记录 `custom:devforge-hook-registration-verify`、`hook-registration-drift` 对账条目、重跑安装器 merge 动作走 confirm 门、落点观测跳文件切片）。每个资产详情底部有「引用」面板（`GET /api/refs`，列出引用该资产的入站引用与 pin/浮动/落后/断链状态）。
+
 ## 平台对账（声明 × 实际 + 双向同步）
 
 资产页「注册表」标签（`/assets?tab=registry`）底部的「平台对账」区把 `registry.d` 声明与采集器看到的平台实际状态对账（非组合文件的差异视图 — 组合（资产）的版本差异在「版本树」标签），差异逐条 warning 并可选择方向同步（**写操作逐次确认**）；每条差异可展开看左右对照 diff（库内真源 ↔ 生产实测 / 平台 ↔ 物化 workdir）。
@@ -129,17 +131,31 @@ repo-sync 启动不由 `forge-console` 沙箱内的进程直接写宿主。conso
 
 ## 文件切片（扫描器扫出来的文件并集）
 
-资产页「文件」标签（`/assets?tab=files`）列出所有扫描器扫出来的文件（底层文件层，不是资产）：**按文件坐标去重，一文件一行**（同文件 N 条段级记录折叠为一行，行上显示 kind 构成摘要与扫到它的采集器标签）；可按 已声明 / 未声明 过滤与搜索（文件级 declared = 该路径任一记录 declared）。未声明行有「声明」动作（confirm 门）→ `POST /api/declare` 生成 registry.d 条目（path 模式 `match.pathPrefix` 按文件整领），重采后整行翻已声明。`registry:unmatched-*` 合成诊断不是文件，不进文件层（未匹配声明只在注册表切片呈现）。声明（registry.d）只盖在文件上，组合（registry entry）才是资产。
+资产页「文件」标签（`/assets?tab=files`）列出所有扫描器扫出来的文件（底层文件层，不是资产）：**按文件坐标去重，一文件一行**（同文件 N 条段级记录折叠为一行，行上显示 kind 构成摘要与扫到它的采集器标签）；可按 已声明 / 未声明 过滤与搜索（文件级 declared = 该路径任一记录 declared；`?q=<路径>` 作为搜索初值，供通道面板等链接直达）。未声明行有「声明」动作（confirm 门）→ `POST /api/declare` 生成 registry.d 条目（path 模式 `match.pathPrefix` 按文件整领），重采后整行翻已声明。`registry:unmatched-*` 合成诊断不是文件，不进文件层（未匹配声明只在注册表切片呈现）。声明（registry.d）只盖在文件上，组合（registry entry）才是资产。
 
 ## 平台适配（platforms.d）与平台页
 
-每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）。
+每个平台一份 `console/platforms.d/<id>.yaml`，是该平台对各类资产**读（采集发现）与写（以库为准物化）契约**的唯一声明：`match.pathPrefix` 识别资产归属（first-match-wins，勿用 `/` 这类兜底前缀），`kinds.<kind>.read`（cli 命令 / file 扫描路径 / derived 派生 / none）+ `kinds.<kind>.write`（file-write / command 模板 / none+advice）+ 可选 `scopeField`/`writeByScope`（按 payload 作用域分流写通道，如 `mcp-endpoint` 的 `pool`/`agent-private`/`claude-file`）；顶层 `hooks` 段声明 hooks 适配契约（五槽位 `host`/`events`/`payload`/`installer`/`channel`，或 `unsupported` + 原因），完整性门禁 `hooksCompletenessIssues` 覆盖 `PLATFORM_IDS`。加载时逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过；`DEFAULT_PLATFORMS` 兜底，与 YAML 锁步单测保证一致）。
+
+`mcp-endpoint` 按 `payload.scope` 区分作用域：`pool`（multica 工作区 MCP 池子，`multica workspace mcp list` 仅观测、不声明、不入真源）、`agent-private`（per-agent 私有 endpoint，脱敏读、物化禁自动、平台改动走 adopt 回流）、`claude-file`（`.mcp.json` 脱敏视图）；agent 的池子分配开关在 `payload.mcpAssignments`（`multica agent mcp list`）。`autopilot-registration` 在 multica 的写通道为 `multica autopilot update <id> --description <content>`（正文取 `payload.description`）。
 
 **平台适配器**（`collectors/src/platforms/{adapter,plan,executors}.ts`）：每平台一个 `PlatformAdapter { read, planWrite, planFileWrite }`（`getAdapter(id)`，注册表与 `DEFAULT_PLATFORMS` 锁步）——read 委托对应采集器；write 规划走 `plan.ts`（通道取 YAML 声明，command 模板与 YAML `write.cmd` 锁步）；写执行走共享原语 `executors.ts`（`writeFileWithBackup` / `runCommandWithContent` / `resolveContent` / `rewriteStoreRecord` / `trashStoreRecord`），四处调用方（reconcile-action / asset-content-action / intake-action / migrate apply）共用；安全编排（白名单、dry-run）留在各动作。
 
 资产页「平台」标签（`/assets?tab=platforms`）按平台归集实有资产（按 kind 分类，点行看清单），并展示每 kind 的读写契约；`GET /api/platforms` 返回同一视图（payload 不进 JSON），无声明命中的资产（如 `systemd://`）落「未适配」桶。
 
-**新增平台四步**（如 OpenCode）：① `packages/schema/src/schema.ts` 的 `PLATFORM_IDS` 加 id（registry.d 声明枚举放行）；② 复制一份 `platforms.d/<id>.yaml` 声明 match + 逐 kind read/write，并同步 `platforms.ts` 的 `DEFAULT_PLATFORMS`（锁步单测兜底）；③ 写采集器，发出以 `match.pathPrefix` 开头的 `source.path`；④ 完成——平台页与 `/api/platforms` 自动渲染，对账 adopt/push 自动按声明执行。
+**新增平台四步**（如 OpenCode）：① `packages/schema/src/schema.ts` 的 `PLATFORM_IDS` 加 id（registry.d 声明枚举放行）；② 复制一份 `platforms.d/<id>.yaml` 声明 match + 逐 kind read/write + 顶层 `hooks`（五槽位或 `unsupported`+原因），并同步 `platforms.ts` 的 `DEFAULT_PLATFORMS`（锁步单测兜底）；③ 写采集器，发出以 `match.pathPrefix` 开头的 `source.path`；④ 完成——平台页与 `/api/platforms` 自动渲染，对账 adopt/push 自动按声明执行。
+
+## 维护脚本（@forge/migrate）
+
+`console/packages/migrate/package.json` 暴露两个脚本（先构建 `@forge` 包：`cd console && npx pnpm@9 build`；参数与输出契约见 [`../docs/contracts/migrate.md`](../docs/contracts/migrate.md) §4）。在仓库根直接跑其构建产物：
+
+```bash
+# 导出已声明的类 2 包装资产（package 脚本名 export-wrapped）：写 assets/{agents,skills,registrations,endpoints}/ 包装文件 + 补 forge-registry.json entry（幂等；--dry-run 零写入）
+node console/packages/migrate/dist/wrapped-export-cli.js --store-dir console/state/first-party --assets-root assets --registry forge-registry.json --dry-run
+
+# refs 闭包门禁（package 脚本名 refs-gate）：包装 schema + 内容引用 ⊆ entry.refs + 目标存在/kind 匹配 + 自引用/环
+node console/packages/migrate/dist/refs-closure-cli.js --registry forge-registry.json --assets-root assets
+```
 
 ## 扩展接入（新增一个监控域）
 

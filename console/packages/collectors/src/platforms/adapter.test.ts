@@ -64,9 +64,12 @@ describe('PlatformAdapter 注册表', () => {
       const adapter = getAdapter(def.id)!;
       return lockstepCommandRows(adapter, def);
     });
-    // 真实声明覆盖：multica skill / agent 两处 command 写通道
-    expect(rows.map((r) => r.kind).sort()).toEqual(['agent', 'skill']);
+    // 真实声明覆盖：multica skill / agent / autopilot-registration 三处 command 写通道
+    expect(rows.map((r) => r.kind).sort()).toEqual(['agent', 'autopilot-registration', 'skill']);
     expect(rows.find((r) => r.kind === 'agent')?.planned).toContain('multica agent update {platformId} --instructions {content}');
+    expect(rows.find((r) => r.kind === 'autopilot-registration')?.planned).toBe(
+      'multica autopilot update {platformId} --description {content}'
+    );
     for (const r of rows) expect(r.planned).toBe(r.declared);
   });
 

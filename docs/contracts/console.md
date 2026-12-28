@@ -43,6 +43,8 @@
 
 指纹口径：`hashVersion`（现 `4`，`console/packages/collectors/src/store/first-party-store.ts:97`）。
 
+**库真源边界（`TRUTH_KINDS`，`console/packages/collectors/src/core/store-content.ts`）**：`instruction`、`skill`、`agent`、`hook-rule`、`hook-script`、`service`、`adapter`、`patch`、`mcp-endpoint`、`project`、`custom`、`autopilot-script`、`autopilot-registration`。`env` 与 `hook-registration` 不在其中：只观测、永不入真源（first-party store / 版本树 truth 线）。
+
 ### Relation 类型
 
 `mounts / references / schedules / runs-as / derived-from / gates`（`RELATION_TYPES`）。
@@ -78,13 +80,15 @@
 
 **Workspace 注册表**（`console.config.yaml`，语义 Owner 2026-11-05 定）：所有 harness 同属一个 workspace（当前只登记 `jerry`）；成员 project 为注册制（`git` 为仓库身份、`path` 为本地主仓位置、`harnesses` 声明 harness 构成）；`scanRoots` 全量扫描已废除。
 
+**MCP 作用域**（`mcp-endpoint` `payload.scope`）：`pool`（multica 工作区 MCP 池子，`multica workspace mcp list` 只观测不可真源）| `agent-private`（per-agent 私有 endpoint，`agent list` 的 `mcp_config` 脱敏视图）| `claude-file`（`.mcp.json` 脱敏视图）。池子与 per-agent 的分配开关归 agent 内容 `payload.mcpAssignments`（`multica agent mcp list` 采集）。
+
 **Effective Harness 合并语义**（沿轴就近、按 kind 定则）：instructions = 拼接（multica 前导 + agent.instructions + 项目 CLAUDE.md）；skills/MCP = 并集；model/env = 就近覆盖（agent > project > workspace > user）。
 
 ## 5. HTTP API 面（实测路由）
 
 | 域 | 端点 |
 |---|---|
-| 总览/资产/图 | `GET /api/overview`、`GET /api/assets`（`?kind=&q=&declared=&workspace=&attach=`）、`GET /api/assets/:id`、`GET /api/graph`、`GET /api/effective`（有效 harness 解析）、`GET /api/workspaces`、`GET /api/platforms` |
+| 总览/资产/图 | `GET /api/overview`、`GET /api/assets`（`?kind=&q=&declared=&workspace=&attach=`）、`GET /api/assets/:id`、`GET /api/graph`、`GET /api/effective`（有效 harness 解析）、`GET /api/workspaces`、`GET /api/platforms`、`GET /api/refs`（引用索引，见 §9） |
 | 事件 | `GET /api/events`（SSE：资产变更 / firelog tail / 报告更新） |
 | 对账动作 | `GET/POST /api/reconcile`、`POST /api/reconcile/actions`（confirm 门） |
 | 服务动作 | `POST /api/services/actions`（confirm 门） |
@@ -105,3 +109,38 @@
 - SQLite 资产历史：未实施。
 - Windows 侧 harness（`/mnt/c`）：只登记存在性，不采集。
 - console 自身也会被 `services` 采集器看见，但不自改注册（bootstrap/doctor 归安装器管）。
+
+## 8. 包装文件（`kindFileShape` / `wrappedFiles`）
+
+类 2 平台对象资产按 kind 包装成文件成员（唯一实现 `console/packages/collectors/src/core/store-content.ts`；导出与采集捕获共用）：
+
+| kind | 包装成员（`treePath`） | 来源 |
+|---|---|---|
+| `agent` | `agent.md` + `agent.json` | `payload.instructions`（md）；`contentView`（json，含 `mcpAssignments`） |
+| `skill` | `SKILL.md` + `skill.json` | `payload.content`（md）；`contentView`（json） |
+| `autopilot-registration` | `registration.json` | `contentView`（json） |
+| `mcp-endpoint` | `endpoint.json` | `contentView`（json，含 `transport`/`command`/`args`/`url`/`scope`/`perAgent`/`config`） |
+
+- json 序列化用 `canon()`，与 `contentFingerprint` 同源；`contentView` 是确定性内容视图（顺序归一、剔除运行态字段）。
+- 成员目录 `assets/{agents,skills,registrations,endpoints}/<name>/`；包装 kind entry 无 `proj_rel`（见 [forge-cli.md](forge-cli.md) §1）。
+- 采集捕获：`devforge-projections` 对包装 entry 读 `assets/` 包装文件同步 `truth` 分支（闭包缺成员则跳过基线），对当前采集资产按 `wrappedFiles` 经 `captureFiles` 写 `projection/<platform>`；采集内容含截断标记 `…(截断)`（multica agent instructions 超 60k）时禁止 capture 并出 warn。采集资产由引擎经 `ctx.shadowAssets` 注入上一轮 `state.assets`（一轮滞后）。
+
+## 9. 资产引用（`refs`）
+
+- 引用节点（`refNodeSchema`）：对象含 `ref`（匹配 `^[a-z][a-z0-9-]*:[A-Za-z0-9._/-]+$`），可选 `pin`（目标内容指纹）、`overrides`；引用槽位表 `REF_SLOTS`：`agent` = `skills[]`、`mcp.*`（数组元素/映射值带顶层 `ref` 键的按引用节点解析）。包装文件内容 schema 由 `wrappedFileSchema(kind)` 提供（`agent`/`skill`/`autopilot-registration`/`mcp-endpoint`，`looseObject`）。
+- 派生索引：`deriveRefRelations` 从资产引用节点派生 `type:'references'` 的 `Relation`（剔除自引用、去重），并入采集 `relations`；`/api/graph` 消费同一底座。
+- `GET /api/refs` 响应：`{ index: [{ from, to, pin?, status }], inbound: { [assetId]: from[] } }`。`status` 枚举：`dangling`（目标资产不存在）| `pin-match`（`pin === contentFingerprint(target)`）| `pin-behind`（有 pin 但指纹不等）| `floating`（无 pin）。自引用不入索引；`inbound` 值按 from 排序。
+- registry 门禁（`checkRegistryRefs`，脚本 `refs-gate` 见 [migrate.md](migrate.md) §4，测试 `tests/test_forge_refs_closure.sh`）：每个包装文件过 `wrappedFileSchema`；内容引用 ⊆ `entry.refs`；每个 ref 目标存在于 entries 且目标 `kind` 与 ref 前缀一致；自引用与引用环（DFS）FAIL。
+
+## 10. 平台契约（`platforms.d/*.yaml`）扩展
+
+- **顶层 `hooks` 适配契约**（ADR-0014）：二选一——五槽位齐全 `host{path,format}`、`events`（非空映射：规则事件 → 宿主钩子点）、`payload{protocol,response}`、`installer{renderer,script}`、`channel{idempotent,hostFileTruth}`；或 `unsupported` + 非空原因。不得混杂。加载逐文件结构校验（坏文件出 `[platforms]` 诊断并跳过）；完整性门禁 `hooksCompletenessIssues(platforms, PLATFORM_IDS)` 要求每个平台 id 都有完整 hooks 段或显式 unsupported。现网：`claude-code` 五槽位（`host`: `~/.claude/settings.json` / `json`；`events`: `PreToolUse`、`PostToolUse`、`SessionStart`、`SessionEnd`、`Stop`、`SubagentStop`、`UserPromptSubmit`、`Notification`、`PreCompact`、`PostCompact`、`PermissionRequest` 一一映射；`payload`: `claude-code-hook-json` / `hookSpecificOutput`；`installer`: `registry-patch-json` / `bootstrap/registry-patch.js`；`channel`: `ownership-block-replace` / `hostFileTruth:false`）；`multica` 显式 `unsupported`（无 hooks 设置与挂载入口）。
+- **按作用域写通道**：`kinds.<kind>.scopeField`（payload 中判别字段名）+ `writeByScope`（键为作用域取值 → `PlatformWrite`）；`resolveWriteChannel` 先取 `payload[scopeField]` 命中项，缺省/未知作用域落回 `write`。`writeByScope` 须配 `scopeField`；`applicable:false` 时不得声明二者。
+- **`mcp-endpoint`**：`payload.scope` 三值 `pool` / `agent-private` / `claude-file`；两平台均声明 `scopeField: scope` + 三 scope 的 `writeByScope`（当前均为 `type: none` 附 advice）。池子仅观测（`multica workspace mcp list`，仅 `name`/`transport`/`id`，不声明、不入真源、不导出）；per-agent 私有 endpoint 脱敏读、物化禁自动、平台改动走 adopt 回流；`.mcp.json` 属 `claude-file`。
+- **`autopilot-registration`**（multica）：写通道 `command`，`multica autopilot update {platformId} --description {content}`（`platformIdFrom: self`）；正文取 `payload.description`（`defaultContentField` 归一到 `content`，`resolveContent` 按 kind 映射）。
+
+## 11. 对账扩展（跨投影 content-drift 与 class 3 通道条目）
+
+- **跨投影 `content-drift`**：`buildReconcileReport` 接受 `versioningRoot`；对 registry entry / 采集资产 id 对应的版本树，若存在 ≥2 个 `projection/<platform>` 分支，用 `tree.branchDiff(a, b)` 两两对比（单一实现），`drifted` 为真产出 `content-drift` 条目（key `drift:projection:<assetId>:<platformA>:<platformB>`，无自动动作）；无版本树或单投影跳过。
+- **`hook-registration-drift`**：`custom:devforge-hook-registration-verify` 的 `payload.registrationVerify.ok === false` 时产出，附动作 `reapply`（`node <scriptPath> merge --settings <settingsPath> --manifest <manifestPath> --global-hooks <engineDir>`）；类 3 宿主文件只观测、不进树。
+- 采集提示：`devforge-hooks` 遇未知平台 `harness` 值发 warn 诊断并过滤；`multica` 的 `agent mcp list` / `workspace mcp list` 不可用时各发 warn 诊断。

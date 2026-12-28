@@ -1,6 +1,6 @@
 # ADR-0008：非文件资产包装成文件（segments / kindFileShape）——统一纳入版本树
 
-- **状态**：Proposed（设计定稿，实现待排期：segments 阶段 A–E）
+- **状态**：Proposed（设计定稿，实现待排期：segments 阶段 A–E；映射表 hook-registration 条目被 ADR-0011 收编、env 条目被 ADR-0012 排除、mcp-endpoint 口径被 ADR-0012 细化）
 - **日期**：2026-12-18
 - **关联**：现行条文见 [module-boundaries.md §0](../architecture/module-boundaries.md)；决策背景 [ADR-0002](0002-asset-model-v2-files-and-compositions.md)；
 

@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Asset } from '@forge/schema';
 import { makeContext } from '../../core/types.js';
 import { defaultConfig } from '../../core/config.js';
+import { wrappedFiles } from '../../core/store-content.js';
 import { devforgeProjectionsCollector } from './devforge-projections.js';
 
 function mkEnv(truthText: string) {
@@ -246,6 +248,150 @@ describe('asset model v2: capture & stale chains', () => {
     writeFileSync(join(env.devforge, 'scripts', 'demo.sh'), 'v2');
     await devforgeProjectionsCollector.collect(makeContext(env.cfg));
     expect(t.log('truth', 1)[0]?.subject).toBe(`sync: from truth assets@${sha}`);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+});
+
+describe('asset model v2: wrapped kind capture (Phase C3)', () => {
+  function mkAgent(instructions: string): Asset {
+    return {
+      id: 'agent:archi',
+      kind: 'agent',
+      name: 'archi',
+      summary: '',
+      attach: { level: 'user' },
+      enforcement: 'enforced',
+      platforms: ['multica'],
+      tags: [],
+      enabled: true,
+      source: { collector: 'multica', path: 'multica://agents/a1' },
+      payload: {
+        instructions,
+        description: 'demo agent',
+        model: 'sonnet',
+        thinkingLevel: 'high',
+        skills: [],
+        disabledRuntimeSkills: [],
+        mcp: {},
+        customArgs: [],
+      },
+    } as Asset;
+  }
+
+  function mkWrappedEnv(initial: Asset, wrappedDir: string) {
+    const root = mkdtempSync(join(tmpdir(), 'proj-wrapped-'));
+    const home = join(root, 'home');
+    const devforge = join(root, 'devforge');
+    mkdirSync(join(devforge, wrappedDir), { recursive: true });
+    const files = wrappedFiles(initial);
+    for (const f of files) writeFileSync(join(devforge, wrappedDir, f.treePath), f.content);
+    const entry = {
+      kind: initial.kind,
+      name: initial.name,
+      truth_files: files.map((f) => `${wrappedDir}/${f.treePath}`),
+      platforms: ['multica'],
+    };
+    writeFileSync(
+      join(devforge, 'forge-registry.json'),
+      JSON.stringify({ entries: { [initial.id]: entry } })
+    );
+    const cfg = defaultConfig({ home, devforge });
+    const treeRoot = join(home, '.local', 'share', 'dev-forge', 'versioning');
+    return { root, home, devforge, cfg, treeRoot };
+  }
+
+  function collectWith(env: ReturnType<typeof mkWrappedEnv>, assets: Asset[]) {
+    return devforgeProjectionsCollector.collect({
+      ...makeContext(env.cfg),
+      shadowAssets: () => assets,
+    } as never);
+  }
+
+  it('establishes truth + projection branches, captures payload changes, and stays idempotent', async () => {
+    const env = mkWrappedEnv(mkAgent('v1 instructions'), 'agents/archi');
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const t = AssetTree.open('agent:archi', { treeRoot: env.treeRoot });
+
+    await collectWith(env, [mkAgent('v1 instructions')]);
+    expect(t.tip('truth')).not.toBeNull();
+    expect(t.tip('projection/multica')).not.toBeNull();
+    expect(t.readFile('truth', 'agent.md')!.toString()).toBe('v1 instructions');
+    expect(t.readFile('projection/multica', 'agent.md')!.toString()).toBe('v1 instructions');
+
+    const truthBefore = t.tip('truth');
+    const projBefore = t.tip('projection/multica');
+    await collectWith(env, [mkAgent('v2 instructions')]);
+    expect(t.tip('truth')).toBe(truthBefore);
+    expect(t.tip('projection/multica')).not.toBe(projBefore);
+    expect(t.readFile('projection/multica', 'agent.md')!.toString()).toBe('v2 instructions');
+    expect(t.readFile('truth', 'agent.md')!.toString()).toBe('v1 instructions');
+
+    const projAfter = t.tip('projection/multica');
+    await collectWith(env, [mkAgent('v2 instructions')]);
+    expect(t.tip('projection/multica')).toBe(projAfter);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+
+  it('skips truth baseline sync with a note when a wrapper member is missing from assets', async () => {
+    const env = mkWrappedEnv(mkAgent('v1 instructions'), 'agents/archi');
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const t = AssetTree.open('agent:archi', { treeRoot: env.treeRoot });
+    t.syncTruth(
+      wrappedFiles(mkAgent('v1 instructions')).map((f) => ({ treePath: f.treePath, content: f.content })),
+      'sync: v1'
+    );
+    const before = t.tip('truth');
+    rmSync(join(env.devforge, 'agents', 'archi', 'agent.json'));
+
+    const res = await collectWith(env, [mkAgent('v1 instructions')]);
+    expect(t.tip('truth')).toBe(before);
+    expect(res.diagnostics.some((d) => d.message.includes('跳过缺失成员') && d.message.includes('agent.json'))).toBe(true);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+
+  it('refuses to capture truncated multica agent instructions and emits a warn diagnostic', async () => {
+    const env = mkWrappedEnv(mkAgent('v1 instructions'), 'agents/archi');
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const t = AssetTree.open('agent:archi', { treeRoot: env.treeRoot });
+    const truncated = mkAgent('head\n…(截断)');
+
+    const res = await collectWith(env, [truncated]);
+    expect(t.tip('truth')).not.toBeNull();
+    expect(t.tip('projection/multica')).toBeNull();
+    expect(res.diagnostics.some((d) => d.level === 'warn' && d.message.includes('截断') && d.message.includes('projection/multica'))).toBe(true);
+    rmSync(env.root, { recursive: true, force: true });
+  });
+
+  it('captures redacted mcp-endpoint wrapped view normally', async () => {
+    const endpoint = {
+      id: 'mcp-endpoint:multica-archi-demo',
+      kind: 'mcp-endpoint',
+      name: 'demo',
+      summary: '',
+      attach: { level: 'agent', ref: 'archi' },
+      enforcement: 'enforced',
+      platforms: ['multica'],
+      tags: [],
+      enabled: true,
+      source: { collector: 'multica', path: 'multica://agents/a1' },
+      payload: {
+        transport: 'stdio',
+        command: 'npx',
+        args: ['demo-mcp'],
+        config: { env: { API_KEY: '«redacted»' } },
+        perAgent: true,
+      },
+    } as Asset;
+    const env = mkWrappedEnv(endpoint, 'endpoints/multica-archi-demo');
+    const { AssetTree } = await import('../../../../versioning/src/tree.js');
+    const t = AssetTree.open('mcp-endpoint:multica-archi-demo', { treeRoot: env.treeRoot });
+
+    const res = await collectWith(env, [endpoint]);
+    expect(t.tip('projection/multica')).not.toBeNull();
+    expect(t.readFile('projection/multica', 'endpoint.json')!.toString()).toBe(
+      wrappedFiles(endpoint)[0].content
+    );
+    expect(res.diagnostics.some((d) => d.level === 'warn')).toBe(false);
     rmSync(env.root, { recursive: true, force: true });
   });
 });

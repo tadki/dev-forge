@@ -3,7 +3,7 @@
 > **源码边界**：`packages/engine/`、`bin/forge`、`bootstrap/`、`console/`、`platforms/`、`tests/`、`.githooks/`
 > **关联契约**：[docs/contract.md](../contract.md)
 > **关联决策**：[ADR-0003](../adr/0003-adopt-gqt-layered-doc-system.md)（文档体系）；[ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)（资产模型）；[ADR-0001](../adr/0001-forge-console-four-layer-plan.md)（console 方案）
-> **核对基准**：2026-12-18，main `0ffe8a4`。本文只写此刻为真的结构，取舍与沿革见关联决策。
+> **核对基准**：2026-12-28，共享分支 `4e871a9`。本文只写此刻为真的结构，取舍与沿革见关联决策。
 
 ## 1. 职责边界
 
@@ -59,7 +59,7 @@ flowchart LR
 | 引擎求值层（`unified/engine.js`） | `assets/hooks/` 规则与脚本（经 `engine-paths.json` 声明） | 硬编码机器路径、项目路径；宿主 fail-open 被绕过 | 实测 `engine-paths.json`；`tests/test_v2_unified_engine_p0.sh` |
 | `bin/forge` | `forge-registry.json` + `assets/` 真源 + 投影区 | 绕过注册表直取 assets 内部路径（「不 import 内部路径」，[contracts/forge-cli.md](../contracts/forge-cli.md)） | `tests/test_forge_registry_closure.sh` + `tests/registry_closure_check.py` 守护闭包覆盖与孤儿 |
 | console 采集器 | `packages/schema`（`@forge/schema`）产物 | 采集器自产对比结论（对比判定只来自树的差集，见 [module-boundaries.md §1.2](module-boundaries.md)） | 源码注释锚点 `devforge-projections.ts:5` |
-| 平台契约 | `console/platforms.d/*.yaml` 唯一真源 | 采集器内嵌平台清单与 `platforms.d` 脱同步 | 锁步单测（`DEFAULT_PLATFORMS` ↔ `platforms.d`，见 `platforms/codex/README.md` 三件套） |
+| 平台契约 | `console/platforms.d/*.yaml` 唯一真源 | 采集器内嵌平台清单与 `platforms.d` 脱同步；`PLATFORM_IDS` 平台缺 hooks 适配段或显式 unsupported | 锁步单测（`DEFAULT_PLATFORMS` ↔ `platforms.d`；`hooksCompletenessIssues` 覆盖 `PLATFORM_IDS`，见 `platforms/codex/README.md` 三件套） |
 | 安装器（`bootstrap/`） | 本仓检出绝对路径注册 | cp 式部署拷贝（拷贝件脱离真源，漂移不可对账） | `tests/run_all.sh` EXCLUDED 注记 `env:retired-installer` |
 | 任意模块 | — | `assets/` 内未在注册表或 `engine-paths.json` 声明的路径 | `tests/test_forge_registry_closure.sh` |
 
@@ -86,4 +86,4 @@ flowchart LR
 - 三本周期台账分居两树（本仓 `docs/ledger/repo-structure/` 与资产库 `assets/autopilots/review-prompts/*/ledger/`），统一落点待 Owner 裁决（台账条目 `ba6c350ed1`）。
 - `console/collectors.d/.assets/` 内的污染快照在库（台账条目 `64058a9551`，open）。
 - `assets/` 为 gitignore 嵌套检出：克隆本仓后须单独检出资产库，引擎与 forge 才可用。
-- 两个 id 空间并存与跨投影对比基座待补（见 [module-boundaries.md §5](module-boundaries.md)）。
+- 两个 id 空间并存（见 [module-boundaries.md §5](module-boundaries.md)）。

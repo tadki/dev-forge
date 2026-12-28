@@ -116,6 +116,8 @@ export const registryEntrySchema = z.object({
   /** 身份指纹：声明认可的那一版内容。声明后指纹不符的实测资产不算同一个东西，本条声明不盖 */
   sha256: z.string().optional(),
   platforms: z.array(z.enum(PLATFORM_IDS)).optional(),
+  /** 资产级引用闭包（ADR-0013）：须 ⊇ 包装内容引用槽位中的 ref；每个 ref 须存在于 entries 且目标 kind 匹配前缀 */
+  refs: z.array(z.string()).optional(),
   meta: metaSchema.optional(),
 });
 
@@ -130,6 +132,14 @@ export type RegistryDeclaration = z.infer<typeof registryEntrySchema>;
  * registry.d 声明是元信息层（归属/生命周期/平台声明），其字段不属于这里。
  */
 const headingSchema = z.object({ level: z.number(), text: z.string() });
+
+/** multica 池子分配关系（ADR-0012 决策 3）：池子 endpoint 与 agent 的挂接开关，归 agent 内容 */
+const agentMcpAssignmentSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  transport: z.string().optional(),
+  enabled: z.boolean(),
+});
 
 const agentPayload = z.looseObject({
   // CC subagent（claude-projects 从 .claude/agents/*.md 采集）
@@ -146,6 +156,7 @@ const agentPayload = z.looseObject({
   skills: z.array(z.object({ name: z.string(), id: z.string().optional(), description: z.string().optional(), enabled: z.boolean().optional() })).optional(),
   disabledRuntimeSkills: z.array(z.string()).optional(),
   mcp: z.record(z.string(), z.unknown()).optional(),
+  mcpAssignments: z.array(agentMcpAssignmentSchema).optional(),
   mcpRedacted: z.boolean().optional(),
   customEnvKeyCount: z.number().optional(),
   customArgs: z.array(z.string()).optional(),
@@ -283,6 +294,8 @@ const mcpEndpointPayload = z.looseObject({
   url: z.string().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   perAgent: z.boolean().optional(),
+  /** 端点作用域（ADR-0012 决策 3/5）：通道按 (kind×platform×scope) 判别字段分流 */
+  scope: z.enum(['pool', 'agent-private', 'claude-file']).optional(),
 });
 
 const projectPayload = z.looseObject({
@@ -325,6 +338,101 @@ export const payloadSchemas: Record<AssetKind, z.ZodType> = {
   // custom 是通用兜底 kind（sessions/activity/plugins/recent-tasks…），不做字段约束
   custom: z.looseObject({}),
 };
+
+/**
+ * 资产引用节点（ADR-0013）：写在消费方包装文件正文的类型化槽位里，引用声明在消费方，
+ * 不建独立引用表。ref 形如 `<kind>:<name>`；pin 缺省为浮动（跟最新），overrides 供物化解析覆盖。
+ */
+const REF_PATTERN = /^[a-z][a-z0-9-]*:[A-Za-z0-9._/-]+$/;
+
+export const refNodeSchema = z.object({
+  ref: z.string().min(3).regex(REF_PATTERN, 'ref must match "<kind>:<name>"'),
+  pin: z.string().optional(),
+  overrides: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type RefNode = z.infer<typeof refNodeSchema>;
+
+/**
+ * 包装文件内容 schema（ADR-0008 kindFileShape 的校验底座，与 A1 的 kindFileShape 对应）：
+ * 校验包装后的内容视图形状。全部字段 optional 以兼容增量，looseObject 允许未知键透传，
+ * 槽位类型准确（引用槽位接受 RefNode）。
+ */
+const agentSkillEntrySchema = z.looseObject({
+  name: z.string(),
+  id: z.string().optional(),
+  description: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
+
+// mcp 槽位：对象带顶层 ref 键即视为引用意图，必须通过 refNodeSchema（避免坏 ref 静默落成配置对象）；
+// 无 ref 键才按普通配置对象接受（record 透传任意键）。合法 RefNode 的未知键按非 strict 透传语义接受。
+const agentMcpEntrySchema = z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
+  if (!('ref' in value)) return;
+  const check = refNodeSchema.safeParse(value);
+  if (check.success) return;
+  for (const issue of check.error.issues) {
+    ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
+  }
+});
+
+export const wrappedAgentSchema = z.looseObject({
+  instructions: z.string().optional(),
+  description: z.string().optional(),
+  model: z.string().optional(),
+  thinkingLevel: z.string().optional(),
+  mcp: z.record(z.string(), agentMcpEntrySchema).optional(),
+  mcpAssignments: z.array(agentMcpAssignmentSchema).optional(),
+  customArgs: z.array(z.string()).optional(),
+  disabledRuntimeSkills: z.array(z.union([z.string(), z.looseObject({})])).optional(),
+  skills: z.array(z.union([agentSkillEntrySchema, refNodeSchema])).optional(),
+});
+
+export const wrappedSkillSchema = z.looseObject({
+  content: z.string().optional(),
+  command: z.boolean().optional(),
+  scope: z.string().optional(),
+  files: z.array(z.looseObject({ path: z.string(), content: z.string().optional() })).optional(),
+  labels: z.array(z.string()).optional(),
+});
+
+export const wrappedRegistrationSchema = z.looseObject({
+  platformId: z.string().optional(),
+  description: z.string().optional(),
+  triggers: z
+    .array(
+      z.looseObject({
+        id: z.string(),
+        kind: z.string().optional(),
+        cron_expression: z.string().nullable().optional(),
+        timezone: z.string().nullable().optional(),
+        enabled: z.boolean().optional(),
+      })
+    )
+    .optional(),
+});
+
+export const wrappedEndpointSchema = z.looseObject({
+  transport: z.string().optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  url: z.string().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+  perAgent: z.boolean().optional(),
+  scope: z.enum(['pool', 'agent-private', 'claude-file']).optional(),
+});
+
+const wrappedFileSchemas: Partial<Record<AssetKind, z.ZodType>> = {
+  agent: wrappedAgentSchema,
+  skill: wrappedSkillSchema,
+  'autopilot-registration': wrappedRegistrationSchema,
+  'mcp-endpoint': wrappedEndpointSchema,
+};
+
+/** 按 kind 分派包装文件内容 schema；未映射 kind 返回 null */
+export function wrappedFileSchema(kind: string): z.ZodType | null {
+  return wrappedFileSchemas[kind as AssetKind] ?? null;
+}
 
 export const assetBase = {
   kind: kindEnum,

@@ -47,7 +47,7 @@ describe('first-party store（真源：create-only）', () => {
     expect(rec.hashVersion).toBe(4);
   });
 
-  it('全 kind 入库（自产含未声明观测，自动采纳）；第三方未声明不入库', async () => {
+  it('只入库已声明内容型资产（declared-only，ADR-0011）；未声明资产不入库', async () => {
     const sub = join(dir, 'gating');
     const tp = { ...mkAsset('skill:tp-undeclared', { declared: false }) };
     const r = await syncFirstPartyStore(
@@ -55,6 +55,20 @@ describe('first-party store（真源：create-only）', () => {
       sub
     );
     expect(r.written).toBe(1); // 自建 service 入库；第三方未声明不入
+    expect((await readdir(sub)).filter((f) => f.endsWith('.json'))).toHaveLength(1);
+  });
+
+  it('env 与 hook-registration 声明资产不入真源库（ADR-0011/0012 硬边界）', async () => {
+    const sub = join(dir, 'non-truth-kinds');
+    const env = mkAsset('env:user-settings', { kind: 'env' });
+    const hookReg = mkAsset('hook-registration:devforge_Stop-0-0', { kind: 'hook-registration' });
+    const skill = mkAsset('skill:kept');
+    const r = await syncFirstPartyStore([env, hookReg, skill], sub);
+    expect(r.written).toBe(1);
+    const loaded = await loadFirstPartyStore(sub);
+    expect(loaded.records.has('env:user-settings')).toBe(false);
+    expect(loaded.records.has('hook-registration:devforge_Stop-0-0')).toBe(false);
+    expect(loaded.records.has('skill:kept')).toBe(true);
     expect((await readdir(sub)).filter((f) => f.endsWith('.json'))).toHaveLength(1);
   });
 

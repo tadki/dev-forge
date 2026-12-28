@@ -10,6 +10,9 @@
 #    同步 schema.ts PLATFORM_IDS + platforms.ts DEFAULT_PLATFORMS（锁步单测兜底）+ 采集器给资产声明该平台 id
 id: multica
 label: multica 平台
+# hooks 适配契约（ADR-0014 决策 1）：显式不支持 + 原因（完整性门禁二选一）
+hooks:
+  unsupported: "multica 平台无 hooks 设置与挂载入口（Owner 2026-11-11）"
 kinds:
   skill:
     discovery:
@@ -56,7 +59,9 @@ kinds:
     read:
       how: file
       note: '物化 CLAUDE.md 直接读 workdir 文件；agent instructions 在 agent list JSON（api）'
-    write: { type: none, advice: 'multica agent update <AGENT_ID> --instructions "$(cat <资产路径>)"（需指定目标 agent）' }
+    write:
+      type: none
+      advice: 'multica 侧 instruction 按生产形态归为 agent instructions（ADR-0012 类 2 平台对象），写目标须指定 agent：multica agent update <AGENT_ID> --instructions "$(cat <资产路径>)"'
   autopilot-registration:
     discovery:
       mode: scan
@@ -68,7 +73,12 @@ kinds:
       how: api
       cmd: [multica, autopilot, trigger-list, "{id}"]
       note: '触发器逐条 trigger-list（取前 20 个）'
-    write: { type: none, advice: 'multica autopilot 可用 `multica autopilot update` 更新 description 等字段；其余字段请在平台侧修改后重采，或改为「以生产为准」采纳进库' }
+    # 依据 `multica autopilot update --help`：位参为 autopilot id，--description 为可更新文本字段；
+    # 资产 payload.platformId = autopilot id，正文取 payload.description（defaultContentField 归一到 content，executors 解析）
+    write:
+      type: command
+      cmd: [multica, autopilot, update, "{platformId}", --description, "{content}"]
+      platformIdFrom: self
   autopilot-script:
     discovery:
       mode: declared
@@ -112,6 +122,11 @@ kinds:
       cmd: [multica, agent, list]
       note: 'mcp_config 随 agent list JSON 返回（已脱敏）'
     write: { type: none, advice: 'per-agent MCP 配置含密钥（已脱敏），请在平台侧修改' }
+    scopeField: scope
+    writeByScope:
+      pool: { type: none, advice: '工作区 MCP 池子配置 write-only（仅 name/transport/id 可观测），只观测不可物化' }
+      agent-private: { type: none, advice: 'per-agent 私有 MCP endpoint 为脱敏视图，物化禁自动；平台侧修改后请走 adopt 回流' }
+      claude-file: { type: none, advice: '.mcp.json 为脱敏视图，请手工编辑 .mcp.json' }
   service:
     discovery:
       mode: scan

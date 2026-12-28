@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { ASSET_KINDS, RELATION_TYPES, collectionSchema, assetSchema, validateCollection, assetPayloadIssue, payloadSchemas, registryEntrySchema } from './index.js';
+import {
+  ASSET_KINDS,
+  RELATION_TYPES,
+  collectionSchema,
+  assetSchema,
+  validateCollection,
+  assetPayloadIssue,
+  payloadSchemas,
+  registryEntrySchema,
+  refNodeSchema,
+  wrappedAgentSchema,
+  wrappedSkillSchema,
+  wrappedRegistrationSchema,
+  wrappedEndpointSchema,
+  wrappedFileSchema,
+} from './index.js';
 
 const validAsset = {
   id: 'hook-rule:push-guard-master-gate',
@@ -146,6 +161,21 @@ describe('per-kind payload 契约', () => {
       validateCollection({ ...validCollection, assets: [withPayload('agent', { skills: 'not-an-array' })] })
     ).toThrow(/payload\/agent skills/);
   });
+
+  it('agent.mcpAssignments 形状校验（id/name/enabled 必填，transport 可选）', () => {
+    const ok = withPayload('agent', {
+      mcpAssignments: [
+        { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+        { id: 'p2', name: 'beta', enabled: false },
+      ],
+    });
+    expect(assetSchema.safeParse(ok).success).toBe(true);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ id: 'p1', name: 'alpha' }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ id: 'p1', name: 'alpha', enabled: 'yes' }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ name: 'alpha', enabled: true }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: [{ id: 'p1', name: 'alpha', transport: 1, enabled: true }] })).success).toBe(false);
+    expect(assetSchema.safeParse(withPayload('agent', { mcpAssignments: 'nope' })).success).toBe(false);
+  });
 });
 
 describe('registry.d 声明契约（元信息层）', () => {
@@ -189,5 +219,233 @@ describe('registry.d 声明契约（元信息层）', () => {
     expect(registryEntrySchema.safeParse({ id: 'x', match: { ids: 'skill:a' } }).success).toBe(false);
     expect(registryEntrySchema.safeParse({ id: 'x', match: { exclude: { idPrefix: ['skill:'] } } }).success).toBe(true);
     expect(registryEntrySchema.safeParse({ id: 'x', match: { exclude: { idPrefix: 1 } } }).success).toBe(false);
+  });
+
+  it('refs 为可选 string[]（ADR-0013 registry 闭包）', () => {
+    expect(registryEntrySchema.safeParse({ id: 'x', refs: ['skill:a', 'mcp-endpoint:b'] }).success).toBe(true);
+    expect(registryEntrySchema.safeParse({ id: 'x', refs: 'skill:a' }).success).toBe(false);
+    expect(registryEntrySchema.safeParse({ id: 'x', refs: [1] }).success).toBe(false);
+  });
+});
+
+describe('资产引用节点与包装文件 schema（ADR-0013 / ADR-0008）', () => {
+  describe('refNodeSchema', () => {
+    it('接受合法引用节点（kind:name）与可选 pin/overrides', () => {
+      expect(refNodeSchema.safeParse({ ref: 'skill:code-review' }).success).toBe(true);
+      expect(
+        refNodeSchema.safeParse({
+          ref: 'mcp-endpoint:github.v2/stdio',
+          pin: 'a1b2c3d',
+          overrides: { command: 'npx' },
+        }).success
+      ).toBe(true);
+    });
+
+    it('拒绝格式非法的 ref 字符串', () => {
+      for (const ref of ['', 'skill', 'skill:', 'Skill:x', '1skill:x', 'skill:bad name', 'skill:a:b']) {
+        expect(refNodeSchema.safeParse({ ref }).success).toBe(false);
+      }
+    });
+
+    it('拒绝非法字段类型', () => {
+      expect(refNodeSchema.safeParse({ ref: 123 }).success).toBe(false);
+      expect(refNodeSchema.safeParse({ ref: 'skill:x', pin: 1 }).success).toBe(false);
+      expect(refNodeSchema.safeParse({ ref: 'skill:x', overrides: ['a'] }).success).toBe(false);
+      expect(refNodeSchema.safeParse({ pin: 'abc' }).success).toBe(false);
+    });
+  });
+
+  describe('wrappedAgentSchema', () => {
+    const fullAgent = {
+      instructions: 'do things',
+      description: 'agent desc',
+      model: 'claude-sonnet',
+      thinkingLevel: 'high',
+      mcp: { github: { command: 'npx', args: ['-y', 'server'] } },
+      customArgs: ['--verbose'],
+      disabledRuntimeSkills: ['old-skill'],
+      skills: [{ name: 'code-review', id: 'skill:code-review', description: 'review', enabled: true }],
+      mcpAssignments: [
+        { id: 'p1', name: 'alpha', transport: 'stdio', enabled: true },
+        { id: 'p2', name: 'beta', enabled: false },
+      ],
+    };
+
+    it('接受完整包装内容', () => {
+      expect(wrappedAgentSchema.safeParse(fullAgent).success).toBe(true);
+    });
+
+    it('缺字段通过（全部 optional，兼容增量）', () => {
+      expect(wrappedAgentSchema.safeParse({}).success).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ instructions: 'only this' }).success).toBe(true);
+    });
+
+    it('mcp 槽位接受配置对象或 RefNode', () => {
+      expect(
+        wrappedAgentSchema.safeParse({
+          mcp: { github: { ref: 'mcp-endpoint:github', pin: 'abc123', overrides: { args: [] } } },
+        }).success
+      ).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ mcp: { github: { ref: 'mcp-endpoint:github' } } }).success).toBe(true);
+      expect(
+        wrappedAgentSchema.safeParse({ mcp: { github: { command: 'npx', args: [] } } }).success
+      ).toBe(true);
+    });
+
+    it('mcp 槽位带顶层 ref 键的对象必须是合法 RefNode（不得回退成配置对象）', () => {
+      expect(wrappedAgentSchema.safeParse({ mcp: { github: { ref: 'bad' } } }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcp: { github: { ref: 'skill:x', pin: 1 } } }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcp: { github: { ref: 123 } } }).success).toBe(false);
+      // 口径：合法 RefNode 的未知键按透传语义接受（refNodeSchema 非 strict）
+      expect(wrappedAgentSchema.safeParse({ mcp: { github: { ref: 'mcp-endpoint:x', foo: 1 } } }).success).toBe(true);
+    });
+
+    it('skills 槽位接受条目或 RefNode，并拒绝非法条目', () => {
+      expect(wrappedAgentSchema.safeParse({ skills: [{ ref: 'skill:code-review' }] }).success).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ skills: [{ ref: 'skill:code-review', pin: 'abc' }] }).success).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ skills: [{ name: 'code-review' }] }).success).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ skills: [{ ref: 'bad' }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ skills: [{}] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ skills: [{ name: 1 }] }).success).toBe(false);
+    });
+
+    it('mcpAssignments 槽位接受合法条目并拒绝非法形状', () => {
+      expect(
+        wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', enabled: true }] }).success
+      ).toBe(true);
+      expect(
+        wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', transport: 'http', enabled: false }] }).success
+      ).toBe(true);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha' }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', enabled: 'yes' }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ name: 'alpha', enabled: true }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: [{ id: 'p1', name: 'alpha', transport: 1, enabled: true }] }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcpAssignments: 'nope' }).success).toBe(false);
+    });
+
+    it('类型错误被拒', () => {
+      expect(wrappedAgentSchema.safeParse({ instructions: 1 }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ skills: 'nope' }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ mcp: { github: ['nope'] } }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ customArgs: 'x' }).success).toBe(false);
+      expect(wrappedAgentSchema.safeParse({ disabledRuntimeSkills: [1] }).success).toBe(false);
+    });
+
+    it('未知键透传（looseObject）', () => {
+      const r = wrappedAgentSchema.safeParse({ instructions: 'x', futureField: { a: 1 } });
+      expect(r.success).toBe(true);
+      if (r.success) expect(r.data).toMatchObject({ futureField: { a: 1 } });
+    });
+  });
+
+  describe('wrappedSkillSchema', () => {
+    it('接受完整包装内容', () => {
+      const r = wrappedSkillSchema.safeParse({
+        content: '# skill',
+        command: true,
+        scope: 'user',
+        files: [{ path: 'scripts/run.sh', content: '#!/bin/sh' }, { path: 'README.md' }],
+        labels: ['review'],
+      });
+      expect(r.success).toBe(true);
+    });
+
+    it('缺字段通过', () => {
+      expect(wrappedSkillSchema.safeParse({}).success).toBe(true);
+    });
+
+    it('类型错误被拒', () => {
+      expect(wrappedSkillSchema.safeParse({ command: 'yes' }).success).toBe(false);
+      expect(wrappedSkillSchema.safeParse({ labels: 'review' }).success).toBe(false);
+      expect(wrappedSkillSchema.safeParse({ files: [{ content: 'x' }] }).success).toBe(false);
+      expect(wrappedSkillSchema.safeParse({ files: 'nope' }).success).toBe(false);
+    });
+  });
+
+  describe('wrappedRegistrationSchema', () => {
+    it('接受完整包装内容', () => {
+      const r = wrappedRegistrationSchema.safeParse({
+        platformId: 'multica',
+        description: 'nightly',
+        triggers: [{ id: 't1', kind: 'cron', cron_expression: '0 0 * * *', timezone: 'Asia/Shanghai', enabled: true }],
+      });
+      expect(r.success).toBe(true);
+    });
+
+    it('缺字段通过', () => {
+      expect(wrappedRegistrationSchema.safeParse({}).success).toBe(true);
+      expect(
+        wrappedRegistrationSchema.safeParse({ triggers: [{ id: 't1' }, { id: 't2', enabled: false }] }).success
+      ).toBe(true);
+    });
+
+    it('类型错误被拒', () => {
+      expect(wrappedRegistrationSchema.safeParse({ platformId: 1 }).success).toBe(false);
+      expect(wrappedRegistrationSchema.safeParse({ triggers: [{ kind: 'cron' }] }).success).toBe(false);
+      expect(wrappedRegistrationSchema.safeParse({ triggers: [{ id: 't1', enabled: 'yes' }] }).success).toBe(false);
+      expect(wrappedRegistrationSchema.safeParse({ triggers: 'nope' }).success).toBe(false);
+    });
+  });
+
+  describe('wrappedEndpointSchema', () => {
+    it('接受完整包装内容', () => {
+      expect(
+        wrappedEndpointSchema.safeParse({
+          transport: 'stdio',
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-github'],
+          url: 'https://example.test/mcp',
+        }).success
+      ).toBe(true);
+    });
+
+    it('缺字段通过', () => {
+      expect(wrappedEndpointSchema.safeParse({}).success).toBe(true);
+      expect(wrappedEndpointSchema.safeParse({ transport: 'sse' }).success).toBe(true);
+    });
+
+    it('接受 scope/perAgent/config 槽位（ADR-0012 类2 包装内容）', () => {
+      expect(
+        wrappedEndpointSchema.safeParse({
+          transport: 'stdio',
+          scope: 'agent-private',
+          perAgent: true,
+          config: { type: 'http', url: 'https://example.test/mcp', headers: { Authorization: '«redacted»' } },
+        }).success
+      ).toBe(true);
+      expect(wrappedEndpointSchema.safeParse({ scope: 'pool' }).success).toBe(true);
+    });
+
+    it('类型错误被拒', () => {
+      expect(wrappedEndpointSchema.safeParse({ transport: 1 }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ args: 'nope' }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ url: false }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ scope: 'other' }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ perAgent: 'yes' }).success).toBe(false);
+      expect(wrappedEndpointSchema.safeParse({ config: 'nope' }).success).toBe(false);
+    });
+  });
+
+  describe('wrappedFileSchema 分派', () => {
+    it('按 kind 分派到对应包装 schema', () => {
+      const cases: Array<[string, object, object]> = [
+        ['agent', { instructions: 'x' }, { instructions: 1 }],
+        ['skill', { content: 'x' }, { labels: 'nope' }],
+        ['autopilot-registration', { platformId: 'multica' }, { triggers: 'nope' }],
+        ['mcp-endpoint', { transport: 'stdio' }, { args: 'nope' }],
+      ];
+      for (const [kind, ok, bad] of cases) {
+        const schema = wrappedFileSchema(kind);
+        expect(schema).not.toBeNull();
+        expect(schema!.safeParse(ok).success).toBe(true);
+        expect(schema!.safeParse(bad).success).toBe(false);
+      }
+    });
+
+    it('未映射 kind 返回 null', () => {
+      expect(wrappedFileSchema('instruction')).toBeNull();
+      expect(wrappedFileSchema('custom')).toBeNull();
+      expect(wrappedFileSchema('nope')).toBeNull();
+    });
   });
 });

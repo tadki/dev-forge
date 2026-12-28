@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import {
   appendDeclaration,
   writeFileWithBackup,
-  confirmIntake,
+  confirmDeclare,
   loadRegistryEntries,
   type DeclareTarget,
   type RegistryEntry,
@@ -11,7 +11,7 @@ import type { Asset } from '@forge/schema';
 
 /**
  * 声明动作（ADR-0011：intake 收编退役为 declare）：
- * assetId / path 目标 → confirmIntake（纯逻辑校验/渲染）→ 备份 registry 文件 → 追加声明 → 读回校验（loadRegistryEntries）
+ * assetId / path 目标 → confirmDeclare（纯逻辑校验/渲染）→ 备份 registry 文件 → 追加声明 → 读回校验（loadRegistryEntries）
  * → 校验失败回滚。写回后 engine 重采，目标文件/资产带上 declared 归属。
  * assetId 模式 = 单文件条目 match.ids [assetId]（现状行为）；
  * path 模式 = 按文件整领 match.pathPrefix <精确路径>（认领该文件当前与未来全部段记录）。
@@ -100,7 +100,7 @@ export async function executeDeclare(input: DeclareInput, deps: DeclareExecDeps)
       : { status: 'invalid', ok: false, output: `path 不在当前采集中（必须是已采集文件的精确路径）：${parsed.path}` };
   }
 
-  const confirmed = confirmIntake(
+  const confirmed = confirmDeclare(
     {
       ...(parsed.truthId !== undefined ? { truthId: parsed.truthId } : {}),
       ...(parsed.kind !== undefined ? { kind: parsed.kind } : {}),

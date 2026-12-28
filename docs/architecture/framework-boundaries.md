@@ -3,7 +3,7 @@
 > **源码边界**：`packages/`、`bin/forge`、`bootstrap/`、`console/`、`platforms/`（本页讲跨模块的框架级边界，子系统内部见 overview 与各篇）
 > **关联契约**：[docs/contract.md](../contract.md)
 > **关联决策**：[ADR-0002](../adr/0002-asset-model-v2-files-and-compositions.md)
-> **核对基准**：2026-12-18，main（模块边界契约定稿同日）。本文只写此刻为真的边界，取舍见关联决策。
+> **核对基准**：2026-12-28，共享分支 `4e871a9`。本文只写此刻为真的边界，取舍见关联决策。
 
 ## 1. 定位
 
@@ -116,4 +116,3 @@ dev-forge-assets/（资产库，检出在本仓 assets/，外层 gitignore，独
 ## 8. 已知限制
 
 - 两个 id 空间并存（store assetId 与 forge ref），统一留待后续（见 [module-boundaries.md](module-boundaries.md) §5）。
-- 跨投影对比（`projection/<a>` vs `projection/<b>`）基座待补（`tree.ts:328` 现只算 truth vs 单投影）。

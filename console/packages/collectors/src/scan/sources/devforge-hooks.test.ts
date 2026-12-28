@@ -123,6 +123,32 @@ describe('devforge-hooks collector 平台继承（derive 框架）', () => {
 });
 
 
+describe('devforge-hooks 未知 harness 平台诊断', () => {
+  it('harness 含未注册平台值 → 过滤平台并 push warn 诊断（含未知值）', async () => {
+    const root = join(tmpdir(), `forge-hooks-unknown-${Date.now()}`);
+    try {
+      await mkdir(join(root, 'hooks', 'rules.d'), { recursive: true });
+      await writeFile(
+        join(root, 'hooks', 'rules.d', 'unknown.json'),
+        JSON.stringify({
+          rules: [
+            {
+              name: 'weird-rule',
+              harness: ['claude-code', 'ghost-platform'],
+              action: [{ op: 'context', message: 'x' }],
+            },
+          ],
+        })
+      );
+      const r = await devforgeHooksCollector.collect(makeContext(defaultConfig({ devforge: root, home: root })));
+      expect(r.assets.find((x) => x.id === 'hook-rule:weird-rule')?.platforms).toEqual(['claude-code']);
+      expect(r.diagnostics.some((d) => d.level === 'warn' && d.message.includes('ghost-platform'))).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('hook registration verify', () => {
   it('records structured drift from the installer using isolated paths', async () => {
     const root = join(tmpdir(), `forge-hooks-verify-${Date.now()}`);

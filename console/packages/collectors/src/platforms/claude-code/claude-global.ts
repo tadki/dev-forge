@@ -151,7 +151,7 @@ export const claudeGlobalCollector: Collector = {
           attach: { level: 'user' },
           enforcement: 'enforced',
           platforms: ['claude-code'],
-          payload: { transport: def.url ? 'http' : 'stdio', command: def.command, args: def.args, url: def.url ? redactObject(def.url) : undefined },
+          payload: { transport: def.url ? 'http' : 'stdio', command: def.command, args: def.args, url: def.url ? redactObject(def.url) : undefined, scope: 'claude-file' },
           source: { collector: 'claude-global', path: join(claude, '.mcp.json'), locator: `$.mcpServers.${name}` },
           tags: ['mcp'],
         })

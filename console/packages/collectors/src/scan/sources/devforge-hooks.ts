@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { PLATFORM_IDS, type Asset, type Relation } from '@forge/schema';
+import { PLATFORM_IDS, type Asset, type Diagnostic, type Relation } from '@forge/schema';
 import { propagateStringSets } from '../../core/derive.js';
 import { join } from 'node:path';
 import { humanizeWhen, listDir, readJson, readText, sha256 } from '../../core/util.js';
@@ -56,10 +56,18 @@ function actionSummary(actions: RuleDef['action']): string {
 
 const WHEN_COMBINATORS = new Set(['all', 'any', 'not']);
 
-/** 规则 harness 声明 → 平台 id（未知 harness 不映射；平台枚举受 schema 约束） */
-function harnessPlatforms(harness?: string[]): string[] {
+/** 规则 harness 声明 → 平台 id（未知 harness 过滤并 warn 诊断；平台枚举受 schema 约束） */
+function harnessPlatforms(harness: string[] | undefined, diagnostics: Diagnostic[]): string[] {
   const hs = harness?.length ? harness : ['claude-code'];
-  return hs.filter((h): h is (typeof PLATFORM_IDS)[number] => (PLATFORM_IDS as readonly string[]).includes(h));
+  const isKnown = (h: string): boolean => (PLATFORM_IDS as readonly string[]).includes(h);
+  const unknown = hs.filter((h) => !isKnown(h));
+  if (unknown.length > 0) {
+    diagnostics.push({
+      level: 'warn',
+      message: `[devforge-hooks] 未知平台 harness 值：${[...new Set(unknown)].join(', ')}（已过滤）`,
+    });
+  }
+  return hs.filter((h): h is (typeof PLATFORM_IDS)[number] => isKnown(h));
 }
 
 function collectWhenSourceOps(node: unknown, acc: Set<string>): void {
@@ -187,7 +195,7 @@ export const devforgeHooksCollector: Collector = {
               : undefined,
             enforcement: 'enforced',
             // 平台 = 规则自身 harness 声明（hook-script 的平台不自行声明，由使用链继承——见 derive.ts）
-            platforms: harnessPlatforms(rule.harness),
+            platforms: harnessPlatforms(rule.harness, ctx.diagnostics),
             enabled: rule.enabled !== false,
             owner: rule.owner,
             source: { collector: 'devforge-hooks', path: file, locator: `$.rules[?(@.name=="${rule.name}")]`, sha256: undefined },

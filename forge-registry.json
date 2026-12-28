@@ -155,6 +155,680 @@
         "multica"
       ],
       "primary_platform": "multica"
+    },
+    "agent:archi": {
+      "kind": "agent",
+      "name": "Archi",
+      "truth_files": [
+        "agents/archi/agent.md",
+        "agents/archi/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:atlas": {
+      "kind": "agent",
+      "name": "Atlas",
+      "truth_files": [
+        "agents/atlas/agent.md",
+        "agents/atlas/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:bachi": {
+      "kind": "agent",
+      "name": "Bachi",
+      "truth_files": [
+        "agents/bachi/agent.md",
+        "agents/bachi/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:chekky": {
+      "kind": "agent",
+      "name": "Chekky",
+      "truth_files": [
+        "agents/chekky/agent.md",
+        "agents/chekky/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:fronti": {
+      "kind": "agent",
+      "name": "Fronti",
+      "truth_files": [
+        "agents/fronti/agent.md",
+        "agents/fronti/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:harti": {
+      "kind": "agent",
+      "name": "Harti",
+      "truth_files": [
+        "agents/harti/agent.md",
+        "agents/harti/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:refacty": {
+      "kind": "agent",
+      "name": "Refacty",
+      "truth_files": [
+        "agents/refacty/agent.md",
+        "agents/refacty/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "agent:revy": {
+      "kind": "agent",
+      "name": "Revy",
+      "truth_files": [
+        "agents/revy/agent.md",
+        "agents/revy/agent.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:02ecd802": {
+      "kind": "autopilot-registration",
+      "name": "工具链日检 Daily Toolchain Check",
+      "truth_files": [
+        "registrations/02ecd802/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:4669e3e9": {
+      "kind": "autopilot-registration",
+      "name": "仓库结构周检 Repo Structure Check",
+      "truth_files": [
+        "registrations/4669e3e9/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:470ae425": {
+      "kind": "autopilot-registration",
+      "name": "KOL CI 红源处理 KOL CI Red Triage",
+      "truth_files": [
+        "registrations/470ae425/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:5513ff4d": {
+      "kind": "autopilot-registration",
+      "name": "扫描并补全无 project/label 的 Issue",
+      "truth_files": [
+        "registrations/5513ff4d/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:5a40f7e4": {
+      "kind": "autopilot-registration",
+      "name": "架构日检 Daily Architecture Check",
+      "truth_files": [
+        "registrations/5a40f7e4/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:7465916a": {
+      "kind": "autopilot-registration",
+      "name": "真机 CI 红源处理 Real-machine CI Red Triage",
+      "truth_files": [
+        "registrations/7465916a/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:7f54ea39": {
+      "kind": "autopilot-registration",
+      "name": "Multica Update Watchdog",
+      "truth_files": [
+        "registrations/7f54ea39/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:87c49136": {
+      "kind": "autopilot-registration",
+      "name": "每日总结报告",
+      "truth_files": [
+        "registrations/87c49136/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:a08b4ae1": {
+      "kind": "autopilot-registration",
+      "name": "架构半周检 Agent 评审",
+      "truth_files": [
+        "registrations/a08b4ae1/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:cc0e3567": {
+      "kind": "autopilot-registration",
+      "name": "工具链半周检 Agent 评审",
+      "truth_files": [
+        "registrations/cc0e3567/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "autopilot-registration:d655880c": {
+      "kind": "autopilot-registration",
+      "name": "本地仓库巡检",
+      "truth_files": [
+        "registrations/d655880c/registration.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:multica-atlas-blender": {
+      "kind": "mcp-endpoint",
+      "name": "blender（Atlas）",
+      "truth_files": [
+        "endpoints/multica-atlas-blender/endpoint.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:multica-atlas-hyper3d": {
+      "kind": "mcp-endpoint",
+      "name": "hyper3d（Atlas）",
+      "truth_files": [
+        "endpoints/multica-atlas-hyper3d/endpoint.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:multica-chekky-context7": {
+      "kind": "mcp-endpoint",
+      "name": "context7（Chekky）",
+      "truth_files": [
+        "endpoints/multica-chekky-context7/endpoint.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:multica-chekky-github": {
+      "kind": "mcp-endpoint",
+      "name": "github（Chekky）",
+      "truth_files": [
+        "endpoints/multica-chekky-github/endpoint.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:multica-chekky-web_search": {
+      "kind": "mcp-endpoint",
+      "name": "web_search（Chekky）",
+      "truth_files": [
+        "endpoints/multica-chekky-web_search/endpoint.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:multica-fronti-pixel_lab": {
+      "kind": "mcp-endpoint",
+      "name": "pixel_lab（Fronti）",
+      "truth_files": [
+        "endpoints/multica-fronti-pixel_lab/endpoint.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "mcp-endpoint:project-king-of-likes-godot-mcp": {
+      "kind": "mcp-endpoint",
+      "name": "godot-mcp",
+      "truth_files": [
+        "endpoints/project-king-of-likes-godot-mcp/endpoint.json"
+      ],
+      "platforms": [
+        "claude-code"
+      ]
+    },
+    "mcp-endpoint:user-mcp-search": {
+      "kind": "mcp-endpoint",
+      "name": "mcp-search",
+      "truth_files": [
+        "endpoints/user-mcp-search/endpoint.json"
+      ],
+      "platforms": [
+        "claude-code"
+      ]
+    },
+    "skill:multica-abtest": {
+      "kind": "skill",
+      "name": "abtest",
+      "truth_files": [
+        "skills/multica-abtest/SKILL.md",
+        "skills/multica-abtest/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-archify": {
+      "kind": "skill",
+      "name": "archify",
+      "truth_files": [
+        "skills/multica-archify/SKILL.md",
+        "skills/multica-archify/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-art-asset": {
+      "kind": "skill",
+      "name": "art-asset",
+      "truth_files": [
+        "skills/multica-art-asset/SKILL.md",
+        "skills/multica-art-asset/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-bachi-coding": {
+      "kind": "skill",
+      "name": "bachi-coding",
+      "truth_files": [
+        "skills/multica-bachi-coding/SKILL.md",
+        "skills/multica-bachi-coding/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-code-review": {
+      "kind": "skill",
+      "name": "code-review",
+      "truth_files": [
+        "skills/multica-code-review/SKILL.md",
+        "skills/multica-code-review/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-create-cc-hook": {
+      "kind": "skill",
+      "name": "create-cc-hook",
+      "truth_files": [
+        "skills/multica-create-cc-hook/SKILL.md",
+        "skills/multica-create-cc-hook/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-create-working-branch": {
+      "kind": "skill",
+      "name": "create-working-branch",
+      "truth_files": [
+        "skills/multica-create-working-branch/SKILL.md",
+        "skills/multica-create-working-branch/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-doc-edit": {
+      "kind": "skill",
+      "name": "doc-edit",
+      "truth_files": [
+        "skills/multica-doc-edit/SKILL.md",
+        "skills/multica-doc-edit/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-edit-claude": {
+      "kind": "skill",
+      "name": "edit-claude",
+      "truth_files": [
+        "skills/multica-edit-claude/SKILL.md",
+        "skills/multica-edit-claude/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-edit-design": {
+      "kind": "skill",
+      "name": "edit-design",
+      "truth_files": [
+        "skills/multica-edit-design/SKILL.md",
+        "skills/multica-edit-design/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-edit-skill": {
+      "kind": "skill",
+      "name": "edit-skill",
+      "truth_files": [
+        "skills/multica-edit-skill/SKILL.md",
+        "skills/multica-edit-skill/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-explore": {
+      "kind": "skill",
+      "name": "explore",
+      "truth_files": [
+        "skills/multica-explore/SKILL.md",
+        "skills/multica-explore/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-flow": {
+      "kind": "skill",
+      "name": "flow",
+      "truth_files": [
+        "skills/multica-flow/SKILL.md",
+        "skills/multica-flow/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-fronti-design": {
+      "kind": "skill",
+      "name": "fronti-design",
+      "truth_files": [
+        "skills/multica-fronti-design/SKILL.md",
+        "skills/multica-fronti-design/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-gqt-cli": {
+      "kind": "skill",
+      "name": "gqt-cli",
+      "truth_files": [
+        "skills/multica-gqt-cli/SKILL.md",
+        "skills/multica-gqt-cli/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-gqt-mutation-guide": {
+      "kind": "skill",
+      "name": "gqt-mutation-guide",
+      "truth_files": [
+        "skills/multica-gqt-mutation-guide/SKILL.md",
+        "skills/multica-gqt-mutation-guide/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-grepai": {
+      "kind": "skill",
+      "name": "grepai",
+      "truth_files": [
+        "skills/multica-grepai/SKILL.md",
+        "skills/multica-grepai/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-image-asset-generation": {
+      "kind": "skill",
+      "name": "image-asset-generation",
+      "truth_files": [
+        "skills/multica-image-asset-generation/SKILL.md",
+        "skills/multica-image-asset-generation/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-isometric-pixel-asset-workflow": {
+      "kind": "skill",
+      "name": "isometric-pixel-asset-workflow",
+      "truth_files": [
+        "skills/multica-isometric-pixel-asset-workflow/SKILL.md",
+        "skills/multica-isometric-pixel-asset-workflow/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-issue-migrate": {
+      "kind": "skill",
+      "name": "issue-migrate",
+      "truth_files": [
+        "skills/multica-issue-migrate/SKILL.md",
+        "skills/multica-issue-migrate/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-issue-update": {
+      "kind": "skill",
+      "name": "issue-update",
+      "truth_files": [
+        "skills/multica-issue-update/SKILL.md",
+        "skills/multica-issue-update/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-multica-cli": {
+      "kind": "skill",
+      "name": "multica-cli",
+      "truth_files": [
+        "skills/multica-multica-cli/SKILL.md",
+        "skills/multica-multica-cli/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-new-task-issue": {
+      "kind": "skill",
+      "name": "new-task-issue",
+      "truth_files": [
+        "skills/multica-new-task-issue/SKILL.md",
+        "skills/multica-new-task-issue/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-next-flow": {
+      "kind": "skill",
+      "name": "next-flow",
+      "truth_files": [
+        "skills/multica-next-flow/SKILL.md",
+        "skills/multica-next-flow/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-parallel-same-task": {
+      "kind": "skill",
+      "name": "parallel-same-task",
+      "truth_files": [
+        "skills/multica-parallel-same-task/SKILL.md",
+        "skills/multica-parallel-same-task/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-plan-debate": {
+      "kind": "skill",
+      "name": "plan-debate",
+      "truth_files": [
+        "skills/multica-plan-debate/SKILL.md",
+        "skills/multica-plan-debate/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-pr-merge": {
+      "kind": "skill",
+      "name": "pr-merge",
+      "truth_files": [
+        "skills/multica-pr-merge/SKILL.md",
+        "skills/multica-pr-merge/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-recall": {
+      "kind": "skill",
+      "name": "recall",
+      "truth_files": [
+        "skills/multica-recall/SKILL.md",
+        "skills/multica-recall/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-revy-hardener": {
+      "kind": "skill",
+      "name": "revy-hardener",
+      "truth_files": [
+        "skills/multica-revy-hardener/SKILL.md",
+        "skills/multica-revy-hardener/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-revy-qa": {
+      "kind": "skill",
+      "name": "revy-qa",
+      "truth_files": [
+        "skills/multica-revy-qa/SKILL.md",
+        "skills/multica-revy-qa/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-revy-testing": {
+      "kind": "skill",
+      "name": "revy-testing",
+      "truth_files": [
+        "skills/multica-revy-testing/SKILL.md",
+        "skills/multica-revy-testing/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-task-assign": {
+      "kind": "skill",
+      "name": "task-assign",
+      "truth_files": [
+        "skills/multica-task-assign/SKILL.md",
+        "skills/multica-task-assign/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-task-explore": {
+      "kind": "skill",
+      "name": "task-explore",
+      "truth_files": [
+        "skills/multica-task-explore/SKILL.md",
+        "skills/multica-task-explore/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-task-run": {
+      "kind": "skill",
+      "name": "task-run",
+      "truth_files": [
+        "skills/multica-task-run/SKILL.md",
+        "skills/multica-task-run/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-task-run-simple": {
+      "kind": "skill",
+      "name": "task-run-simple",
+      "truth_files": [
+        "skills/multica-task-run-simple/SKILL.md",
+        "skills/multica-task-run-simple/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
+    },
+    "skill:multica-taskflow": {
+      "kind": "skill",
+      "name": "taskflow",
+      "truth_files": [
+        "skills/multica-taskflow/SKILL.md",
+        "skills/multica-taskflow/skill.json"
+      ],
+      "platforms": [
+        "multica"
+      ]
     }
   }
 }

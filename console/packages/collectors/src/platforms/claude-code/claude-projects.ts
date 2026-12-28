@@ -232,7 +232,7 @@ export const claudeProjectsCollector: Collector = {
             applies: { workspaces: [ws.id], origin: 'native' },
             enforcement: 'enforced',
             platforms: ['claude-code'],
-            payload: { transport: 'stdio', command: def.command, args: def.args },
+            payload: { transport: 'stdio', command: def.command, args: def.args, scope: 'claude-file' },
             source: { collector: 'claude-projects', path: join(dir, '.mcp.json'), locator: `$.mcpServers.${mcpName}` },
             tags: ['mcp', ws.id],
           })

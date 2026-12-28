@@ -6,7 +6,7 @@
   1. 成员存在性：每条 ref 的 truth_files 每条都存在
   2. 闭包覆盖率：.py import / .sh source 解析到 assets 内的文件 ⊆ 该 ref truth_files
   3. 孤儿检测（WARN 级）：asset-like 文件 ⊆ union(truth_files) ∪ 豁免；孤儿 = intake 收编候选
-  4. registry 一致性：proj_rel 必填 + truth_files 非空
+  4. registry 一致性：proj_rel 必填（包装 kind 可缺省）+ truth_files 非空
   5. 版本树存在性（信息性，不参与退出码）
 """
 from __future__ import annotations
@@ -17,7 +17,11 @@ import os
 import re
 import sys
 
-ASSET_KINDS = ("adapters", "autopilots", "hooks", "scripts", "services", "toolchain", "repo-sync", "patches")
+ASSET_KINDS = (
+    "adapters", "autopilots", "hooks", "scripts", "services", "toolchain", "repo-sync", "patches",
+    "agents", "skills", "registrations", "endpoints",
+)
+WRAPPED_KINDS = {"agent", "skill", "autopilot-registration", "mcp-endpoint"}
 EXEMPT_FILES = {"README.md", "ruff.toml", "hooks/manifest.yaml", "hooks/repos.json"}
 EXEMPT_PREFIXES = ("tests/", "docs/", "hooks/rules.d/", "hooks/scripts/")
 
@@ -105,7 +109,7 @@ def _check_consistency(ref: str, e: dict, assets: str, fails: list[str]) -> None
     tf = e.get("truth_files") or []
     if not tf:
         fails.append(f"{ref}: truth_files 非空（组合成员清单）")
-    if not e.get("proj_rel"):
+    if e.get("kind") not in WRAPPED_KINDS and not e.get("proj_rel"):
         fails.append(f"{ref}: proj_rel 必填（目录语义）")
     for rel in tf:
         if not os.path.exists(os.path.join(assets, rel)):

@@ -14,7 +14,9 @@ import {
 /** 资产 kind → 默认同步内容字段（不可映射 = undefined） */
 export function defaultContentField(kind: string): AdapterContentRef['field'] | undefined {
   if (kind === 'agent') return 'instructions';
-  if (kind === 'instruction' || kind === 'skill') return 'content';
+  // autopilot-registration：可更新正文是 payload.description（`multica autopilot update --description`），
+  // ContentRef.field 约定为 'content' 槽位，executors.resolveContent 按 kind 映射到 description
+  if (kind === 'instruction' || kind === 'skill' || kind === 'autopilot-registration') return 'content';
   return undefined;
 }
 

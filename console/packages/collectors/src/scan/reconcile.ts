@@ -1,4 +1,5 @@
 import { PLATFORM_IDS, type Asset } from '@forge/schema';
+import { AssetTree, PROJECTION_PREFIX, treeDirName } from '@forge/versioning';
 import type { RegistryEntry } from '../store/overlay.js';
 import { matchesRegistryEntry } from '../store/overlay.js';
 import { lineDiff, NO_DIFF_SENTINEL } from '../core/line-diff.js';
@@ -102,6 +103,8 @@ export interface ReconcileOpts {
   registryEntries?: Array<{ id: string; platforms?: string[] }>;
   /** 平台适配（默认 DEFAULT_PLATFORMS；生产由 engine 从 console/platforms.d 加载） */
   platforms?: PlatformDef[];
+  /** 资产版本树根（@forge/versioning bare 仓；提供时启用跨投影 content-drift 对比 projection/<a> vs projection/<b>） */
+  versioningRoot?: string;
 }
 
 /** 账本一致性（规则层 ↔ 名册层）：孤儿记录 / declaredBy 悬空 / 记录自指纹不符 / 声明未入册 */
@@ -372,6 +375,92 @@ function buildHookRegistrationDriftItems(state: { assets: Asset[] }): ReconcileI
         steps: [{ type: 'command' as const, cmd: ['node', v.scriptPath, 'merge', '--settings', v.settingsPath, '--manifest', v.manifestPath, '--global-hooks', v.engineDir], note: '重跑安装器 merge' }] }],
     }];
   });
+}
+
+/** 跨投影对账的候选树键：仅 registry entry 与 state.assets 的 id（按树目录去重）；
+ *  不从树目录反推伪 id——孤儿树不参与比对，避免产出伪 content-drift */
+function crossProjectionCandidates(
+  state: { assets: Asset[] },
+  entries: RegistryEntry[]
+): string[] {
+  const byDir = new Map<string, string>();
+  for (const e of entries) byDir.set(treeDirName(e.id), e.id);
+  for (const a of state.assets) if (!byDir.has(treeDirName(a.id))) byDir.set(treeDirName(a.id), a.id);
+  return [...byDir.values()];
+}
+
+function projectionCopy(
+  state: { assets: Asset[] },
+  assetId: string,
+  platform: string,
+  branch: string
+): ReconcileCopy {
+  const asset = state.assets.find((a) => a.id === assetId && a.platforms.includes(platform));
+  if (asset) return copyOf(asset);
+  return { assetId, name: `${assetId}（projection/${platform}）`, path: branch, platforms: [platform] };
+}
+
+/**
+ * 跨投影内容漂移（ADR-0010 决策 3 / module-boundaries §3：content-drift 的树内落点）：
+ * 同一资产存在 ≥2 个 projection 分支时，消费版本树 branchDiff 比对任意两分支（单一实现）；
+ * 内容有差异 → content-drift（drifted = 内容 diff 非空；ahead/behind 仅信息性）。
+ * 无版本树 / 单投影 → 不产出跨投影条目（既有指纹对账口径保持不变，待 segments 阶段退役）。
+ */
+function buildCrossProjectionDriftItems(
+  state: { assets: Asset[] },
+  entries: RegistryEntry[],
+  versioningRoot: string
+): ReconcileItem[] {
+  const items: ReconcileItem[] = [];
+  const deps = { treeRoot: versioningRoot };
+  for (const key of crossProjectionCandidates(state, entries)) {
+    if (!AssetTree.exists(key, deps)) continue;
+    const tree = AssetTree.open(key, deps);
+    const branches = tree
+      .branches()
+      .map((b) => b.name)
+      .filter((name) => name.startsWith(PROJECTION_PREFIX));
+    if (branches.length < 2) continue;
+    const entryId = entries.find((e) => e.id === key)?.id;
+    items.push(...crossProjectionPairs(state, key, entryId, tree, branches));
+  }
+  return items;
+}
+
+function crossProjectionPairs(
+  state: { assets: Asset[] },
+  key: string,
+  entryId: string | undefined,
+  tree: AssetTree,
+  branches: string[]
+): ReconcileItem[] {
+  const items: ReconcileItem[] = [];
+  for (let i = 0; i < branches.length; i++) {
+    for (let j = i + 1; j < branches.length; j++) {
+      const branchA = branches[i];
+      const branchB = branches[j];
+      const d = tree.branchDiff(branchA, branchB);
+      if (!d?.drifted) continue;
+      const platformA = branchA.slice(PROJECTION_PREFIX.length);
+      const platformB = branchB.slice(PROJECTION_PREFIX.length);
+      items.push({
+        key: `drift:projection:${key}:${platformA}:${platformB}`,
+        type: 'content-drift',
+        severity: 'warn',
+        platform: `${platformA}+${platformB}`,
+        ...(entryId ? { entryId } : {}),
+        name: `${key} · projection/${platformA} vs projection/${platformB}`,
+        detail: `跨投影内容分叉（projection/${platformA} vs projection/${platformB}：${platformB} +${d.ahead} / -${d.behind}）`,
+        diff: tree.diff(branchA, branchB).split('\n').slice(0, 40),
+        copies: [
+          projectionCopy(state, key, platformA, branchA),
+          projectionCopy(state, key, platformB, branchB),
+        ],
+        actions: [],
+      });
+    }
+  }
+  return items;
 }
 
 /**
@@ -686,6 +775,11 @@ export function buildReconcileReport(
         },
       ],
     });
+  }
+
+  // 跨投影（树内基线，ADR-0010 决策 3）：同一资产 ≥2 个 projection 分支时用 tree.branchDiff 比对；无版本树根 → 跳过
+  if (opts.versioningRoot) {
+    items.push(...buildCrossProjectionDriftItems(state, entries, opts.versioningRoot));
   }
 
   // 库（真源）vs 生产：指纹分叉 → store-drift（adopt / push 双向裁决）

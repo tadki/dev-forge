@@ -188,4 +188,52 @@ describe('AssetTree: git-backed per-asset version tree', () => {
     expect(d).toContain('+lineX');
     rmSync(root, { recursive: true, force: true });
   });
+
+  it('branchDiff compares any two branches: content difference → drifted, counts a/b divergence', () => {
+    const { root, deps } = tmpRoot();
+    const t = AssetTree.open('skill:cross', deps);
+    t.syncTruth([{ treePath: 'SKILL.md', content: 'v1' }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    t.resetProjectionToTruth('multica');
+    expect(t.branchDiff(`${PROJECTION_PREFIX}claude-code`, `${PROJECTION_PREFIX}multica`)).toMatchObject({
+      ahead: 0,
+      behind: 0,
+      drifted: false,
+    });
+
+    t.commitProjection('claude-code', [{ treePath: 'SKILL.md', content: 'cc version' }], 'set: cc edit');
+    t.commitProjection('multica', [{ treePath: 'SKILL.md', content: 'multica version' }], 'set: multica edit');
+    const d = t.branchDiff(`${PROJECTION_PREFIX}claude-code`, `${PROJECTION_PREFIX}multica`);
+    expect(d).not.toBeNull();
+    expect(d!.drifted).toBe(true);
+    expect(d!.ahead).toBeGreaterThan(0);
+    expect(d!.behind).toBeGreaterThan(0);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('branchDiff is content-based across projections: same content on diverged commits → not drifted', () => {
+    const { root, deps } = tmpRoot();
+    const t = AssetTree.open('skill:same-content', deps);
+    t.syncTruth([{ treePath: 'SKILL.md', content: 'v1' }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    t.resetProjectionToTruth('multica');
+    t.commitProjection('claude-code', [{ treePath: 'SKILL.md', content: 'v2' }], 'capture: cc edit');
+    t.commitProjection('multica', [{ treePath: 'SKILL.md', content: 'v2' }], 'capture: multica edit');
+    const d = t.branchDiff(`${PROJECTION_PREFIX}claude-code`, `${PROJECTION_PREFIX}multica`);
+    expect(d).not.toBeNull();
+    expect(d!.ahead + d!.behind).toBeGreaterThan(0); // 提交图分叉
+    expect(d!.drifted).toBe(false); // 内容一致
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('branchDiff returns null when either branch is missing', () => {
+    const { root, deps } = tmpRoot();
+    const t = AssetTree.open('skill:missing', deps);
+    t.syncTruth([{ treePath: 'SKILL.md', content: 'v1' }], 'sync: v1');
+    t.resetProjectionToTruth('claude-code');
+    expect(t.branchDiff(TRUTH_BRANCH, `${PROJECTION_PREFIX}multica`)).toBeNull();
+    expect(t.branchDiff(`${PROJECTION_PREFIX}multica`, TRUTH_BRANCH)).toBeNull();
+    expect(t.branchDiff('nope', `${PROJECTION_PREFIX}claude-code`)).toBeNull();
+    rmSync(root, { recursive: true, force: true });
+  });
 });

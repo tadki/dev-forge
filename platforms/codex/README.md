@@ -10,7 +10,9 @@
 - **新平台注册三件套**（照 multica 的先例，见 `console/platforms.d/claude-code.yaml` 头注）：
   1. `console/packages/schema/src/schema.ts` 的 `PLATFORM_IDS` 扩 `'codex'`，并同步
      `console/packages/collectors/src/platforms/contract.ts` 的 `DEFAULT_PLATFORMS`（锁步单测兜底）
-  2. `console/platforms.d/codex.yaml` 平台契约（从本目录模板复制）
+  2. `console/platforms.d/codex.yaml` 平台契约（从本目录模板复制），至少声明顶层 `hooks` 段——五槽位
+     `host`/`events`/`payload`/`installer`/`channel` 或显式 `unsupported` + 原因（完整性门禁
+     `hooksCompletenessIssues` 覆盖 `PLATFORM_IDS`）
   3. 采集器给资产声明该平台 id（`packages/platforms/codex/` 适配层 + 采集器）
 
 ## 能力矩阵模板（codex.yaml）

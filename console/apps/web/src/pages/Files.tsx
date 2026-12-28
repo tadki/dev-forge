@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '../api';
 import type { AssetLite } from '../types';
@@ -14,7 +15,8 @@ export function FilesPage() {
   });
   const qc = useQueryClient();
   const [filter, setFilter] = useState<'all' | 'declared' | 'undeclared'>('all');
-  const [qtext, setQtext] = useState('');
+  const [params] = useSearchParams();
+  const [qtext, setQtext] = useState(() => params.get('q') ?? '');
   const [notice, setNotice] = useState('');
 
   const declare = useMutation({

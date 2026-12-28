@@ -10,6 +10,29 @@
 #    同步 schema.ts PLATFORM_IDS + platforms.ts DEFAULT_PLATFORMS（锁步单测兜底）+ 采集器给资产声明该平台 id
 id: claude-code
 label: Claude Code（本地文件系统）
+# hooks 适配契约（ADR-0014 决策 1，五槽位；变的部分全收进此段，规则/脚本保持平台无关）
+hooks:
+  host: { path: "~/.claude/settings.json", format: "json" }
+  # 我们的规则事件 → 宿主钩子点 1:1 映射；事件名以 packages/engine/validate-rules.js HOOK_POINTS
+  # （及 bootstrap/hooks-registration.json hook_points）为准，当前引擎即 Claude Code hook 事件名
+  events:
+    PreToolUse: PreToolUse
+    PostToolUse: PostToolUse
+    SessionStart: SessionStart
+    SessionEnd: SessionEnd
+    Stop: Stop
+    SubagentStop: SubagentStop
+    UserPromptSubmit: UserPromptSubmit
+    Notification: Notification
+    PreCompact: PreCompact
+    PostCompact: PostCompact
+    PermissionRequest: PermissionRequest
+  # 宿主调用/回包协议：见 packages/engine/hook-wrapper.sh + dispatcher.sh（吃 Claude Code hook payload，
+  # 决策输出走 hookSpecificOutput 协议）
+  payload: { protocol: "claude-code-hook-json", response: "hookSpecificOutput" }
+  installer: { renderer: "registry-patch-json", script: "bootstrap/registry-patch.js" }
+  # 生效通道语义：按所有权整块替换幂等；宿主文件（settings.json）只观测、永不真源
+  channel: { idempotent: "ownership-block-replace", hostFileTruth: false }
 kinds:
   instruction:
     discovery:
@@ -100,6 +123,11 @@ kinds:
       note: '用户级与项目级 MCP 清单（url 脱敏）'
     read: { how: file }
     write: { type: none, advice: '.mcp.json 手工编辑（含密钥字段，采集已脱敏，不做自动物化）' }
+    scopeField: scope
+    writeByScope:
+      pool: { type: none, advice: '工作区 MCP 池子配置 write-only（仅 name/transport/id 可观测），只观测不可物化' }
+      agent-private: { type: none, advice: 'per-agent 私有 MCP endpoint 为脱敏视图，物化禁自动；平台侧修改后请走 adopt 回流' }
+      claude-file: { type: none, advice: '.mcp.json 为脱敏视图，请手工编辑 .mcp.json' }
   env:
     discovery:
       mode: scan

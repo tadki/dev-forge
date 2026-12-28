@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AssetTree } from './tree.js';
-import { captureExternalChanges, materialize, worktreePathFor } from './layouts.js';
+import { captureExternalChanges, captureFiles, materialize, worktreePathFor } from './layouts.js';
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'layouts-'));
@@ -108,6 +108,62 @@ describe('captureExternalChanges', () => {
     const r = captureExternalChanges(t, 'claude-code', dir);
     expect(r.changed).toBe(true);
     expect(t.readFile('projection/claude-code', 'extra.sh')!.toString()).toBe('new file');
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe('captureFiles', () => {
+  it('commits in-memory files to projection/<platform> and leaves truth untouched', () => {
+    const { root, deps, t } = setup();
+    t.resetProjectionToTruth('multica');
+    const hash = captureFiles(t, 'multica', [
+      { treePath: 'agent.md', content: '# v2' },
+      { treePath: 'agent.json', content: '{"model":"m"}' },
+    ], 'capture: agent v2');
+    expect(hash).toBeTruthy();
+    expect(t.tip('projection/multica')).toBe(hash);
+    expect(t.readFile('projection/multica', 'agent.md')!.toString()).toBe('# v2');
+    expect(t.readFile('projection/multica', 'agent.json')!.toString()).toBe('{"model":"m"}');
+    expect(t.readFile(TRUTH_BRANCH_, 'run.sh')!.toString()).toBe('v1');
+    const log = t.log('projection/multica', 1);
+    expect(log[0].subject).toBe('capture: agent v2');
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('returns null without a commit when files match the projection branch tip', () => {
+    const { root, deps, t } = setup();
+    t.resetProjectionToTruth('multica');
+    const first = captureFiles(t, 'multica', [{ treePath: 'agent.md', content: '# same' }], 'capture: v1');
+    expect(first).toBeTruthy();
+    const tip = t.tip('projection/multica');
+    const logLen = t.log('projection/multica', 10).length;
+    const second = captureFiles(t, 'multica', [{ treePath: 'agent.md', content: '# same' }], 'capture: again');
+    expect(second).toBeNull();
+    expect(t.tip('projection/multica')).toBe(tip);
+    expect(t.log('projection/multica', 10)).toHaveLength(logLen);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('is a no-op when files equal the existing projection content (reset-to-truth tip)', () => {
+    const { root, deps, t } = setup();
+    t.resetProjectionToTruth('multica');
+    const before = t.tip('projection/multica');
+    const hash = captureFiles(t, 'multica', [
+      { treePath: 'run.sh', content: 'v1' },
+      { treePath: 'lib/u.sh', content: 'u1' },
+    ]);
+    expect(hash).toBeNull();
+    expect(t.tip('projection/multica')).toBe(before);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('creates the projection branch when absent (snapshot diff vs missing branch)', () => {
+    const { root, deps, t } = setup();
+    expect(t.tip('projection/multica')).toBeNull();
+    const hash = captureFiles(t, 'multica', [{ treePath: 'agent.md', content: '# new' }]);
+    expect(hash).toBeTruthy();
+    expect(t.tip('projection/multica')).toBe(hash);
+    expect(t.readFile('projection/multica', 'agent.md')!.toString()).toBe('# new');
     rmSync(root, { recursive: true, force: true });
   });
 });
