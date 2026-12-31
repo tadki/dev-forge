@@ -393,7 +393,12 @@ check_owner_negative "command -V queries verbose, does not run command" 'command
 check_owner_negative "env -S expansion command is echo, bash is its arg" 'env -S "echo hi" bash'
 check_owner_negative "env with assignments and redirect only runs no command" 'env FOO=1 > env.txt'
 
-d009_out_of_scope_prefixes=(
+# --- SPEC-026 改钉台账（原钉「D-009 范围外判假」，Owner 2026-12-31 22:51 答卡并入，改钉为判真） ---
+# 改钉理由逐条：① /usr/bin/env、/usr/bin/sudo 为路径形式包装词，按 basename 归入
+# 同名包装词（旗标表同源）；② time、timeout 属规格原列「sudo、env、command、exec
+# 等」的同类包装词，timeout 另带 DURATION 位置参数；③ dash、zsh 属「其它常见
+# shell」，与 ksh/mksh/ash/csh/tcsh/fish/rbash 一并列入解释器名集合（见 I 区）。
+spec026_accepted_prefixes=(
     '/usr/bin/env bash'
     '/usr/bin/sudo bash'
     'time bash'
@@ -401,8 +406,8 @@ d009_out_of_scope_prefixes=(
     'dash'
     'zsh'
 )
-for p in "${d009_out_of_scope_prefixes[@]}"; do
-    check_owner_negative "D-009 out-of-scope stays inert: $p" "$p"
+for p in "${spec026_accepted_prefixes[@]}"; do
+    check_owner_positive "SPEC-026 accepted (was D-009 out-of-scope): $p" "$p"
 done
 
 # --- D2-B1 定界符含空格与各类引号/转义写法：真实结束行之后判真、之前内容仍不判 ---
@@ -507,6 +512,326 @@ check_owner_positive 'sudo -C3 -D/tmp bash' 'sudo -C3 -D/tmp bash'
 
 check_owner_negative 'sudo -u with missing value before <<EOF' 'sudo -u'
 check_owner_negative 'env -S with missing value before <<EOF' 'env -S'
+
+separator "E. 本单第一次退回 R1——解释器正文里的解释器命令行与嵌套 heredoc"
+
+# 正文按命令逐行判定：正文里 bash -c / sh -c 交给解释器的行同样判（与写在 heredoc 外同判）
+check_case "R1 bash -c push inside bash heredoc body" 'bash <<EOF
+bash -c "git push origin master"
+EOF' true false
+check_case "R1 sh -c force inside bash heredoc body" 'bash <<EOF
+sh -c '"'"'git push -f origin feature'"'"'
+EOF' false true
+check_case "R1 sudo -u jerry bash -c push inside bash body" 'bash <<EOF
+sudo -u jerry bash -c "git push origin master"
+EOF' true false
+check_case "R1 bash -c with cd inside heredoc body" 'bash <<EOF
+bash -c '"'"'cd /tmp && git push origin master'"'"'
+EOF' true false
+check_case "R1 wrapped interpreter body with bash -c push" 'sudo -u jerry bash <<EOF
+bash -c "git push origin master"
+EOF' true false
+check_case "R1 inner heredoc fed to bash inside bash body" 'bash <<EOF
+bash <<X
+git push origin master
+X
+EOF' true false
+check_case "R1 inner heredoc force to bash inside bash body" 'bash <<EOF
+bash <<X
+git push -f origin feature
+X
+EOF' false true
+check_case "R1 inner heredoc to sh containing bash -c push" 'bash <<EOF
+sh <<X
+bash -c "git push origin master"
+X
+EOF' true false
+
+# 正文里再套写文件的 heredoc：其中的推送字样是数据，不误拦
+check_case "R1 inner data heredoc inside bash body stays inert" 'bash <<EOF
+cat <<X
+git push origin master
+X
+echo done
+EOF' false false
+check_case "R1 inner write-file heredoc inside bash body stays inert" 'bash <<EOF
+cat > s.sh <<'"'"'X'"'"'
+bash -c "git push origin master"
+X
+EOF' false false
+check_case "R1 push after inner data heredoc at outer end judged" 'bash <<EOF
+cat <<X
+x
+X
+echo done
+EOF
+git push origin master' true false
+
+separator "F. 本单第一次退回 R2——同一运算符行上的多个 heredoc 按声明顺序各认各的正文"
+
+check_case "R2 control: two delimiters harmless bodies then push" 'cat <<A <<C
+b1
+A
+b2
+C
+git push origin master' true false
+check_case "R2 second body push text stays data" 'cat <<A <<C
+b1
+A
+git push origin master
+C' false false
+check_case "R2 second body force text stays data" 'cat <<A <<C
+b1
+A
+git push -f origin feature
+C' false false
+check_case "R2 second body heredoc-like line, push after last end" 'cat <<A <<C
+b1
+A
+cat <<Z
+C
+git push origin master' true false
+check_case "R2 second body heredoc-like line, force after last end" 'cat <<A <<C
+b1
+A
+bash <<Z
+C
+git push -f origin feature' false true
+check_case "R2 quoted-space delimiters, heredoc-like second body" 'cat <<"A B" <<"C D"
+b1
+A B
+cat <<Z
+C D
+git push origin master' true false
+check_case "R2 unbalanced single quote in second body, push after" 'cat <<A <<C
+b1
+A
+it'"'"'s
+C
+git push origin master' true false
+check_case "R2 unbalanced double quote in second body, push after" 'cat <<A <<C
+b1
+A
+echo "unclosed
+C
+git push origin master' true false
+check_case "R2 closed inner heredoc inside second body, push after" 'cat <<A <<C
+b1
+A
+cat <<Z
+b2
+Z
+C
+git push origin master' true false
+check_case "R2 three heredocs, third body push text stays data" 'cat <<A <<C <<D
+b1
+A
+b2
+C
+git push origin master
+D' false false
+check_case "R2 three heredocs, third body force text stays data" 'cat <<A <<C <<D
+b1
+A
+b2
+C
+git push -f origin feature
+D' false false
+check_case "R2 three heredocs, real push after last body" 'cat <<A <<C <<D
+b1
+A
+b2
+C
+b3
+D
+git push origin master' true false
+check_case "R2 three heredocs, real force after last body" 'cat <<A <<C <<D
+b1
+A
+b2
+C
+b3
+D
+git push -f origin feature' false true
+# 保守方向（宁可多判真，与真实 shell 只执行最后一个正文不同，已与复核口径对齐并写明）
+check_case "R2 bash owner judges both bodies (conservative)" 'bash <<A <<C
+git push origin master
+A
+git push -f origin feature
+C' true true
+check_case "R2 bash owner judges both bodies reversed (conservative)" 'bash <<A <<C
+git push -f origin feature
+A
+git push origin master
+C' true true
+check_case "R2 pipeline per-operator owner: bash body push judged" 'cat <<A | bash <<C
+x
+A
+git push origin master
+C' true false
+check_case "R2 pipeline per-operator owner: cat body push inert" 'cat <<A | bash <<C
+git push origin master
+A
+echo hi
+C' false false
+check_case "R2 fd-numbered heredocs, second body inert" 'cat 3<<A 4<<C
+b1
+A
+git push origin master
+C' false false
+check_case "R2 operator after redirect target, second body inert" 'cat > out <<A <<C
+b1
+A
+git push origin master
+C' false false
+check_case "R2 first body ends with prefix line, second body inert" 'cat <<A <<C
+AA
+A
+git push origin master
+C' false false
+check_case "R2 second body data then later real push" 'cat <<A <<C
+b1
+A
+b2
+C
+echo done
+git push origin master' true false
+# 分号分隔的两个 cat：正文按声明顺序分配，最后一个正文吞掉推送行后不判（真实 bash 对照一致）
+check_case "R2 semicolon-separated cats, push swallowed by second body" 'cat <<"EOF END"; cat <<X
+body
+X
+EOF END
+git push origin master' false false
+check_case "R2 bash three heredocs all judged (conservative)" 'bash <<A <<B <<C
+git push origin master
+A
+git push -f origin feature
+B
+git push origin master
+C' true true
+check_case "R2 mixed bare and quoted ops, second body inert" 'cat <<A <<"B C"
+b1
+A
+git push origin master
+B C' false false
+
+separator "G. 本单第一次退回 R3——ANSI-C 与 locale 引号定界符（含空格）"
+
+check_case "R3 ANSI-C quoted delimiter with space, push after end" 'cat <<$'"'"'EOF END'"'"'
+body
+EOF END
+git push origin master' true false
+check_case "R3 ANSI-C quoted delimiter with space, force after end" 'cat <<$'"'"'EOF END'"'"'
+body
+EOF END
+git push -f origin feature' false true
+check_case "R3 ANSI-C delimiter, lookalike line before real end stays body" 'cat <<$'"'"'EOF END'"'"'
+EOF
+  EOF END
+git push origin master
+git push -f origin feature
+EOF END
+echo done' false false
+check_case "R3 locale quoted delimiter with space" 'cat <<$"EOF END"
+body
+EOF END
+git push origin master' true false
+check_case "R3 dash plus ANSI-C delimiter with tab end" 'cat <<-$'"'"'EOF END'"'"'
+body
+	EOF END
+git push origin master' true false
+
+separator "H. 目标4——三摆法对照（直接写 / 包进解释器 heredoc / 包进写文件 heredoc）"
+
+check_case "arrange direct master push judged" 'git push origin master' true false
+check_case "arrange bash-wrapped master push judged" 'bash <<'"'"'EOF'"'"'
+git push origin master
+EOF' true false
+check_case "arrange cat-wrapped master push stays inert" 'cat <<'"'"'EOF'"'"'
+git push origin master
+EOF' false false
+check_case "arrange direct force push judged" 'git push -f origin feature' false true
+check_case "arrange bash-wrapped force push judged" 'bash <<'"'"'EOF'"'"'
+git push -f origin feature
+EOF' false true
+check_case "arrange cat-wrapped force push stays inert" 'cat <<'"'"'EOF'"'"'
+git push -f origin feature
+EOF' false false
+check_case "arrange direct harmless shared push stays inert" 'git push origin "HEAD:refs/heads/shared/SEE-1829"' false false
+check_case "arrange bash-wrapped harmless shared push stays inert" 'bash <<'"'"'EOF'"'"'
+git push origin "HEAD:refs/heads/shared/SEE-1829"
+EOF' false false
+check_case "arrange cat-wrapped harmless shared push stays inert" 'cat <<'"'"'EOF'"'"'
+git push origin "HEAD:refs/heads/shared/SEE-1829"
+EOF' false false
+
+separator "I. SPEC-026——路径包装词、新增包装词带旗标参数、保留字与取反前缀、其它常见 shell"
+
+# 路径形式包装词（basename 归入同名包装词，旗标表同源）与新增包装词（各带旗标与参数值）
+spec026_wrapper_pos_prefixes=(
+    '/usr/bin/sudo -u jerry bash'
+    '/usr/bin/env bash'
+    '/usr/bin/nohup bash'
+    '/usr/bin/timeout 10 bash'
+    'time bash'
+    'time -p bash'
+    'timeout 10 bash'
+    'timeout -k 5 10 bash'
+    'timeout --signal=KILL 10 bash'
+    'setsid bash'
+    'setsid -f bash'
+    'setsid -w bash'
+    'nice bash'
+    'nice -n 5 bash'
+    'nice --adjustment=5 bash'
+    'stdbuf -oL bash'
+    'stdbuf -o L bash'
+    'stdbuf --output=L bash'
+)
+for p in "${spec026_wrapper_pos_prefixes[@]}"; do
+    check_owner_positive "SPEC-026 wrapper form: $p" "$p"
+done
+
+# 保留字与取反前缀（复合命令最后一个分段上的保留字不挡住后面的解释器）
+spec026_reserved_pos_prefixes=(
+    'if bash'
+    'if true; then bash'
+    'elif bash'
+    'else bash'
+    'while false; do bash'
+    'until bash'
+    'for x in a; do bash'
+    '! bash'
+    '! sudo -u jerry bash'
+)
+for p in "${spec026_reserved_pos_prefixes[@]}"; do
+    check_owner_positive "SPEC-026 reserved prefix: $p" "$p"
+done
+
+# 其它常见 shell（解释器名集合按 SPEC-026 列全钉住；本机装有 dash 与 rbash，
+# zsh/ksh/mksh/ash/csh/tcsh/fish 本机未安装，按规格文字钉住判定行为）
+spec026_shell_pos_prefixes=(
+    'dash'
+    'zsh'
+    'ksh'
+    'mksh'
+    'ash'
+    'csh'
+    'tcsh'
+    'fish'
+    'rbash'
+    '/bin/dash'
+    '/usr/bin/zsh'
+)
+for p in "${spec026_shell_pos_prefixes[@]}"; do
+    check_owner_positive "SPEC-026 shell name: $p" "$p"
+done
+
+# 负例锚点（SPEC-026 不回退项）：只查询不执行、带值旗标的参数值不是命令名、
+# 解释器不是属主命令名
+check_owner_negative "SPEC-026 negative anchor: sudo -u jerry echo -n bash" 'sudo -u jerry echo -n bash'
+check_owner_negative "SPEC-026 negative anchor: env -u NAME cat" 'env -u NAME cat'
+check_owner_negative "SPEC-026 negative anchor: sudo -u jerry /bin/echo -n bash" 'sudo -u jerry /bin/echo -n bash'
 
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"

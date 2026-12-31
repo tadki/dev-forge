@@ -142,10 +142,14 @@ function splitShellCommands(str) {
 // 的 base ∈ {bash, sh, eval, source, .}（可带 -s 等旗标）→ 正文按命令判定；
 // 其余（cat 写文件、写 PR 正文等）正文不判。经管道交给 bash（属主为 cat）与
 // eval "$(cat <<X)" 间接形态不在判定面（Owner 裁决维持现状）。
-const HEREDOC_READERS = new Set(['bash', 'sh', 'eval', 'source', '.']);
-// 包装词（SEE-1829 第二次退回 G3）：sudo / env / command / exec 等前缀之后接
-// 解释器（含路径形式）时正文仍按命令判定；`等`字口径顺带覆盖 nohup。
-const HEREDOC_WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup']);
+// 解释器名（SPEC-026：在 bash/sh/eval/source/. 之外补齐其它常见 shell，回归
+// 套件 I 区列全钉住；含路径形式时取 basename 比对）。
+const HEREDOC_READERS = new Set(['bash', 'sh', 'eval', 'source', '.', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'csh', 'tcsh', 'fish', 'rbash']);
+// 包装词（SEE-1829 第二次退回 G3；SPEC-026 并入 time/timeout/setsid/nice/stdbuf，
+// 路径形式按 basename 归入同名包装词）：包装词与旗标之后接解释器时正文按命令判定。
+const HEREDOC_WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'timeout', 'setsid', 'nice', 'stdbuf']);
+// SPEC-026 保留字与取反前缀：复合命令最后一段以这些词开头时跳过，继续找解释器。
+const HEREDOC_RESERVED = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!']);
 // 包装词旗标取值口径（依 sudo --help / env --help / bash help exec,command）：
 //   value* = 带必选参数值的旗标，须连同值一起跳过；noExec* = 仅查询/校验/列权限/编辑
 //   而不执行命令的旗标。未列旗标按无值跳过、不吞下一词——宁可多判真，避免把解释器名误吞。
@@ -170,6 +174,26 @@ const WRAPPER_FLAG_TABLE = {
   },
   nohup: {
     valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(['--help', '--version']), noExecShort: new Set(),
+  },
+  // SPEC-026 并入包装词（旗标集合依本机 --help 实测）：
+  //   timeout：-k/-s 带值，DURATION 是选项后的固定位置参数（positional）
+  //   nice：-n 带值；stdbuf：-i/-o/-e 带值；setsid/time：全部无值旗标
+  time: {
+    valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(), noExecShort: new Set(), positional: 0,
+  },
+  timeout: {
+    valueLong: new Set(['--kill-after', '--signal']), valueShort: new Set(['k', 's']),
+    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 1,
+  },
+  setsid: {
+    valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(['--help', '--version']), noExecShort: new Set(['h', 'V']), positional: 0,
+  },
+  nice: {
+    valueLong: new Set(['--adjustment']), valueShort: new Set(['n']), noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 0,
+  },
+  stdbuf: {
+    valueLong: new Set(['--input', '--output', '--error']), valueShort: new Set(['i', 'o', 'e']),
+    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 0,
   },
 };
 
@@ -208,6 +232,7 @@ function ownerIsInterpreter(ownerLine) {
   const tokens = tokenize(segs.length ? segs[segs.length - 1].text : '');
   let wrapper = null;
   let optionsEnded = false;
+  let positionalLeft = 0; // 当前包装词的固定位置参数余量（timeout 的 DURATION）
   const splitBudget = { left: 32 }; // env -S 展开预算上限，防畸形输入自引用死循环
   let k = 0;
   while (k < tokens.length) {
@@ -239,10 +264,23 @@ function ownerIsInterpreter(ownerLine) {
     }
     if (wrapper === 'env' && !optionsEnded && raw === '-') { k++; continue; }   // env 裸 `-` 等价 -i
     const w = stripTokenQuotes(raw);
-    if (HEREDOC_WRAPPERS.has(w)) { wrapper = w; optionsEnded = false; k++; continue; }
+    if (HEREDOC_RESERVED.has(w)) { k++; continue; }                             // SPEC-026 保留字/取反前缀（if/then/do/! 等）
+    const wBase = w.split('/').pop();                                           // SPEC-026：包装词与解释器都按 basename（路径形式）
+    if (HEREDOC_WRAPPERS.has(wBase)) {
+      wrapper = wBase;
+      optionsEnded = false;
+      const wrapperSpec = WRAPPER_FLAG_TABLE[wrapper];
+      positionalLeft = wrapperSpec && wrapperSpec.positional ? 1 : 0;           // timeout 的 DURATION 位置参数
+      k++;
+      continue;
+    }
+    if (wrapper !== null && positionalLeft > 0 && !raw.startsWith('-')) {
+      positionalLeft--;                                                         // timeout：选项后的第一个词是时长而非命令
+      k++;
+      continue;
+    }
     if (wrapper === null && !optionsEnded && raw.startsWith('-')) { k++; continue; }
-    const base = w.split('/').pop();                                            // 解释器认基名（含路径）；包装词只认裸名（D-009 不扩）
-    return HEREDOC_READERS.has(base);
+    return HEREDOC_READERS.has(wBase);
   }
   return false;
 }
@@ -261,6 +299,7 @@ function extractHeredocs(rawCmd) {
   let inSingle = false;
   let inDouble = false;
   let inComment = false;
+  let pendingOps = null; // 同一运算符行上已登记、待行尾统一分配正文的 heredoc 集合
   while (i < s.length) {
     const ch = s[i];
     if (inComment) { if (ch === '\n') { inComment = false; } i++; continue; }
@@ -318,78 +357,110 @@ function extractHeredocs(rawCmd) {
         i = j;
         continue;
       }
-      const hasDash = s[j] === '-';
-      let d = hasDash ? j + 1 : j;
-      while (s[d] === ' ' || s[d] === '\t') d++;
-      // 定界符词按 shell 词法扫描：空白与 ;|&()<> 仅在引号外终止定界符（引号内空格/元字符
-      // 属于定界符本身，如 <<"EOF END"）；反斜杠在引号外转义任意下一字符（含空格）、
-      // 在双引号内仅转义 $ ` " \ 换行；只做引号去除、不做参数展开（与 shell 定界符一致）。
-      let delim = '';
-      let q = '';
-      while (d < s.length) {
-        const c = s[d];
-        if (q === "'") {
-          if (c === "'") { q = ''; d++; continue; }
-          delim += c; d++; continue;
-        }
-        if (q === '"') {
-          if (c === '"') { q = ''; d++; continue; }
-          if (c === '\\' && d + 1 < s.length && /["\\$`\n]/.test(s[d + 1])) {
-            if (s[d + 1] !== '\n') delim += s[d + 1];
-            d += 2; continue;
-          }
-          delim += c; d++; continue;
-        }
-        if (/[\s;|&()<>]/.test(c)) break;
-        if (c === '\\') {
-          if (d + 1 < s.length) {
-            if (s[d + 1] !== '\n') delim += s[d + 1];
-            d += 2;
-          } else {
-            d++;
-          }
-          continue;
-        }
-        if (c === "'" || c === '"') { q = c; d++; continue; }
-        delim += c; d++;
-      }
-      if (!delim) { out[i] = ' '; out[i + 1] = ' '; i += 2; continue; }
-      let lineEnd = s.indexOf('\n', d);
-      if (lineEnd === -1) lineEnd = s.length;
-      const bodyStart = lineEnd === s.length ? s.length : lineEnd + 1;
-      let p = bodyStart;
-      let bodyEnd = s.length;
-      let delimLineEnd = s.length;
-      while (p < s.length) {
-        let nl = s.indexOf('\n', p);
-        if (nl === -1) nl = s.length;
-        let line = s.slice(p, nl);
-        // <<- 只忽略行首制表符；空格缩进的「结束行」在真实 shell 里不是结束
-        if (hasDash) line = line.replace(/^\t+/, '');
-        if (line === delim) { bodyEnd = p; delimLineEnd = nl; break; }
-        if (nl >= s.length) { bodyEnd = s.length; delimLineEnd = s.length; break; }
-        p = nl + 1;
-      }
+      const op = parseHeredocOperator(s, i);
+      if (!op.delim) { out[i] = ' '; out[i + 1] = ' '; i += 2; continue; }
+      // 同一运算符行可声明多个 heredoc：先登记本运算符（各自取属主，行内管道/
+      // 分号分隔时属主可不同），主扫描带着引号/注释状态走完本行，行尾统一按
+      // 声明顺序分配正文。运算符本身就地清空，定界符之后的活命令保留参与判定。
       const lastNl = s.lastIndexOf('\n', i - 1);
-      const ownerLine = s.slice(lastNl === -1 ? 0 : lastNl + 1, i);
-      const isCode = ownerIsInterpreter(ownerLine);
-      // 清空区间：① `<<[-]定界符` 运算符本身；② 正文与定界符行。运算符行上
-      // 定界符之后的文本（重定向/管道等活命令）保留参与判定（SEE-815 S7 形态）。
-      for (let k = i; k < d; k++) if (out[k] !== '\n') out[k] = ' ';
-      for (let k = bodyStart; k < delimLineEnd; k++) if (out[k] !== '\n') out[k] = ' ';
-      if (isCode) {
-        const body = s.slice(bodyStart, bodyEnd);
-        if (body.trim()) codeBodies.push(body);
+      op.isCode = ownerIsInterpreter(s.slice(lastNl === -1 ? 0 : lastNl + 1, i));
+      if (!pendingOps) {
+        const nl = s.indexOf('\n', i);
+        pendingOps = { ops: [], lineEnd: nl === -1 ? s.length : nl };
       }
-      i = delimLineEnd < s.length ? delimLineEnd + 1 : s.length;
+      pendingOps.ops.push(op);
+      for (let k = i; k < op.dEnd; k++) if (out[k] !== '\n') out[k] = ' ';
+      i = op.dEnd;
+      continue;
+    }
+    if (pendingOps && i >= pendingOps.lineEnd) {
+      i = assignHeredocBodies(s, out, pendingOps, codeBodies);
+      pendingOps = null;
       continue;
     }
     i++;
   }
+  if (pendingOps) assignHeredocBodies(s, out, pendingOps, codeBodies);
   return { text: out.join(''), codeBodies };
 }
 
-function extractCommandsWithSeps(rawCmd) {
+// 解析 `<<[-]定界符词`（调用方已保证 i 处是恰好两个 `<`）：返回定界符词与词尾
+// 位置；delim 为空表示裸 `<<`（无定界符词）。定界符按 shell 词法扫描：空白与
+// ;|&()<> 仅在引号外终止定界符（引号内空格/元字符属于定界符本身，如 <<"EOF
+// END"）；反斜杠在引号外转义任意下一字符（含空格）、在双引号内仅转义 $ ` " \
+// 换行；$' 与 $" 是 ANSI-C/locale 引号前缀，$ 本身不入定界符；只做引号去除、
+// 不做参数展开（与 shell 定界符一致）。
+function parseHeredocOperator(s, i) {
+  const hasDash = s[i + 2] === '-';
+  let d = hasDash ? i + 3 : i + 2;
+  while (s[d] === ' ' || s[d] === '\t') d++;
+  let delim = '';
+  let q = '';
+  while (d < s.length) {
+    const c = s[d];
+    if (q === "'") {
+      if (c === "'") { q = ''; d++; continue; }
+      delim += c; d++; continue;
+    }
+    if (q === '"') {
+      if (c === '"') { q = ''; d++; continue; }
+      if (c === '\\' && d + 1 < s.length && /["\\$`\n]/.test(s[d + 1])) {
+        if (s[d + 1] !== '\n') delim += s[d + 1];
+        d += 2; continue;
+      }
+      delim += c; d++; continue;
+    }
+    if (/[\s;|&()<>]/.test(c)) break;
+    if (c === '\\') {
+      if (d + 1 < s.length) {
+        if (s[d + 1] !== '\n') delim += s[d + 1];
+        d += 2;
+      } else {
+        d++;
+      }
+      continue;
+    }
+    if (c === '$' && (s[d + 1] === "'" || s[d + 1] === '"')) { q = s[d + 1]; d += 2; continue; }
+    if (c === "'" || c === '"') { q = c; d++; continue; }
+    delim += c; d++;
+  }
+  return { delim, dEnd: d, hasDash };
+}
+
+// 按声明顺序为同一运算符行上的各 heredoc 分配正文（shell 语义：正文 k 从上一
+// 正文的定界符行之后开始，到整行等于其定界符的行结束；<<- 只忽略行首制表符）。
+// 属主为解释器的运算符，其正文按代码判定；写文件属主正文整体清空、不参与判定。
+// 返回主扫描恢复位置（最后一个定界符行之后）。
+function assignHeredocBodies(s, out, pending, codeBodies) {
+  let bodyStart = pending.lineEnd < s.length ? pending.lineEnd + 1 : s.length;
+  for (const op of pending.ops) {
+    let p = bodyStart;
+    let bodyEnd = s.length;
+    let delimLineEnd = s.length;
+    while (p < s.length) {
+      let nl = s.indexOf('\n', p);
+      if (nl === -1) nl = s.length;
+      let line = s.slice(p, nl);
+      if (op.hasDash) line = line.replace(/^\t+/, '');
+      if (line === op.delim) { bodyEnd = p; delimLineEnd = nl; break; }
+      if (nl >= s.length) { bodyEnd = s.length; delimLineEnd = s.length; break; }
+      p = nl + 1;
+    }
+    for (let k = bodyStart; k < delimLineEnd; k++) if (out[k] !== '\n') out[k] = ' ';
+    if (op.isCode) {
+      const body = s.slice(bodyStart, bodyEnd);
+      if (body.trim()) codeBodies.push(body);
+    }
+    bodyStart = delimLineEnd < s.length ? delimLineEnd + 1 : s.length;
+  }
+  return bodyStart;
+}
+
+// 解释器正文递归深度上限：真实脚本远达不到；触顶按旧口径逐行拆分兜底（保守
+// 方向 = 可能多判，不漏）。
+const MAX_HEREDOC_BODY_DEPTH = 16;
+
+function extractCommandChunks(rawCmd, depth, emitNest) {
   const commands = [];
   if (!rawCmd) return commands;
   // 组内段保留自身 sep；组尾以 carry（';'）衔接下一组——heredoc 管道/nested 提取
@@ -400,10 +471,10 @@ function extractCommandsWithSeps(rawCmd) {
     }
   };
   // SEE-1829 §SPEC-025：heredoc 按 shell 语义解析——正文不当命令（写文件/写
-  // 正文正文不判），EOF 之后的内容照常参与判定，解释器属主（bash/sh/eval/
-  // source/.）正文按代码逐段判定；定界符/<<-/未闭合/多 heredoc 同 shell。
-  // 既有 `cat <<X` 接管道形态：管道段在属主行内自然参与；间接形态
-  // （eval "$(cat <<X)"、| bash、<<<）维持不判。
+  // 正文正文不判），EOF 之后的内容照常参与判定，解释器属主正文按完整管线递归
+  // 判定；定界符/<<-/$'…'/未闭合/同行多 heredoc 同 shell。既有 `cat <<X` 接
+  // 管道形态：管道段在属主行内自然参与；间接形态（eval "$(cat <<X)"、| bash、
+  // <<<）维持不判。
   const { text: stripped, codeBodies } = extractHeredocs(rawCmd);
   const nestedRe = /(?:bash|sh)\s+(?:-[cC]\s+['"])([^'"]*)(?:['"])/g;
   let m;
@@ -417,12 +488,24 @@ function extractCommandsWithSeps(rawCmd) {
   if (stripped.trim()) {
     pushGroup(splitShellCommandsTyped(stripped));
   }
+  // §SPEC-025 R1：解释器正文里的 bash -c / sh -c 行与再嵌套的 heredoc 同样要
+  // 判——正文按完整管线递归处理。嵌套标记只在最外层包一次：同一解释器顺序读
+  // stdin，各层正文共享同一子进程作用域；内层 bash -c 组仍有自己的 in/out。
   for (const body of codeBodies) {
-    commands.push({ nest: 'in' });
-    pushGroup(splitShellCommandsTyped(body));
-    commands.push({ nest: 'out' });
+    if (emitNest) commands.push({ nest: 'in' });
+    if (depth < MAX_HEREDOC_BODY_DEPTH) {
+      const inner = extractCommandChunks(body, depth + 1, false);
+      for (const c of inner) commands.push(c);
+    } else {
+      pushGroup(splitShellCommandsTyped(body));
+    }
+    if (emitNest) commands.push({ nest: 'out' });
   }
   return commands;
+}
+
+function extractCommandsWithSeps(rawCmd) {
+  return extractCommandChunks(rawCmd, 0, true);
 }
 
 function extractCommands(rawCmd) {
@@ -806,30 +889,31 @@ function createEvaluator(payload, opts) {
       }
     };
 
-    let nestSaved = null; // 嵌套提取组（子进程）入口快照：{ main 主链态, stack 外层组帧 }
+    const nestStack = []; // 嵌套提取组（子进程）入口快照栈（可重入）：in 入栈，out 出栈恢复
     let parenError = false; // 不平衡括号（多余 ')' / 残留未闭合帧）→ 整体保守 deny
     let parenDepth = 0; // 跨段累积括号深度
     for (const seg of segments) {
       if (seg.nest === 'in') {
         // R-C（SEE-1530 复验 2）：bash -c/sh -c 子进程边界——嵌套组独占作用域：
-        // 保存主链与外层组帧，组内从未闭合 `(` 泄漏的组帧不出组（nest-out 整组
-        // 丢弃 = 不平衡括号保守化）；子进程继承入口 cwd（主链现值即嵌套链初值）。
-        nestSaved = {
-          main: { tracked: mainChain.tracked, unresolvable: mainChain.unresolvable },
+        // 入栈保存主链与外层组帧，组内从未闭合 `(` 泄漏的组帧不出组（nest-out
+        // 整组丢弃 = 不平衡括号保守化）；栈结构支持解释器正文递归产生的多层组。
+        nestStack.push({
+          tracked: mainChain.tracked,
+          unresolvable: mainChain.unresolvable,
           stack: groupStack.slice(),
-        };
+        });
         groupStack.length = 0;
         prevSep = '';
         continue;
       }
       if (seg.nest === 'out') {
         // 子进程退出：嵌套组内 cd 不外溢（链与泄漏组帧整组丢弃），恢复外层。
-        if (nestSaved) {
-          mainChain.tracked = nestSaved.main.tracked;
-          mainChain.unresolvable = nestSaved.main.unresolvable;
+        const saved = nestStack.pop();
+        if (saved) {
+          mainChain.tracked = saved.tracked;
+          mainChain.unresolvable = saved.unresolvable;
           groupStack.length = 0;
-          for (const f of nestSaved.stack) groupStack.push(f);
-          nestSaved = null;
+          for (const f of saved.stack) groupStack.push(f);
         }
         prevSep = '';
         continue;
