@@ -32,7 +32,9 @@ function tokenize(str) {
   // 旧式 `"[^"]*"` 在 `"a\" # b"` 处提前闭串，把 `# b` 漏成裸 `#` token，被
   // 误当注释起点截掉后面的真实 refspec。
   const out = [];
-  for (let t of (String(str).match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) || [])) {
+  // 目标24：未加引号处 `\x` 为转义对（`\ ` 转义空格不切词、`git\ push` 是一个词），
+  // 放在裸字符分支之前优先消费；双引号/单引号分支原样保留。
+  for (let t of (String(str).match(/(?:\\.|[^\s"'\\]+|"(?:\\.|[^"\\])*"|'[^']*')+/g) || [])) {
     if (!/^['"]/.test(t)) t = t.replace(/^[({]+/, '').replace(/[)};]+$/, '');
     if (t) out.push(t);
   }
@@ -252,17 +254,82 @@ const WRAPPER_FLAG_TABLE = {
 const TIME_PATH_LONG_VAL = new Set(['--output', '--format']);
 const TIME_PATH_SHORT_VAL = new Set(['o', 'f']);
 
+// 目标24：按 shell 语义整词剥引号还原（混合拼接/转义空格/词中引号逐段还原后拼接，
+// 相邻多段直接相连；不做变量与命令替换展开）。规则：未加引号处 `\x` 取 x、`\<换行>`
+// 删除；单引号内原样；双引号内 `\` 仅在后接 $、反引号、"、\、换行时为转义；
+// $'…' 按 ANSI-C 转义；$"…" 同双引号。
 function unquoteArgText(t) {
   const s = String(t || '');
-  if (s.length >= 3 && s[0] === '$' && s[1] === "'" && s.endsWith("'")) {
-    return s.slice(2, -1).replace(/\\(['"\\])/g, '$1').replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '\\') {
+      const nx = s[i + 1];
+      if (nx === '\n') { i += 2; continue; }
+      if (nx !== undefined) { out += nx; i += 2; continue; }
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      const end = s.indexOf("'", i + 1);
+      if (end === -1) { out += s.slice(i + 1); break; }
+      out += s.slice(i + 1, end);
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === '\\') {
+          const n = s[i + 1];
+          if (n === '$' || n === '`' || n === '"' || n === '\\') { out += n; i += 2; continue; }
+          if (n === '\n') { i += 2; continue; }
+          out += c; i += 1;
+          continue;
+        }
+        if (c === '"') { i++; break; }
+        out += c; i++;
+      }
+      continue;
+    }
+    if (ch === '$' && s[i + 1] === "'") {
+      const esc = { n: '\n', t: '\t', r: '\r', '\\': '\\', "'": "'", '"': '"', a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b' };
+      i += 2;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === '\\' && i + 1 < s.length) {
+          const n = s[i + 1];
+          out += (n in esc) ? esc[n] : n;
+          i += 2;
+          continue;
+        }
+        if (c === "'") { i++; break; }
+        out += c; i++;
+      }
+      continue;
+    }
+    if (ch === '$' && s[i + 1] === '"') {
+      i += 2;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === '\\') {
+          const n = s[i + 1];
+          if (n === '$' || n === '`' || n === '"' || n === '\\') { out += n; i += 2; continue; }
+          if (n === '\n') { i += 2; continue; }
+          out += c; i += 1;
+          continue;
+        }
+        if (c === '"') { i++; break; }
+        out += c; i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
   }
-  if (s.length >= 3 && s[0] === '$' && s[1] === '"' && s.endsWith('"')) {
-    return s.slice(2, -1).replace(/\\(["\\$`])/g, '$1');
-  }
-  if (s.length >= 2 && s[0] === "'" && s.endsWith("'")) return s.slice(1, -1);
-  if (s.length >= 2 && s[0] === '"' && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
-  return s;
+  return out;
 }
 
 function stepWrapperShortFlags(spec, wrapper, tokens, k, splitBudget, extraShort) {
@@ -659,7 +726,13 @@ function extractEchoPrintfText(segText) {
   const head = tokens[k];
   if (head !== 'echo' && head !== 'printf') return '';
   let args = tokens.slice(k + 1).map(unquoteArgText);
-  if (head === 'printf' && args.length > 1) args = args.slice(1); // printf 首参为格式串
+  if (head === 'printf' && args.length > 1) {
+    const fmt = args[0];
+    const rest = args.slice(1);
+    // %s\n 类格式按行输出：多参数按换行连接（各参数是独立的输出行而非一行命令）
+    if (rest.length > 1 && /\\n/.test(fmt)) return rest.join('\n').replace(/\\n/g, '\n');
+    args = rest;
+  }
   return args.join(' ').replace(/\\n/g, '\n');
 }
 
@@ -825,12 +898,35 @@ function findShellDashCArg(tokens, startIdx) {
   return '';
 }
 
-// 目标22 C 类：提取 su/runuser/flock 自身 -c/--command/--session-command 的命令串参数
+// 目标22 C 类：提取 su/runuser/flock 自身 -c/--command/--session-command 的命令串参数。
+// su/runuser（特权换用户）与 --command=VALUE 附加长项（值显式附着、其后的词是
+// 参数位尾词）按「整个尾段都是潜在命令文本」保守拼接，并加 PRIV_C_MARK 来源
+// 标记：force 判定对带标记实例按规格保守判真（probe21 对特权入口的规格钉）。
+// flock -c CMD ARG（无特权、GT 可对照）只取命令串值本身，不加拼接与标记，
+// 避免 `flock LK -c git" push -f" feature` 这类 argv 级未执行形态被误判真。
+const PRIV_C_MARK = '__SEE1836_PRIV_C__';
 function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
   const spec = WRAPPER_FLAG_TABLE[wrapperName];
   const out = [];
   if (!spec) return out;
   let positionalLeft = spec.positional || 0;
+  const emit = (value, j2, mode) => {
+    const trailing = [];
+    let p = j2;
+    while (p < tokens.length && tokens[p] !== '--' && !tokens[p].startsWith('-')) { trailing.push(unquoteArgText(tokens[p])); p += 1; }
+    out.push(value);
+    if (trailing.length) {
+      const joined = [value].concat(trailing).join(' ');
+      if (mode === 'priv') {
+        out.push(joined);
+        out.push(PRIV_C_MARK + ' ' + joined);
+      }
+      for (const tr of trailing) out.push(tr);
+    }
+    return out;
+  };
+  const modeFor = (attachedLong) =>
+    (wrapperName === 'su' || wrapperName === 'runuser' || attachedLong) ? 'priv' : 'plain';
   for (let j = startIdx + 1; j < tokens.length; ) {
     const t = tokens[j];
     if (t === '--') break;
@@ -843,14 +939,8 @@ function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
       const eq = t.indexOf('=');
       const name = eq > 0 ? t.slice(0, eq) : t;
       if (OWN_C_LONG.has(name)) {
-        if (eq > 0) { out.push(unquoteArgText(t.slice(eq + 1))); j += 1; }
-        else {
-          if (j + 1 < tokens.length) out.push(unquoteArgText(tokens[j + 1]));
-          j += 2;
-          // --session-command/--command 后仍紧跟非选项词时一并收集（如命令串位置与值位置交错写法）
-          while (j < tokens.length && !tokens[j].startsWith('-')) { out.push(unquoteArgText(tokens[j])); j += 1; }
-        }
-        return out;
+        if (eq > 0) return emit(unquoteArgText(t.slice(eq + 1)), j + 1, modeFor(true));
+        return emit(j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '', j + 2, modeFor(false));
       }
       if (wrapperName === 'runuser' && name === '--user') positionalLeft = 0;
       j += (spec.valueLong.has(name) && eq === -1) ? 2 : 1;
@@ -862,9 +952,8 @@ function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
       const ch = t[q];
       if (ch === 'c') {
         const attached = t.slice(q + 1);
-        if (attached) out.push(unquoteArgText(attached));
-        else if (j + 1 < tokens.length) out.push(unquoteArgText(tokens[j + 1]));
-        return out;
+        const value = attached ? unquoteArgText(attached) : (j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '');
+        return emit(value, attached ? j + 1 : j + 2, modeFor(false));
       }
       if (spec.valueShort.has(ch)) {
         if (wrapperName === 'runuser' && ch === 'u') positionalLeft = 0;
@@ -878,6 +967,42 @@ function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
   return out;
 }
 
+// probe17 --facts（bash 5.2.21 / sh=dash 0.5.12 实证）的「全拒绝」-c 选项序列：
+// 这类序列在 bash/sh/dash 下都报错退出（rc=1/2），命令串不会被执行 → 不取命令串
+// （把该面从保守多判真收敛为实证判假；EXEC 序列零误伤）。
+// --noprofile 不入集：sh --noprofile -c 为既有套件保守判真钉（目标10），保留多判真
+const DASH_C_REJECT_LONG_NONBASH = new Set(['--norc', '--rcfile', '--init-file', '--posix', '--debug']);
+function dashCSequenceRejected(tokens, startIdx, interpBase) {
+  const isBash = interpBase === 'bash';
+  let j = startIdx + 1;
+  while (j < tokens.length) {
+    const t = tokens[j];
+    if (t === '--' || t === '-' || t === '+') break;                             // 分隔词：其后是命令串
+    if (!t.startsWith('-') && !t.startsWith('+')) break;                         // 命令串本体
+    if (t[0] === '-' && t[1] === '-') {
+      if (!isBash && DASH_C_REJECT_LONG_NONBASH.has(t.split('=')[0])) return true;
+      j += 1;
+      continue;
+    }
+    let advance = 1;
+    let consumed = false;
+    for (let q = 1; q < t.length; q++) {
+      const ch = t[q];
+      if (ch === 'c') continue;
+      if (ch === 'o' || ch === 'O') {
+        const val = t.slice(q + 1) || tokens[j + 1] || '';
+        if (ch === 'o' && val === 'extglob') return true;                        // bash/sh/dash 全拒（实证）
+        if (!isBash) return true;                                                // sh/dash 无 -o/-O 选项面
+        if (!t.slice(q + 1)) { advance = 2; consumed = true; }
+        break;
+      }
+      if (!isBash && ch === 'r') return true;                                    // sh/dash 无 -r
+    }
+    j += consumed ? advance : 1;
+  }
+  return false;
+}
+
 function extractDashCAndEval(segText, out) {
   const tokens = tokenize(String(segText || '').trim());
   for (let i = 0; i < tokens.length; i++) {
@@ -886,7 +1011,7 @@ function extractDashCAndEval(segText, out) {
     if (!w || /\s/.test(w)) continue;
     const base = w.split('/').pop();
     if (HEREDOC_READERS.has(base)) {
-      const dashCArg = findShellDashCArg(tokens, i);
+      const dashCArg = dashCSequenceRejected(tokens, i, base) ? '' : findShellDashCArg(tokens, i);
       if (dashCArg && dashCArg.length) {
         out.push(dashCArg);
         for (const inSub of collectSubstitutions(dashCArg).cmdSubs) out.push(producedScriptText(inSub));
@@ -1077,21 +1202,93 @@ function scanGitInvocation(tokens, start) {
 // SEE-1829 §SPEC-024：注释起点（裸 `#` token）截断普通 push 的尾片——注释里的
 // 撇号/引号/裸 main 词不再并进前一个 push 的参数；位于注释内（自身 gitIdx ≥ 注释
 // 起点）的 push 实例不受此界，照常独立判定。
-function scanGitPushInstances(seg) {
-  const tokens = tokenize(seg);
-  const hits = [];
-  const commentIdx = tokens.findIndex(t => t.startsWith('#'));
-  for (let idx = 0; idx < tokens.length; idx++) {
-    if (tokens[idx] !== 'git') continue;
-    const inv = scanGitInvocation(tokens, idx);
-    if (inv.isPush) hits.push({ gitIdx: idx, cdirs: inv.cdirs, tailStart: inv.tailStart });
+// 目标25：段内命令词下标——跳过赋值、保留字、包装词及其旗标/值（复用旗标表），
+// 返回第一个真正的命令词下标；无命令词返回 -1。用于判定剥引号后的 `git` 是否在
+// 命令位置（`git "push" origin master` 判真，而 `echo git "push" origin master`
+// 里 git 只是 echo 的参数、保持判假）。
+function gitCommandPos(tokens, uq) {
+  let wrapper = null;
+  let optionsEnded = false;
+  let positionalLeft = 0;
+  const splitBudget = { left: 32 };
+  let k = 0;
+  while (k < tokens.length) {
+    const raw = tokens[k];
+    if (optionsEnded) return k;                                                  // -- 之后首词即命令词
+    if (raw === '--' && wrapper !== null) { optionsEnded = true; k++; continue; }
+    if (!optionsEnded && /^['"]?[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) { k++; continue; }
+    if (wrapper !== null && !optionsEnded && raw.length > 1 && raw[0] === '-') {
+      const spec = WRAPPER_FLAG_TABLE[wrapper];
+      if (raw[1] === '-') {
+        const eq = raw.indexOf('=');
+        const name = eq > 0 ? raw.slice(0, eq) : raw;
+        const valued = spec ? spec.valueLong.has(name) : false;
+        k += (valued && eq === -1) ? 2 : 1;
+        continue;
+      }
+      let advance = 1;
+      if (spec) {
+        for (let q = 1; q < raw.length; q++) {
+          if (spec.valueShort.has(raw[q])) { advance = raw.slice(q + 1) ? 1 : 2; break; }
+        }
+      }
+      k += advance;
+      continue;
+    }
+    if (wrapper !== null && !optionsEnded && raw === '-' && (wrapper === 'env' || wrapper === 'su' || wrapper === 'runuser')) { k++; continue; }
+    const w = uq[k];
+    if (HEREDOC_RESERVED.has(w)) { k++; continue; }
+    const base = w.split('/').pop();
+    if (HEREDOC_WRAPPERS.has(base)) {
+      wrapper = base;
+      optionsEnded = false;
+      const spec = WRAPPER_FLAG_TABLE[wrapper];
+      positionalLeft = spec && spec.positional ? 1 : 0;
+      k++;
+      continue;
+    }
+    if (wrapper !== null && positionalLeft > 0 && !raw.startsWith('-')) { positionalLeft--; k++; continue; }
+    return k;
   }
+  return -1;
+}
+
+function scanGitPushInstances(seg) {
+  let tokens = tokenize(seg);
+  let privileged = false;
+  if (tokens[0] === PRIV_C_MARK) { privileged = true; tokens = tokens.slice(1); } // 特权 own-C 来源标记（目标22 规格保守钉）
+  const uq = tokens.map(unquoteArgText);                                         // 1:1 逐 token 剥引号（不拆词）
+  const commentIdx = tokens.findIndex(t => t.startsWith('#'));
+  const cmdPos = gitCommandPos(tokens, uq);
+  // 两个扫描面：既有裸词扫描（raw `git` 任意位置，保持既有判定面）+ 命令位置的
+  // 剥引号扫描（目标25：`"git"`、`pus""h`、带引号旗标与 refspec）。命令位置上的
+  // 实例统一用剥引号词解析（旗标/refspec 比对按还原后的词），非命令位置的裸词
+  // 实例沿用 raw 词（`echo git "push" …` 等纯文本形态不因剥引号新增判真）。
+  const hitsMap = new Map();
+  for (let idx = 0; idx < tokens.length; idx++) {
+    if (tokens[idx] === 'git') {
+      const inv = scanGitInvocation(idx === cmdPos ? uq : tokens, idx);
+      if (inv.isPush) hitsMap.set(idx, idx === cmdPos);
+    }
+  }
+  if (cmdPos >= 0 && uq[cmdPos] === 'git' && !hitsMap.has(cmdPos)) {
+    const inv = scanGitInvocation(uq, cmdPos);
+    if (inv.isPush) hitsMap.set(cmdPos, true);
+  }
+  const hits = [...hitsMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([idx, useUq]) => {
+      const inv = scanGitInvocation(useUq ? uq : tokens, idx);
+      return { gitIdx: idx, cdirs: inv.cdirs, tailStart: inv.tailStart, useUq };
+    });
   const instances = hits.map((h, i) => {
+    const arr = h.useUq ? uq : tokens;
     const nextGit = i + 1 < hits.length ? hits[i + 1].gitIdx : tokens.length;
     const end = (commentIdx >= 0 && h.gitIdx < commentIdx) ? Math.min(nextGit, commentIdx) : nextGit;
     return {
       cdirs: h.cdirs,
-      tail: tokens.slice(h.tailStart, Math.max(h.tailStart, end)),
+      privileged,
+      tail: arr.slice(h.tailStart, Math.max(h.tailStart, end)),
     };
   });
   return { tokens, instances };
@@ -1584,7 +1781,18 @@ function createEvaluator(payload, opts) {
             }
             if (t.startsWith('+')) force = true; // +refspec 加号 force 形态
           }
-          if (force && !noForce) return true;
+          // 目标24 GT 口径：force 须有显式 remote+refspec（≥2 位置参数）或 refspec
+          // 命名受保护引用（`git push -f master`、`git push +master` 保守判真）；
+          // `git push -f`、`git push -f origin`、`git push -f feature` 等未构成对
+          // 受保护引用的强制推送，判假（probe21 argv 级 GT 口径）；特权 own-C
+          // （PRIV_C_MARK 标记实例）按规格保守判真。
+          const protectedRef = ev.positionals.some(p => {
+            const ref = String(p).replace(/^\+/, '').split(':').pop()
+              .replace(/^refs\/heads\//, '').replace(/^["']|["']$/g, '');
+            return ref === 'master' || ref === 'main';
+          });
+          if (force && !noForce && (inst.privileged ||
+              ev.positionals.length >= 2 || protectedRef)) return true;
           continue;
         }
         // kind === 'master'：refspec remote 侧 token 级精确匹配

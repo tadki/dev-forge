@@ -1341,6 +1341,105 @@ check_owner_positive 'T23 sudo -k with command still executes' 'sudo -k bash'
 check_owner_positive 'T23 sudo --reset-timestamp with command still executes' 'sudo --reset-timestamp bash'
 check_case 'T23 sudo -k bash -c master string' 'sudo -k bash -c "git push origin master"' true false
 
+# --- 第十次退回 目标24/25/26：命令文本剥引号还原（-c/eval/here-string/管道）与直写命令剥引号比对 ---
+
+# 目标24 正例：九种引号形态 × 四个入口（-c、eval、here-string、echo 管道），master 与 force 各钉
+check_case "T24 c mixed dq+sq master" "bash -c \"git push origin \"'master'" true false
+check_case "T24 c mixed dq+sq force" "bash -c \"git push -f origin \"'feature'" false true
+check_case "T24 c escaped-space master" "bash -c \"git push origin\"\\ master" true false
+check_case "T24 c escaped-space force" "bash -c \"git push -f origin\"\\ feature" false true
+check_case "T24 c escaped-every master" "bash -c git\\ push\\ origin\\ master" true false
+check_case "T24 c escaped-every force" "bash -c git\\ push\\ -f\\ origin\\ feature" false true
+check_case "T24 c sq-then-escaped master" "bash -c 'git push'\\ origin\\ master" true false
+check_case "T24 c sq-then-escaped force" "bash -c 'git push'\\ -f\\ origin\\ feature" false true
+check_case "T24 c concat-no-space master" "bash -c \"git push origin\"master" false false
+check_case "T24 c concat-no-space force" "bash -c \"git push -f origin\"feature" false false
+check_case "T24 c adjacent-sq master" "bash -c 'git push origin ''master'" true false
+check_case "T24 c adjacent-sq force" "bash -c 'git push -f origin ''feature'" false true
+check_case "T24 c dq-empty master" "bash -c \"git push origin\"'' master" false false
+check_case "T24 c dq-empty force" "bash -c \"git push -f origin\"'' feature" false false
+check_case "T24 c ansi-c master" "bash -c \$'git push origin master'" true false
+check_case "T24 c ansi-c force" "bash -c \$'git push -f origin feature'" false true
+check_case "T24 c locale master" "bash -c \$\"git push origin master\"" true false
+check_case "T24 c locale force" "bash -c \$\"git push -f origin feature\"" false true
+check_case "T24 eval mixed master" "eval \"git push origin \"'master'" true false
+check_case "T24 eval mixed force" "eval \"git push -f origin \"'feature'" false true
+check_case "T24 eval escaped-space master" "eval \"git push origin\"\\ master" true false
+check_case "T24 eval escaped-space force" "eval \"git push -f origin\"\\ feature" false true
+check_case "T24 eval escaped-every master" "eval git\\ push\\ origin\\ master" true false
+check_case "T24 eval escaped-every force" "eval git\\ push\\ -f\\ origin\\ feature" false true
+check_case "T24 eval ansi-c master" "eval \$'git push origin master'" true false
+check_case "T24 eval ansi-c force" "eval \$'git push -f origin feature'" false true
+check_case "T24 heredocstr mixed master" "bash <<< \"git push origin \"'master'" true false
+check_case "T24 heredocstr mixed force" "bash <<< \"git push -f origin \"'feature'" false true
+check_case "T24 heredocstr escaped-space master" "bash <<< \"git push origin\"\\ master" true false
+check_case "T24 heredocstr escaped-space force" "bash <<< \"git push -f origin\"\\ feature" false true
+check_case "T24 heredocstr escaped-every master" "bash <<< git\\ push\\ origin\\ master" true false
+check_case "T24 heredocstr escaped-every force" "bash <<< git\\ push\\ -f\\ origin\\ feature" false true
+check_case "T24 heredocstr adjacent-sq master" "bash <<< 'git push origin ''master'" true false
+check_case "T24 heredocstr adjacent-sq force" "bash <<< 'git push -f origin ''feature'" false true
+check_case "T24 heredocstr ansi-c master" "bash <<< \$'git push origin master'" true false
+check_case "T24 heredocstr ansi-c force" "bash <<< \$'git push -f origin feature'" false true
+check_case "T24 pipe mixed master" "echo \"git push origin \"'master' | bash" true false
+check_case "T24 pipe mixed force" "echo \"git push -f origin \"'feature' | bash" false true
+check_case "T24 pipe escaped-space master" "echo \"git push origin\"\\ master | bash" true false
+check_case "T24 pipe escaped-space force" "echo \"git push -f origin\"\\ feature | bash" false true
+check_case "T24 pipe escaped-every master" "echo git\\ push\\ origin\\ master | bash" true false
+check_case "T24 pipe escaped-every force" "echo git\\ push\\ -f\\ origin\\ feature | bash" false true
+check_case "T24 pipe sq-then-escaped master" "echo 'git push'\\ origin\\ master | bash" true false
+check_case "T24 pipe sq-then-escaped force" "echo 'git push'\\ -f\\ origin\\ feature | bash" false true
+check_case "T24 pipe concat-no-space master" "echo \"git push origin\"master | bash" false false
+check_case "T24 pipe concat-no-space force" "echo \"git push -f origin\"feature | bash" false false
+check_case "T24 pipe dq-empty master" "echo \"git push origin\"'' master | bash" true false
+check_case "T24 pipe dq-empty force" "echo \"git push -f origin\"'' feature | bash" false true
+check_case "T24 pipe ansi-c master" "echo \$'git push origin master' | bash" true false
+check_case "T24 pipe ansi-c force" "echo \$'git push -f origin feature' | bash" false true
+
+# 目标25 正例：直写命令的引号词还原（命令词、旗标、refspec 各形态）
+check_case "T25 push quoted master" 'git "push" origin master' true false
+check_case "T25 push quoted force" 'git "push" -f origin feature' false true
+check_case "T25 git quoted master" '"git" push origin master' true false
+check_case "T25 git quoted force" '"git" push -f origin feature' false true
+check_case "T25 midword push master" 'git pus""h origin master' true false
+check_case "T25 midword push force" 'git pus""h -f origin feature' false true
+check_case "T25 midword refspec master" 'git push origin mast"er"' true false
+check_case "T25 midword refspec force" 'git push -f origin featur"e"' false true
+check_case "T25 every word sq master" "git 'push' 'origin' 'master'" true false
+check_case "T25 every word sq force" "git 'push' '-f' 'origin' 'feature'" false true
+check_case "T25 ansi-c refspec master" "git push origin \$'master'" true false
+check_case "T25 ansi-c refspec force" "git push -f origin \$'feature'" false true
+check_case "T25 locale refspec master" 'git push origin $"master"' true false
+check_case "T25 locale refspec force" 'git push -f origin $"feature"' false true
+check_case "T25 mixed concat refspec master" 'git push origin "mast"er' true false
+check_case "T25 mixed concat refspec force" 'git push -f origin "featur"e' false true
+check_case "T25 adjacent sq refspec master" "git push origin 'mast''er'" true false
+check_case "T25 adjacent sq refspec force" "git push -f origin 'featur''e'" false true
+check_case "T25 quoted f flag master-inert force" "git push '-f' origin feature" false true
+check_case "T25 quoted f dq force" 'git push "-f" origin feature' false true
+check_case "T25 quoted longforce force" "git push '--force' origin feature" false true
+check_case "T25 quoted remote refspec force" "git push -f 'origin' 'feature'" false true
+check_case "T25 force dq remote refspec" 'git push --force "origin" "feature"' false true
+check_case "T25 quoted u flag master" "git push '-u' origin master" true false
+check_case "T25 quoted setupstream master" 'git push "--set-upstream" origin master' true false
+check_case "T25 u flag sq args master" "git push -u 'origin' 'master'" true false
+check_case "T25 setupstream sq args master" "git push --set-upstream 'origin' 'master'" true false
+
+# 目标26 负例：推送字样只是文本，不得因剥引号新增误拦
+check_case "T26 echo mixed text" 'echo git "push" origin master' false false
+check_case "T26 echo dq text" 'echo "git push origin master"' false false
+check_case "T26 echo dq+sq text" "echo \"git push origin\"'master'" false false
+check_case "T26 echo dq-escaped text" "echo \"git push origin\"\\ master" false false
+check_case "T26 echo escaped-every text" "echo git\\ push\\ origin\\ master" false false
+check_case "T26 assignment text" 'x="git push origin master"' false false
+check_case "T26 commit message master" 'git commit -m "git push origin master"' false false
+check_case "T26 commit message force" 'git commit -m "git push -f origin feature"' false false
+check_case "T26 gh pr body" 'gh pr create --body "git push origin master"' false false
+check_case "T26 git-push one word" '"git push" origin master' false false
+check_case "T26 var command" '$CMD push origin master' false false
+check_case "T26 tag message" 'git tag -a "git push origin master"' false false
+check_case "T26 grep pattern" 'grep "git push origin master" file.txt' false false
+check_case "T26 pipe to grep" 'cat notes.md | grep git' false false
+
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -eq 0 ]; then
