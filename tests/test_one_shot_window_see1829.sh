@@ -141,11 +141,23 @@ cat > "$FIXTURE_RULES" <<'FIXTURE_RULES_JSON'
 }
 FIXTURE_RULES_JSON
 
-# multica shim: the engine's used_skill op runs
-# `multica issue run-messages <uuid> --output json`; shim returns $MOCK_TRANSCRIPT
-# content when set, else [] (transcript available, no skills recorded).
+# multica shim: the engine's used_skill op and the entry's rotated-log fallback
+# both run `multica issue run-messages <uuid> --output json`. Precedence:
+# MOCK_RUN_MESSAGES (entry fallback canned rows) > MOCK_TRANSCRIPT (canned
+# transcript) > []. MOCK_CALLS appends each argv line for call-count assertions.
 cat > "$SHIM_DIR/multica" <<'SHIMEOF'
 #!/bin/bash
+if [ -n "$MOCK_CALLS" ]; then printf '%s\n' "$*" >> "$MOCK_CALLS"; fi
+if [ "$1" = "issue" ] && [ "$2" = "run-messages" ]; then
+    if [ -n "$MOCK_RUN_MESSAGES" ] && [ -f "$MOCK_RUN_MESSAGES" ]; then
+        cat "$MOCK_RUN_MESSAGES"
+    elif [ -n "$MOCK_TRANSCRIPT" ] && [ -f "$MOCK_TRANSCRIPT" ]; then
+        cat "$MOCK_TRANSCRIPT"
+    else
+        echo "[]"
+    fi
+    exit 0
+fi
 if [ -n "$MOCK_TRANSCRIPT" ] && [ -f "$MOCK_TRANSCRIPT" ]; then
     cat "$MOCK_TRANSCRIPT"
 else
@@ -414,6 +426,93 @@ assert_fire_log "S4.4 warning names the missing var and states the skip truthful
 
 run_hook "$COMMENT_ADD" "Refacty" "$TASK_F" "$ISSUE_F" "$TRANSCRIPT_EMPTY" no
 assert_not_denied "S4.5 no-context comment add is not blocked (windowed check skips)"
+
+# ============================================================
+separator "S6: rotated daemon log (日志已轮转场景) — platform fallback resolves the issue id"
+# ============================================================
+
+# Rotation fixture: daemon.log keeps only an UNRELATED task's INF line — no
+# INF picked task row for the current task exists, so the grep finds nothing
+# and the entry must fall back to the platform read-only interface.
+TASK_H="$(new_task_id)"
+ISSUE_H="$(new_task_id)"
+
+run_hook_rotated() {
+    local payload="$1" agent="$2" task_id="$3" issue_id="$4" transcript="$5" keep="${6:-}"
+    [ "$keep" = "keep-window" ] || clean_sentinels
+    : > "$FIRELOG"
+    printf '{"tool_name":"Bash","tool_input":{"command":%s},"hook_event_name":"PreToolUse"}' "$payload" > "$STDIN_FILE"
+    # 轮转后残留：只有别的任务的 INF 行，没有本任务的
+    {
+        printf '12:00:00.000 INF worker started component=daemon\n'
+        printf '13:00:00.000 INF picked task component=daemon task=00000000-0000-4000-8000-000000000000 issue=11111111-1111-4111-8111-111111111111 agent=Other provider=claude\n'
+        printf '14:00:01.000 DBG agent component=daemon task=%s text="daemon.log 里 picked task task=<uuid>"\n' "$task_id"
+    } > "$DAEMON_LOG"
+    write_envfile "$task_id"
+    # issue_id 为空 = 模拟平台无本任务记录（接口返回空数组）
+    if [ -n "$issue_id" ]; then
+        printf '[{"type":"agent","task_id":"%s","issue_id":"%s","seq":1,"created_at":"2026-12-30T00:00:00Z","content":"hi"}]' "$task_id" "$issue_id" > "$FIXTURE/run-messages.json"
+    else
+        printf '%s' '[]' > "$FIXTURE/run-messages.json"
+    fi
+    env -u MULTICA_TASK_ID -u MULTICA_ISSUE_ID -u HOOK_ISSUE_ID -u HOOK_SCOPE_ID -u HOOK_RUN_SCOPE_ID \
+        MULTICA_AGENT_NAME="$agent" MULTICA_TASK_ENV_FILE="$ENVFILE" MULTICA_DAEMON_LOG="$DAEMON_LOG" \
+        MOCK_CALLS="$FIXTURE/calls.log" \
+        MOCK_RUN_MESSAGES="$FIXTURE/run-messages.json" MOCK_TRANSCRIPT="$transcript" \
+        PATH="$SHIM_DIR:$PATH" \
+        UNIFIED_RULES_FILE="$RUN_RULES" HOOK_FIRE_LOG="$FIRELOG" HOOK_STATE_DIR="$STATE" \
+        PROJECT_ROOT="$REPO_ROOT" \
+        bash "$ENTRY" < "$STDIN_FILE" > "$FIXTURE/out.json" 2>/dev/null
+    HOOK_EXIT=$?
+    HOOK_STDOUT="$(cat "$FIXTURE/out.json")"
+}
+
+echo ""
+echo "[S6.1] rotated log + platform fallback returns this task's issue"
+run_hook_rotated "$BENIGN" "Refacty" "$TASK_H" "$ISSUE_H" "$TRANSCRIPT_EMPTY"
+assert_remind_msg "S6.1a fallback-resolved issue anchors the window: reminder fires" "
+need = ['see1829-fixture-reminder']
+missing = [s for s in need if s not in ctx]
+print('OK' if not missing else 'MISSING:' + str(missing))"
+assert_not_denied "S6.1b fallback path never denies"
+if [ "$(cat "/tmp/.hook-issue-id-$TASK_H" 2>/dev/null)" = "$ISSUE_H" ]; then
+    pass "S6.1c fallback result cached to the existing cache file"
+else
+    fail "S6.1c cache missing or wrong (cache=$(cat "/tmp/.hook-issue-id-$TASK_H" 2>/dev/null))"
+fi
+
+echo ""
+echo "[S6.2] rotated log + platform has no usable record -> fail-open, no mis-block"
+TASK_I="$(new_task_id)"
+run_hook_rotated "$BENIGN" "Refacty" "$TASK_I" "" "$TRANSCRIPT_EMPTY"
+assert_exit_zero "S6.2a no-record call exits 0"
+assert_not_denied "S6.2b no-record call is not blocked"
+assert_no_remind "S6.2c no-record call gets no windowed reminder"
+assert_fire_log "S6.2d warning names the missing var and states the skip truthfully" \
+    'one-shot window env missing .* missing=HOOK_ISSUE_ID -> fail-open skip（窗口取不到：本条规则本次不执行'
+
+echo ""
+echo "[S6.3] fallback queried once per run — cached result reused, no repeat platform call"
+CALLS_BEFORE=$(wc -l < "$FIXTURE/calls.log" 2>/dev/null || echo 0)
+# 缓存锚定断言走 skill-check（该 agent×issue 窗口的首次拦截仍可用；reminder 窗口
+# 已被 S6.1 消费，不再触发）。comment-add 会令引擎 used_skill 也调一次 run-messages
+# （argv 与入口兜底完全相同），故用总行数增量判定：缓存命中 → 只增 when-ops 的
+# 1 行；缓存失效 → 入口兜底 + when-ops 共 2 行。
+run_hook_rotated "$COMMENT_ADD" "Refacty" "$TASK_H" "$ISSUE_H" "$TRANSCRIPT_EMPTY" keep-window
+CALLS_AFTER=$(wc -l < "$FIXTURE/calls.log" 2>/dev/null || echo 0)
+assert_denied "S6.3a cached issue still anchors the window (skill-check blocks without skill)"
+assert_fire_log "S6.3a2 fire log records the cached-window skill-check deny" 'fired=.*see1829-fixture-skill-check.*action=deny'
+CALLS_DELTA=$((CALLS_AFTER - CALLS_BEFORE))
+if [ "$CALLS_DELTA" -eq 1 ]; then
+    pass "S6.3b platform fallback invoked exactly once for the run (cache reused; call delta=1)"
+else
+    fail "S6.3b call delta=$CALLS_DELTA (want 1: only the engine's used_skill call; entry must read the cache)"
+fi
+if [ -z "$(cat "/tmp/.hook-issue-id-$TASK_I" 2>/dev/null)" ]; then
+    pass "S6.3c failed lookup leaves no cache entry"
+else
+    fail "S6.3c negative lookup must not write a cache file"
+fi
 
 # ============================================================
 separator "S5: deployed real rules smoke (optional — runs only if the file is readable)"

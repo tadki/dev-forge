@@ -62,6 +62,14 @@ if [ -n "$MULTICA_TASK_ID" ] && [ -z "$HOOK_ISSUE_ID" ]; then
       HOOK_ISSUE_ID=$(grep -aE "^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} INF picked task component=daemon task=$MULTICA_TASK_ID " "$_DL" 2>/dev/null | tail -1 | sed -n 's/.* issue=\([^ ]*\).*/\1/p' | tr -d '"')
       [ "$HOOK_ISSUE_ID" = "''" ] && HOOK_ISSUE_ID=""
     fi
+    # 兜底（SEE-1829 阶段⑧ §SPEC-022）：日志轮转/缺本任务 INF 行时，按任务号走平台
+    # 只读接口 `multica issue run-messages <task>`（按任务号精确键入、单次调用无分页，
+    # 行内直接带 issue_id）反查一次，成功即写上方缓存 → 同 run 后续调用读缓存不再查。
+    # 行经 sed 按 UUID 36 位字符集截首个 issue_id；CLI 缺失/失败/返回空（无本任务
+    # 记录）→ 保持为空走既有 fail-open，绝不取其它任务的 issue 号。
+    if [ -z "$HOOK_ISSUE_ID" ] && command -v multica >/dev/null 2>&1; then
+      HOOK_ISSUE_ID=$(multica issue run-messages "$MULTICA_TASK_ID" --output json 2>/dev/null | sed -n 's/.*"issue_id"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F-]\{36\}\)".*/\1/p' | head -n 1)
+    fi
     [ -n "$HOOK_ISSUE_ID" ] && printf '%s' "$HOOK_ISSUE_ID" > "$ISSUE_CACHE" 2>/dev/null
   fi
 fi
