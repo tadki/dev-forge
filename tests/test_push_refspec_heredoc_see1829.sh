@@ -1188,6 +1188,159 @@ check_case 'repin per corrected spec: attached -c sq word force rejected' "bash 
 
 
 
+# --- 第八次退回 目标20–23：包装词带值旗标/位置参数（A 类）、包装词自身读 stdin（B 类）、包装词自身 -c（C 类）与查询类选项 ---
+
+# A 类正例：heredoc 正文（每种前缀钉 M 与 F 两种正文）
+check_owner_positive 'T20 A taskset mask 03 positional before bash' 'taskset 03 bash'
+check_owner_positive 'T20 A taskset mask 0x1 positional before bash' 'taskset 0x1 bash'
+check_owner_positive 'T20 A /usr/bin/taskset mask positional before bash' '/usr/bin/taskset 03 bash'
+check_owner_positive 'T20 A taskset -c list still positional before bash' 'taskset -c 0-3 bash'
+check_owner_positive 'T20 A taskset --cpu-list list positional before bash' 'taskset --cpu-list 0-3 bash'
+check_owner_positive 'T20 A flock -w value before lock file' 'flock -w 5 /tmp/lk bash'
+check_owner_positive 'T20 A flock --timeout value before lock file' 'flock --timeout 5 /tmp/lk bash'
+check_owner_positive 'T20 A flock -E value before lock file' 'flock -E 1 /tmp/lk bash'
+check_owner_positive 'T20 A flock --conflict-exit-code value before lock file' 'flock --conflict-exit-code 1 /tmp/lk bash'
+check_owner_positive 'T20 A runuser legacy positional user before bash' 'runuser jerry bash'
+check_owner_positive 'T20 A runuser -l legacy positional user' 'runuser -l jerry bash'
+check_owner_positive 'T20 A runuser -m legacy positional user' 'runuser -m jerry bash'
+check_owner_positive 'T20 A runuser -w value then positional user' 'runuser -w X jerry bash'
+check_owner_positive 'T20 A runuser --whitelist-environment value then user' 'runuser --whitelist-environment X jerry bash'
+check_owner_positive 'T20 A runuser -u user form with -w value' 'runuser -u jerry -w X bash'
+check_owner_positive 'T20 A runuser --user= form' 'runuser --user=jerry bash'
+check_owner_positive 'T20 A unshare -w value then bash' 'unshare -r -w /tmp bash'
+check_owner_positive 'T20 A unshare -R value then bash' 'unshare -R /tmp bash'
+check_owner_positive 'T20 A unshare --root=value equal form' 'unshare --root=/tmp bash'
+check_owner_positive 'T20 A unshare -S value then bash' 'unshare -S 0 bash'
+check_owner_positive 'T20 A unshare -G value then bash' 'unshare -G 0 bash'
+check_owner_positive 'T20 A unshare --propagation value then bash' 'unshare --propagation private bash'
+check_owner_positive 'T20 A unshare -m with --propagation value' 'unshare -m --propagation private bash'
+check_owner_positive 'T20 A unshare -m --mount-proc without value' 'unshare -m --mount-proc bash'
+check_owner_positive 'T20 A unshare --setgroups value then bash' 'unshare --setgroups allow bash'
+check_owner_positive 'T20 A unshare --map-user value then bash' 'unshare --map-user 1 bash'
+check_owner_positive 'T20 A unshare --map-group value then bash' 'unshare --map-group 1 bash'
+check_owner_positive 'T20 A unshare --map-users value then bash' 'unshare --map-users 1:2:3 bash'
+check_owner_positive 'T20 A unshare --map-groups value then bash' 'unshare --map-groups 1:2:3 bash'
+check_owner_positive 'T20 A unshare --monotonic value then bash' 'unshare --monotonic 5 bash'
+check_owner_positive 'T20 A unshare --boottime value then bash' 'unshare --boottime 5 bash'
+check_owner_positive 'T20 A su -g value then bash' 'su -g jerry bash'
+check_owner_positive 'T20 A su -G value then bash' 'su -G jerry bash'
+check_owner_positive 'T20 A su -w value then bash' 'su -w X bash'
+check_owner_positive 'T20 A su --whitelist-environment value then bash' 'su --whitelist-environment X bash'
+
+# A 类正例：here-string、管道、-c 命令串
+check_case 'T20 A taskset 03 here-string to bash' 'taskset 03 bash <<< "git push origin master"' true false
+check_case 'T20 A pipe to taskset 03 bash' "echo 'git push origin master' | taskset 03 bash" true false
+check_case 'T20 A pipe force to taskset 03 bash' "echo 'git push -f origin feature' | taskset 0x1 bash" false true
+check_case 'T20 A taskset 03 bash -c command string' 'taskset 03 bash -c "git push origin master"' true false
+check_case 'T20 A taskset 03 bash -c force command string' 'taskset 03 bash -c "git push -f origin feature"' false true
+check_case 'T20 A flock -w 5 lock bash -c command string' 'flock -w 5 /tmp/lk bash -c "git push origin master"' true false
+check_case 'T20 A unshare -r -w /tmp bash -c command string' 'unshare -r -w /tmp bash -c "git push origin master"' true false
+
+# A 类不执行负例：taskset -p/--pid 对已有进程操作
+check_owner_negative 'T20 A negative taskset -p pid no exec' 'taskset -p 1234'
+check_owner_negative 'T20 A negative taskset --pid pid no exec' 'taskset --pid 1234'
+check_case 'T20 A negative taskset -pc cluster no exec' 'taskset -pc 0-3 1234 <<EOF
+git push origin master
+EOF' false false
+
+# B 类正例：包装词不带命令自己起 shell 读 stdin —— heredoc（M/F）
+check_owner_positive 'T21 B sudo bare reads stdin' 'sudo'
+check_owner_positive 'T21 B sudo -i reads stdin' 'sudo -i'
+check_owner_positive 'T21 B sudo -s reads stdin' 'sudo -s'
+check_owner_positive 'T21 B sudo -u user reads stdin' 'sudo -u jerry'
+check_owner_positive 'T21 B sudo -u user -i reads stdin' 'sudo -u jerry -i'
+check_owner_positive 'T21 B sudo -n reads stdin' 'sudo -n'
+check_owner_positive 'T21 B su bare reads stdin' 'su'
+check_owner_positive 'T21 B su - reads stdin' 'su -'
+check_owner_positive 'T21 B su -l reads stdin' 'su -l'
+check_owner_positive 'T21 B su user reads stdin' 'su jerry'
+check_owner_positive 'T21 B su - user reads stdin' 'su - jerry'
+check_owner_positive 'T21 B su -l user reads stdin' 'su -l jerry'
+check_owner_positive 'T21 B su -m user reads stdin' 'su -m jerry'
+check_owner_positive 'T21 B su -p user reads stdin' 'su -p jerry'
+check_owner_positive 'T21 B su -s shell user reads stdin' 'su -s /bin/bash jerry'
+check_owner_positive 'T21 B runuser bare reads stdin' 'runuser'
+check_owner_positive 'T21 B runuser -l user reads stdin' 'runuser -l jerry'
+check_owner_positive 'T21 B runuser user reads stdin' 'runuser jerry'
+check_owner_positive 'T21 B runuser -m user reads stdin' 'runuser -m jerry'
+check_owner_positive 'T21 B runuser -u user reads stdin' 'runuser -u jerry'
+check_owner_positive 'T21 B runuser -u user -l reads stdin' 'runuser -u jerry -l'
+check_owner_positive 'T21 B chroot newroot reads stdin' 'chroot /mnt'
+check_owner_positive 'T21 B chroot --skip-chdir newroot reads stdin' 'chroot --skip-chdir /mnt'
+check_owner_positive 'T21 B chroot --userspec value newroot reads stdin' 'chroot --userspec jerry /mnt'
+check_owner_positive 'T21 B unshare -r reads stdin' 'unshare -r'
+check_owner_positive 'T21 B unshare -r -n reads stdin' 'unshare -r -n'
+check_owner_positive 'T21 B unshare bare reads stdin' 'unshare'
+check_owner_positive 'T21 B unshare -r --propagation value reads stdin' 'unshare -r --propagation unchanged'
+
+# B 类正例：here-string 与管道文本
+check_case 'T21 B sudo here-string' 'sudo <<< "git push origin master"' true false
+check_case 'T21 B sudo -i here-string force' 'sudo -i <<< "git push -f origin feature"' false true
+check_case 'T21 B su here-string' 'su <<< "git push origin master"' true false
+check_case 'T21 B su jerry here-string' 'su jerry <<< "git push origin master"' true false
+check_case 'T21 B runuser here-string' 'runuser <<< "git push origin master"' true false
+check_case 'T21 B runuser jerry here-string' 'runuser jerry <<< "git push origin master"' true false
+check_case 'T21 B chroot /mnt here-string' 'chroot /mnt <<< "git push origin master"' true false
+check_case 'T21 B unshare -r here-string' 'unshare -r <<< "git push origin master"' true false
+check_case 'T21 B pipe text to sudo' "echo 'git push origin master' | sudo" true false
+check_case 'T21 B pipe force text to sudo -i' "echo 'git push -f origin feature' | sudo -i" false true
+check_case 'T21 B pipe text to sudo -u user' "echo 'git push origin master' | sudo -u jerry" true false
+check_case 'T21 B pipe text to su' "echo 'git push origin master' | su" true false
+check_case 'T21 B pipe text to su jerry' "echo 'git push origin master' | su jerry" true false
+check_case 'T21 B pipe text to runuser' "echo 'git push origin master' | runuser" true false
+check_case 'T21 B pipe text to runuser -l jerry' "echo 'git push origin master' | runuser -l jerry" true false
+check_case 'T21 B pipe text to chroot /mnt' "echo 'git push origin master' | chroot /mnt" true false
+check_case 'T21 B pipe text to unshare -r' "echo 'git push origin master' | unshare -r" true false
+
+# C 类正例：包装词自身 -c/--command/--session-command 命令串（master 与 force 各钉）
+check_case 'T22 C su -c master string' 'su -c "git push origin master"' true false
+check_case 'T22 C su -c force string' 'su -c "git push -f origin feature"' false true
+check_case 'T22 C su user -c master string' 'su jerry -c "git push origin master"' true false
+check_case 'T22 C su user -c force string' 'su jerry -c "git push -f origin feature"' false true
+check_case 'T22 C su -l user -c master string' 'su -l jerry -c "git push origin master"' true false
+check_case 'T22 C su -s shell user -c master string' 'su -s /bin/bash jerry -c "git push origin master"' true false
+check_case 'T22 C su --command master string' 'su --command "git push origin master"' true false
+check_case 'T22 C su -m user --command force string' 'su -m jerry --command "git push -f origin feature"' false true
+check_case 'T22 C su --session-command master string' 'su --session-command "git push origin master"' true false
+check_case "T22 C su --session-command force string" "su --session-command \"git push -f origin feature\"" false true
+check_case 'T22 C runuser -u user -c master string' 'runuser -u jerry -c "git push origin master"' true false
+check_case 'T22 C runuser -u user -c force string' 'runuser -u jerry -c "git push -f origin feature"' false true
+check_case 'T22 C runuser user -c master string' 'runuser jerry -c "git push origin master"' true false
+check_case 'T22 C runuser -l user -c force string' 'runuser -l jerry -c "git push -f origin feature"' false true
+check_case 'T22 C runuser --session-command master string' 'runuser --session-command "git push origin master"' true false
+check_case 'T22 C runuser -u user --session-command master string' 'runuser -u jerry --session-command "git push origin master"' true false
+check_case 'T22 C flock lock -c master string' 'flock /tmp/lk -c "git push origin master"' true false
+check_case 'T22 C flock lock -c force string' 'flock /tmp/lk -c "git push -f origin feature"' false true
+check_case 'T22 C flock -n lock -c master string' 'flock -n /tmp/lk -c "git push origin master"' true false
+check_case 'T22 C flock -w 5 lock -c master string' 'flock -w 5 /tmp/lk -c "git push origin master"' true false
+check_case 'T22 C flock --timeout 5 lock --command master string' 'flock --timeout 5 /tmp/lk --command "git push origin master"' true false
+check_case 'T22 C flock lock --command force string' 'flock /tmp/lk --command "git push -f origin feature"' false true
+check_case 'T22 C su -c harmless string negative' 'su -c "echo hi"' false false
+check_case 'T22 C flock -c harmless string negative' 'flock /tmp/lk -c "echo hi"' false false
+
+# 目标23 只查询或打印帮助的选项：不执行，保持不判
+check_owner_negative 'T23 sudo -K no exec' 'sudo -K'
+check_owner_negative 'T23 sudo -l no exec' 'sudo -l'
+check_owner_negative 'T23 ionice -p pid query only' 'ionice -p 123'
+check_owner_negative 'T23 ionice -P pgid query only' 'ionice -P 123'
+check_owner_negative 'T23 ionice -u uid query only' 'ionice -u 1000'
+check_owner_negative 'T23 ionice --pid query only' 'ionice --pid 123'
+check_owner_negative 'T23 unshare -h help' 'unshare -h'
+check_owner_negative 'T23 unshare --help help' 'unshare --help'
+check_owner_negative 'T23 unshare -V version' 'unshare -V'
+check_owner_negative 'T23 unshare --version version' 'unshare --version'
+check_owner_negative 'T23 su -h help' 'su -h'
+check_owner_negative 'T23 su --help help' 'su --help'
+check_owner_negative 'T23 su -V version' 'su -V'
+check_owner_negative 'T23 su --version version' 'su --version'
+check_owner_negative 'T23 taskset -p no exec with bash after' 'taskset -p 1234 bash'
+check_owner_negative 'T23 taskset --pid no exec with bash after' 'taskset --pid 1234 bash'
+
+# 目标23 sudo -k/--reset-timestamp 带命令仍执行 → 判真
+check_owner_positive 'T23 sudo -k with command still executes' 'sudo -k bash'
+check_owner_positive 'T23 sudo --reset-timestamp with command still executes' 'sudo --reset-timestamp bash'
+check_case 'T23 sudo -k bash -c master string' 'sudo -k bash -c "git push origin master"' true false
+
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -eq 0 ]; then

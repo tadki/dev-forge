@@ -151,6 +151,11 @@ const HEREDOC_WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'ti
 const HEREDOC_RESERVED = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!']);
 // `-c` 命令串与 heredoc 正文统一使用 HEREDOC_READERS 作为解释器名集合
 const EMPTY_SET = new Set();
+// 目标21 B 类：不带命令时自己起 shell 读标准输入的包装词（heredoc/here-string/管道正文照命令判定）
+const B_STDIN_WRAPPERS = new Set(['sudo', 'su', 'runuser', 'chroot', 'unshare']);
+// 目标22 C 类：包装词自身的 -c/--command/--session-command 把命令串交给 shell
+const OWN_C_WRAPPERS = new Set(['su', 'runuser', 'flock']);
+const OWN_C_LONG = new Set(['--command', '--session-command']);
 // 包装词旗标取值口径（依 sudo --help / env --help / bash help exec,command）：
 //   value* = 带必选参数值的旗标，须连同值一起跳过；noExec* = 仅查询/校验/列权限/编辑
 //   而不执行命令的旗标。未列旗标按无值跳过、不吞下一词——宁可多判真，避免把解释器名误吞。
@@ -200,38 +205,47 @@ const WRAPPER_FLAG_TABLE = {
   //   flock 带锁文件位置参数与 -w/-E；chroot 带新根目录位置参数；taskset -c、ionice -c/-n/-p、
   //   runuser -u/-g/-G、doas -u、su -u 等带值；unshare/busybox 直接跟命令。
   flock: {
-    valueLong: new Set(['--wait', '--conflict-exit-code']), valueShort: new Set(['w', 'E']),
+    valueLong: new Set(['--timeout', '--conflict-exit-code']), valueShort: new Set(['w', 'E']),
     noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 1,
   },
   taskset: {
-    valueLong: new Set(['--cpu-list']), valueShort: new Set(['c']),
-    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 0,
+    // 目标20：-c/--cpu-list 不带值（列表仍是位置参数）；[mask | cpu-list] 是命令前位置参数；-p/--pid 对已有进程操作不执行命令
+    valueLong: new Set(), valueShort: new Set(),
+    noExecLong: new Set(['--help', '--version', '--pid']), noExecShort: new Set(['p']), positional: 1,
   },
   ionice: {
-    valueLong: new Set(['--class', '--classdata', '--pid']), valueShort: new Set(['c', 'n', 'p']),
-    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 0,
+    // 目标23：-p/-P/-u（--pid）只查询不执行
+    valueLong: new Set(['--class', '--classdata']), valueShort: new Set(['c', 'n']),
+    noExecLong: new Set(['--help', '--version', '--pid']), noExecShort: new Set(['p', 'P', 'u']), positional: 0,
   },
   chroot: {
     valueLong: new Set(['--userspec', '--groups']), valueShort: new Set(),
     noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 1,
   },
   runuser: {
-    valueLong: new Set(['--user', '--group', '--supp-group']), valueShort: new Set(['u', 'g', 'G']),
-    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 0,
+    // 目标20：-w/-s/-c/--session-command 带值；未用 -u/--user 时用户名是命令前位置参数（positional 由属主判定按 -u 动态调整）
+    valueLong: new Set(['--user', '--group', '--supp-group', '--whitelist-environment', '--shell', '--command', '--session-command']),
+    valueShort: new Set(['u', 'g', 'G', 'w', 's', 'c']),
+    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(['h', 'V']), positional: 1,
   },
   doas: {
     valueLong: new Set(), valueShort: new Set(['u']),
     noExecLong: new Set(['--help', '--version']), noExecShort: new Set(), positional: 0,
   },
   unshare: {
-    valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(['--help']), noExecShort: new Set(['h']), positional: 0,
+    // 目标20：值可分写或 = 连写的带值旗标；其余 -m/-u/... 与 --kill-child/--mount-proc 的值只能 = 连写且可省略（不吞下一词）
+    valueLong: new Set(['--root', '--wd', '--setuid', '--setgid', '--propagation', '--setgroups', '--map-user', '--map-group', '--map-users', '--map-groups', '--monotonic', '--boottime']),
+    valueShort: new Set(['R', 'w', 'S', 'G']),
+    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(['h', 'V']), positional: 0,
   },
   busybox: {
     valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(), noExecShort: new Set(), positional: 0,
   },
   su: {
-    valueLong: new Set(['--user']), valueShort: new Set(['u', 'c']),
-    noExecLong: new Set(), noExecShort: new Set(), positional: 1,
+    // 目标20：su 无 -u/--user；-w/-g/-G/-s/-c/--session-command 带值；位置参数为用户名
+    valueLong: new Set(['--whitelist-environment', '--group', '--supp-group', '--shell', '--command', '--session-command']),
+    valueShort: new Set(['w', 'g', 'G', 's', 'c']),
+    noExecLong: new Set(['--help', '--version']), noExecShort: new Set(['h', 'V']), positional: 1,
   },
 };
 // /usr/bin/time 可执行文件独有 -o/-f（bash 内建关键字 time 只有 -p，二者需按是否带路径区分）
@@ -293,6 +307,9 @@ function ownerIsInterpreter(ownerLine) {
   let optionsEnded = false;
   let positionalLeft = 0; // 当前包装词的固定位置参数余量（timeout DURATION 等）
   let sawC = false;      // 解释器选项中已见 c（-c/簇内 c/+c）→ heredoc 被消耗为命令串
+  let sawOwnC = false;   // 包装词自身 -c/--command/--session-command 已给命令串（C 类）→ heredoc 不当独立命令
+  let sudoUserArg = null; // sudo -u/--user 的取值（用于与 probe10 s31「用户名为 bash 且无命令」既有钉对齐）
+  let danglingValue = false; // 包装词末尾带值旗标缺值（如 sudo -u <<EOF）：包装词自身报错不执行，不启用 B 类
   let sawFlag = false;   // 解释器后已见旗标词（影响单独 - 的语义）
   const splitBudget = { left: 32 }; // env -S 展开预算上限，防畸形输入自引用死循环
   let k = 0;
@@ -304,6 +321,10 @@ function ownerIsInterpreter(ownerLine) {
     if (!optionsEnded && /^['"]?[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) { k++; continue; }
     if (wrapper !== null && !optionsEnded && raw.length > 1 && raw[0] === '-') {
       const spec = WRAPPER_FLAG_TABLE[wrapper];
+      if (OWN_C_WRAPPERS.has(wrapper)) {
+        if (raw[1] === '-') { if (OWN_C_LONG.has(raw.split('=')[0])) sawOwnC = true; }
+        else if (raw.slice(1).includes('c')) sawOwnC = true;
+      }
       if (wrapper === 'su' && raw[1] !== '-' && raw.includes('s')) {
         const sIdx = raw.indexOf('s');
         const attached = raw.slice(sIdx + 1);
@@ -314,6 +335,8 @@ function ownerIsInterpreter(ownerLine) {
         const eq = raw.indexOf('=');
         const name = eq > 0 ? raw.slice(0, eq) : raw;
         if (spec.noExecLong.has(name)) return false;
+        if (wrapper === 'runuser' && name === '--user') positionalLeft = 0;
+        if (wrapper === 'sudo' && name === '--user') sudoUserArg = eq > 0 ? unquoteArgText(raw.slice(eq + 1)) : unquoteArgText(tokens[k + 1] || '');
         if (wrapper === 'su' && name === '--shell') {
           const val = eq > 0 ? unquoteArgText(raw.slice(eq + 1)) : unquoteArgText(tokens[k + 1] || '');
           return HEREDOC_READERS.has(String(val).split('/').pop());
@@ -326,16 +349,27 @@ function ownerIsInterpreter(ownerLine) {
           continue;
         }
         const longVal = spec.valueLong.has(name) || (wrapper === 'time' && wrapperIsPath && TIME_PATH_LONG_VAL.has(name));
+        if (longVal && eq === -1 && k + 1 >= tokens.length) danglingValue = true;
         k += (longVal && eq === -1) ? 2 : 1;
         continue;
       }
       const extraShort = wrapper === 'time' && wrapperIsPath ? TIME_PATH_SHORT_VAL : EMPTY_SET;
+      if (wrapper === 'runuser' && raw.slice(1).includes('u')) positionalLeft = 0;
+      if (wrapper === 'sudo') {
+        for (let q = 1; q < raw.length; q++) {
+          if (spec.valueShort.has(raw[q])) {
+            if (raw[q] === 'u') sudoUserArg = unquoteArgText(raw.slice(q + 1) || tokens[k + 1] || '');
+            break;
+          }
+        }
+      }
       const step = stepWrapperShortFlags(spec, wrapper, tokens, k, splitBudget, extraShort);
+      if (step.advance === 2 && k + 1 >= tokens.length) danglingValue = true;
       if (step.queryOnly) return false;
       k += step.advance;
       continue;
     }
-    if (wrapper !== null && !optionsEnded && raw === '-' && (wrapper === 'env' || wrapper === 'su')) { k++; continue; }
+    if (wrapper !== null && !optionsEnded && raw === '-' && (wrapper === 'env' || wrapper === 'su' || wrapper === 'runuser')) { k++; continue; }
     const w = stripTokenQuotes(raw);
     if (HEREDOC_RESERVED.has(w)) { k++; continue; }                             // SPEC-026 保留字/取反前缀（if/then/do/! 等）
     const wBase = w.split('/').pop();                                           // 包装词与解释器都按 basename（路径形式）
@@ -381,6 +415,11 @@ function ownerIsInterpreter(ownerLine) {
       return true;                                                             // 无截流词：解释器读 stdin（heredoc body）
     }
     return false;
+  }
+  if (B_STDIN_WRAPPERS.has(wrapper) && !sawOwnC && !danglingValue) {
+    if (wrapper === 'chroot' && positionalLeft > 0) return false;               // chroot 需 <新根目录> 位置参数已给出
+    if (wrapper === 'sudo' && sudoUserArg !== null && HEREDOC_READERS.has(String(sudoUserArg).split('/').pop())) return false; // 用户名为解释器名的歧义形态保留既有钉
+    return true;                                                                // B 类：不带命令自己起 shell 读 stdin（heredoc 正文执行）
   }
   return false;
 }
@@ -786,6 +825,59 @@ function findShellDashCArg(tokens, startIdx) {
   return '';
 }
 
+// 目标22 C 类：提取 su/runuser/flock 自身 -c/--command/--session-command 的命令串参数
+function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
+  const spec = WRAPPER_FLAG_TABLE[wrapperName];
+  const out = [];
+  if (!spec) return out;
+  let positionalLeft = spec.positional || 0;
+  for (let j = startIdx + 1; j < tokens.length; ) {
+    const t = tokens[j];
+    if (t === '--') break;
+    if (t === '-') { j += 1; continue; }
+    if (!t.startsWith('-')) {
+      if (positionalLeft > 0) { positionalLeft--; j += 1; continue; }
+      break;                                                                   // 包装词后的命令词：其后的 -c 不再属包装词
+    }
+    if (t.startsWith('--')) {
+      const eq = t.indexOf('=');
+      const name = eq > 0 ? t.slice(0, eq) : t;
+      if (OWN_C_LONG.has(name)) {
+        if (eq > 0) { out.push(unquoteArgText(t.slice(eq + 1))); j += 1; }
+        else {
+          if (j + 1 < tokens.length) out.push(unquoteArgText(tokens[j + 1]));
+          j += 2;
+          // --session-command/--command 后仍紧跟非选项词时一并收集（如命令串位置与值位置交错写法）
+          while (j < tokens.length && !tokens[j].startsWith('-')) { out.push(unquoteArgText(tokens[j])); j += 1; }
+        }
+        return out;
+      }
+      if (wrapperName === 'runuser' && name === '--user') positionalLeft = 0;
+      j += (spec.valueLong.has(name) && eq === -1) ? 2 : 1;
+      continue;
+    }
+    let advance = 1;
+    let consumed = false;
+    for (let q = 1; q < t.length; q++) {
+      const ch = t[q];
+      if (ch === 'c') {
+        const attached = t.slice(q + 1);
+        if (attached) out.push(unquoteArgText(attached));
+        else if (j + 1 < tokens.length) out.push(unquoteArgText(tokens[j + 1]));
+        return out;
+      }
+      if (spec.valueShort.has(ch)) {
+        if (wrapperName === 'runuser' && ch === 'u') positionalLeft = 0;
+        advance = t.slice(q + 1) ? 1 : 2;
+        consumed = true;
+        break;
+      }
+    }
+    j += consumed ? advance : 1;
+  }
+  return out;
+}
+
 function extractDashCAndEval(segText, out) {
   const tokens = tokenize(String(segText || '').trim());
   for (let i = 0; i < tokens.length; i++) {
@@ -798,6 +890,14 @@ function extractDashCAndEval(segText, out) {
       if (dashCArg && dashCArg.length) {
         out.push(dashCArg);
         for (const inSub of collectSubstitutions(dashCArg).cmdSubs) out.push(producedScriptText(inSub));
+      }
+    }
+    if (OWN_C_WRAPPERS.has(base) && isCommandPosToken(tokens, i)) {
+      for (const ownCArg of findWrapperOwnCArgs(tokens, i, base)) {
+        if (ownCArg && ownCArg.length) {
+          out.push(ownCArg);
+          for (const inSub of collectSubstitutions(ownCArg).cmdSubs) out.push(producedScriptText(inSub));
+        }
       }
     }
     if (rawT === 'eval' && isCommandPosToken(tokens, i)) {
