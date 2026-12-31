@@ -263,6 +263,13 @@ git push origin master
 EOF
 echo done'
 
+# check_case <label> <command> <expected master:true|false> <expected force:true|false>
+check_case() {
+    local label="$1" cmd="$2" exp_m="$3" exp_f="$4"
+    eval_refspec master "$exp_m" "$label [master=$exp_m]" <<< "$cmd"
+    eval_refspec force "$exp_f" "$label [force=$exp_f]" <<< "$cmd"
+}
+
 separator "X. SPEC-027 改钉形态（原钉「范围外维持现状判假」，Owner 2026-12-31 23:15 答卡并入后改钉判真）"
 
 # 改钉理由：eval 参数、经管道交给解释器、cat heredoc 接管道给 bash、here-string
@@ -290,13 +297,6 @@ separator "D2. 第三次退回 D-2 及同类形态扫全（每条均验 master �
 
 M_PUSH='git push origin master'
 F_PUSH='git push -f origin feature'
-
-# check_case <label> <command> <expected master:true|false> <expected force:true|false>
-check_case() {
-    local label="$1" cmd="$2" exp_m="$3" exp_f="$4"
-    eval_refspec master "$exp_m" "$label [master=$exp_m]" <<< "$cmd"
-    eval_refspec force "$exp_f" "$label [force=$exp_f]" <<< "$cmd"
-}
 
 # 正例属主模板：同一属主形态分别喂直推主干与强推两种正文，双向钉死 kind 精确归因
 check_owner_positive() {
