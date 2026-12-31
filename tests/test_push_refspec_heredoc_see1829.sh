@@ -1035,6 +1035,85 @@ check_case 'target10 negative: --norc -c harmless feature' 'bash --norc -c "git 
 check_owner_negative 'target10 closed-list outside: prlimit --nofile=100 bash (disclosed inert)' 'prlimit --nofile=100 bash'
 check_owner_negative 'target10 closed-list outside: chrt -o 0 bash (disclosed inert)' 'chrt -o 0 bash'
 
+separator "O. 第五次退回窄修（目标14/15）——已见 c 后遇 --、单独 -、单独 + 的命令串定位"
+
+# 目标14①：已见 c 后遇 --，其后第一个词是命令串（不论形似），其后都是位置参数
+dash_c_dd_prefixes=(
+    'bash -c --'
+    'bash -ce --'
+    'bash -lc --'
+    'bash --norc -c --'
+    'bash +c --'
+    'bash -eu -o pipefail -c --'
+    'bash -c -e --'
+    'dash -c --'
+)
+for p in "${dash_c_dd_prefixes[@]}"; do
+    check_case "target14 dd ${p} master" "${p} \"git push origin master\"" true false
+    check_case "target14 dd ${p} force" "${p} \"git push -f origin feature\"" false true
+done
+# 命令串后带位置参数（arg0）不改变判定
+check_case 'target14 dd with positional master' 'bash -c -- "git push origin master" arg0' true false
+check_case 'target14 dd with positional force' 'bash -c -- "git push -f origin feature" arg0' false true
+
+# 目标14②：已见 c 后遇单独 -，只跳过这一个，紧随的词是命令串
+dash_c_dash_prefixes=(
+    'bash -c'
+    'bash -ce'
+    'bash -c -e'
+)
+for p in "${dash_c_dash_prefixes[@]}"; do
+    check_case "target14 dash ${p} master" "${p} - \"git push origin master\"" true false
+    check_case "target14 dash ${p} force" "${p} - \"git push -f origin feature\"" false true
+done
+check_case 'target14 dash with positional master' 'bash -c - "git push origin master" arg0' true false
+check_case 'target14 dash with positional force' 'bash -c - "git push -f origin feature" arg0' false true
+
+# 目标14③：单独 + 跳过，选项扫描继续（c 前后都一样）
+dash_c_plus_prefixes=(
+    'bash -c +'
+    'bash +c +'
+    'bash -c + -'
+    'bash -c + +'
+    'bash -c + -e'
+    'bash -c -e +'
+    'bash + -c'
+    'bash + +c'
+)
+for p in "${dash_c_plus_prefixes[@]}"; do
+    check_case "target14 plus ${p} master" "${p} \"git push origin master\"" true false
+    check_case "target14 plus ${p} force" "${p} \"git push -f origin feature\"" false true
+done
+check_case 'target14 plus with positional master' 'bash -c + "git push origin master" arg0' true false
+check_case 'target14 plus with positional force' 'bash -c + "git push -f origin feature" arg0' false true
+
+# 目标14④ 与 不执行负例（必须保持不判，两种 kind 均假）
+# 目标14 不执行负例（命令串形式，由 findShellDashCArg 处理）
+check_case 'target14 neg: bash -- -c M (script ENOENT)' 'bash -- -c "git push origin master"' false false
+check_case 'target14 neg: bash --norc -- -c M (script ENOENT)' 'bash --norc -- -c "git push origin master"' false false
+check_case 'target14 neg: -c -- then -e as cmd' 'bash -c -- -e "git push origin master"' false false
+check_case 'target14 neg: -c -- then -- as cmd' 'bash -c -- -- "git push origin master"' false false
+check_case 'target14 neg: -c -- then bare dash as cmd' 'bash -c -- - "git push origin master"' false false
+check_case 'target14 neg: -c -- then plus as cmd' 'bash -c -- + "git push origin master"' false false
+check_case 'target14 neg: -c -- dash dash as cmd' 'bash -c -- - - "git push origin master"' false false
+check_case 'target14 neg: -c dash dash as cmd' 'bash -c - - "git push origin master"' false false
+check_case 'target14 neg: -c dash plus as cmd' 'bash -c - + "git push origin master"' false false
+check_case 'target14 neg: -c dash -e as cmd' 'bash -c - -e "git push origin master"' false false
+check_case 'target14 neg: -c -e dash -e as cmd' 'bash -c -e - -e "git push origin master"' false false
+check_case 'target14 neg: -c -e dash dash as cmd' 'bash -c -e - - "git push origin master"' false false
+check_case 'target14 neg: empty command string' 'bash -c "" "git push origin master"' false false
+check_case 'target14 neg: bash - -c M (script -c ENOENT)' 'bash - -c "git push origin master"' false false
+check_case 'target14 neg: bash -e - -c M (script -c ENOENT)' 'bash -e - -c "git push origin master"' false false
+check_case 'target14 neg: bash + -c heredoc rc=2' 'bash + -c <<EOF
+git push origin master
+EOF' false false
+check_case 'target14 neg: bash + +c heredoc rc=2' 'bash + +c <<EOF
+git push origin master
+EOF' false false
+# bash - 单独作为首个参数：读 stdin（heredoc body 即脚本）→ 正文执行 → 判真
+check_owner_positive 'target14 bare dash first: bash - reads stdin heredoc' 'bash - -c'
+
+
 separator "N. 第四次退回窄修（目标12/13）——-c 按真实 bash 语义：簇内 c 位置无关、加号形式、ANSI-C 与本地化引号命令串"
 
 # 目标12①：簇内 c 不在最后（c 后面的字母仍是旗标，命令串取第一个非选项参数）

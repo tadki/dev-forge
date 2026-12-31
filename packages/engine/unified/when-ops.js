@@ -292,6 +292,8 @@ function ownerIsInterpreter(ownerLine) {
   let wrapperIsPath = false;
   let optionsEnded = false;
   let positionalLeft = 0; // 当前包装词的固定位置参数余量（timeout DURATION 等）
+  let sawC = false;      // 解释器选项中已见 c（-c/簇内 c/+c）→ heredoc 被消耗为命令串
+  let sawFlag = false;   // 解释器后已见旗标词（影响单独 - 的语义）
   const splitBudget = { left: 32 }; // env -S 展开预算上限，防畸形输入自引用死循环
   let k = 0;
   while (k < tokens.length) {
@@ -351,8 +353,34 @@ function ownerIsInterpreter(ownerLine) {
       k++;
       continue;
     }
-    if (wrapper === null && !optionsEnded && raw.startsWith('-')) { k++; continue; }
-    return HEREDOC_READERS.has(wBase);
+    if (wrapper === null && !optionsEnded && raw.startsWith('-') && raw.length > 1) {
+      sawFlag = true;                                                          // 解释器自身旗标（非包装词旗标）
+      if (!raw.startsWith('--')) {
+        for (let q = 1; q < raw.length; q++) {
+          if (raw[q] === 'c') { sawC = true; break; }
+        }
+      }
+      k++;
+      continue;
+    }
+    if (HEREDOC_READERS.has(wBase)) {
+      // base ∈ 解释器集合：扫余下词确定 heredoc 是否被执行
+      if (sawC) return false;                                                  // -c 已消耗 heredoc 为命令串
+      let endedPost = false;
+      let sawFlagPost = false;
+      for (let m = k + 1; m < tokens.length; m++) {
+        if (endedPost) return false;                                           // -- 后首词是脚本文件名
+        if (tokens[m] === '--') { endedPost = true; continue; }
+        if (tokens[m] === '-') return !sawFlagPost;                            // 首位选项位：读 stdin → true；非首位：被消费 → false
+        if (tokens[m] === '+') continue;                                        // 单独 +：跳过，继续扫
+        if (tokens[m].length >= 2 && (tokens[m][0] === '-' || tokens[m][0] === '+') &&
+            tokens[m][1] !== '-' && tokens[m][1] !== '+' &&
+            tokens[m].slice(1).indexOf('c') >= 0) return false;                 // 短簇含 c：heredoc 为命令串参数
+        sawFlagPost = true;
+      }
+      return true;                                                             // 无截流词：解释器读 stdin（heredoc body）
+    }
+    return false;
   }
   return false;
 }
@@ -725,11 +753,20 @@ function findShellDashCArg(tokens, startIdx) {
   let sawC = false;
   for (let j = startIdx + 1; j < tokens.length; ) {
     const t = tokens[j];
-    if (t === '--') return '';
-    if (!t.startsWith('-') && !t.startsWith('+')) {
-      return sawC ? unquoteArgText(t) : '';
+    if (t === '--') {
+      // 已见 c：-- 之后第一个词是命令串（不论形似），其后都是位置参数；
+      // 未见 c：-- 之后都是位置参数（-c 是脚本文件名），无命令串。
+      return sawC && j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '';
     }
-    if (t === '-' || t === '+') break;
+    if (t === '-') {
+      // 已见 c：单独 - 只跳过这一个，紧随的词是命令串（不论形似）；
+      // 未见 c：其后都是位置参数（-c 是脚本文件名），无命令串。
+      return sawC && j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '';
+    }
+    if (t === '+') { j += 1; continue; }                                       // 单独 +：跳过，选项扫描继续
+    if (!t.startsWith('-') && !t.startsWith('+')) {
+      return sawC ? unquoteArgText(t) : '';                                    // 首个非选项词
+    }
     if (t.startsWith('--')) {
       if (t === '--init-file' || t === '--rcfile') j += 2;
       else j += 1;
