@@ -146,18 +146,102 @@ const HEREDOC_READERS = new Set(['bash', 'sh', 'eval', 'source', '.']);
 // 包装词（SEE-1829 第二次退回 G3）：sudo / env / command / exec 等前缀之后接
 // 解释器（含路径形式）时正文仍按命令判定；`等`字口径顺带覆盖 nohup。
 const HEREDOC_WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup']);
+// 包装词旗标取值口径（依 sudo --help / env --help / bash help exec,command）：
+//   value* = 带必选参数值的旗标，须连同值一起跳过；noExec* = 仅查询/校验/列权限/编辑
+//   而不执行命令的旗标。未列旗标按无值跳过、不吞下一词——宁可多判真，避免把解释器名误吞。
+const WRAPPER_FLAG_TABLE = {
+  sudo: {
+    valueLong: new Set(['--close-from', '--chdir', '--group', '--host', '--prompt', '--chroot', '--role', '--type', '--command-timeout', '--other-user', '--user']),
+    valueShort: new Set(['C', 'D', 'g', 'h', 'p', 'R', 'r', 't', 'T', 'U', 'u']),
+    noExecLong: new Set(['--help', '--list', '--validate', '--edit', '--version', '--remove-timestamp']),
+    noExecShort: new Set(['l', 'v', 'e', 'K', 'V']),
+  },
+  env: {
+    valueLong: new Set(['--unset', '--chdir']),
+    valueShort: new Set(['u', 'C']),
+    noExecLong: new Set(['--help', '--version']),
+    noExecShort: new Set(),
+  },
+  exec: {
+    valueLong: new Set(), valueShort: new Set(['a']), noExecLong: new Set(), noExecShort: new Set(),
+  },
+  command: {
+    valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(), noExecShort: new Set(['v', 'V']),
+  },
+  nohup: {
+    valueLong: new Set(), valueShort: new Set(), noExecLong: new Set(['--help', '--version']), noExecShort: new Set(),
+  },
+};
+
+function unquoteArgText(t) {
+  const s = String(t || '');
+  if (s.length >= 2 && s[0] === "'" && s.endsWith("'")) return s.slice(1, -1);
+  if (s.length >= 2 && s[0] === '"' && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
+  return s;
+}
+
+function stepWrapperShortFlags(spec, wrapper, tokens, k, splitBudget) {
+  const raw = tokens[k];
+  for (let c = 1; c < raw.length; c++) {
+    const ch = raw[c];
+    if (spec.noExecShort.has(ch)) return { advance: 0, queryOnly: true };
+    if (wrapper === 'env' && ch === 'S') {
+      const attached = raw.slice(c + 1);
+      if (splitBudget.left <= 0) return { advance: attached ? 1 : 2, queryOnly: false };
+      splitBudget.left--;
+      // env -S：GNU env 把参数值分词后塞回本包装词参数流（可含 VAR=VAL、旗标乃至命令名）
+      const val = attached || tokens[k + 1];
+      const words = val === undefined ? [] : tokenize(unquoteArgText(val));
+      tokens.splice(k, attached ? 1 : 2, ...words);
+      return { advance: 0, queryOnly: false };
+    }
+    if (spec.valueShort.has(ch)) {
+      return { advance: raw.slice(c + 1) ? 1 : 2, queryOnly: false };
+    }
+  }
+  return { advance: 1, queryOnly: false };
+}
 
 function ownerIsInterpreter(ownerLine) {
-  const pieces = String(ownerLine || '').split(/(?:\|\|?|&&|;)/);
-  const last = pieces[pieces.length - 1] || '';
-  const tokens = tokenize(last);
+  // 用引号/注释感知的分段器取最后一条简单命令，避免 -S "a;b" 之类引号内分隔符切断属主
+  const segs = splitShellCommandsTyped(String(ownerLine || ''));
+  const tokens = tokenize(segs.length ? segs[segs.length - 1].text : '');
+  let wrapper = null;
+  let optionsEnded = false;
+  const splitBudget = { left: 32 }; // env -S 展开预算上限，防畸形输入自引用死循环
   let k = 0;
   while (k < tokens.length) {
-    const t = tokens[k];
-    if (t.startsWith('-')) { k++; continue; }                                   // 旗标（-i 等）
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { k++; continue; }                  // env 的 VAR=VAL
-    if (HEREDOC_WRAPPERS.has(t)) { k++; continue; }                             // 包装词
-    const base = t.split('/').pop();                                            // 路径形式取基名
+    const raw = tokens[k];
+    if (/^\d*(?:>>?|<|&>|>&)$/.test(raw)) { k += 2; continue; }                 // 独立重定向符连同目标词跳过（重定向不占 argv）
+    if (/^\d*(?:>>?|<|&>|>&)\S+/.test(raw)) { k++; continue; }                  // 附着目标的重定向（如 2>/dev/null）
+    if (wrapper !== null && !optionsEnded && raw === '--') { optionsEnded = true; k++; continue; }
+    if (!optionsEnded && /^['"]?[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) { k++; continue; }
+    if (wrapper !== null && !optionsEnded && raw.length > 1 && raw[0] === '-') {
+      const spec = WRAPPER_FLAG_TABLE[wrapper];
+      if (raw[1] === '-') {
+        const eq = raw.indexOf('=');
+        const name = eq > 0 ? raw.slice(0, eq) : raw;
+        if (spec.noExecLong.has(name)) return false;
+        if (wrapper === 'env' && name === '--split-string' && splitBudget.left > 0) {
+          splitBudget.left--;
+          const val = eq > 0 ? raw.slice(eq + 1) : tokens[k + 1];
+          const words = val === undefined ? [] : tokenize(unquoteArgText(val));
+          tokens.splice(k, eq > 0 ? 1 : 2, ...words);
+          continue;
+        }
+        k += (spec.valueLong.has(name) && eq === -1) ? 2 : 1;
+        continue;
+      }
+      const step = stepWrapperShortFlags(spec, wrapper, tokens, k, splitBudget);
+      if (step.queryOnly) return false;
+      k += step.advance;
+      continue;
+    }
+    if (wrapper === 'env' && !optionsEnded && raw === '-') { k++; continue; }   // env 裸 `-` 等价 -i
+    const w = stripTokenQuotes(raw);
+    if (HEREDOC_WRAPPERS.has(w)) { wrapper = w; optionsEnded = false; k++; continue; }
+    if (wrapper === null && !optionsEnded && raw.startsWith('-')) { k++; continue; }
+    const base = w.split('/').pop();                                            // 解释器认基名（含路径）；包装词只认裸名（D-009 不扩）
     return HEREDOC_READERS.has(base);
   }
   return false;
@@ -237,17 +321,37 @@ function extractHeredocs(rawCmd) {
       const hasDash = s[j] === '-';
       let d = hasDash ? j + 1 : j;
       while (s[d] === ' ' || s[d] === '\t') d++;
+      // 定界符词按 shell 词法扫描：空白与 ;|&()<> 仅在引号外终止定界符（引号内空格/元字符
+      // 属于定界符本身，如 <<"EOF END"）；反斜杠在引号外转义任意下一字符（含空格）、
+      // 在双引号内仅转义 $ ` " \ 换行；只做引号去除、不做参数展开（与 shell 定界符一致）。
       let delim = '';
       let q = '';
-      let delimQuoted = false;
-      while (d < s.length && !/[\s\n;|&()<>]/.test(s[d])) {
+      while (d < s.length) {
         const c = s[d];
-        // 反斜杠转义的定界符（<<\EOF ≡ <<EOF，shell 语义：等同引号定界符）
-        if (c === '\\' && !q && delim === '') { q = '\\'; delimQuoted = true; d++; continue; }
-        if ((c === "'" || c === '"') && !q) { q = c; delimQuoted = true; d++; continue; }
-        if (q && c === q) { q = ''; d++; continue; }
-        delim += c;
-        d++;
+        if (q === "'") {
+          if (c === "'") { q = ''; d++; continue; }
+          delim += c; d++; continue;
+        }
+        if (q === '"') {
+          if (c === '"') { q = ''; d++; continue; }
+          if (c === '\\' && d + 1 < s.length && /["\\$`\n]/.test(s[d + 1])) {
+            if (s[d + 1] !== '\n') delim += s[d + 1];
+            d += 2; continue;
+          }
+          delim += c; d++; continue;
+        }
+        if (/[\s;|&()<>]/.test(c)) break;
+        if (c === '\\') {
+          if (d + 1 < s.length) {
+            if (s[d + 1] !== '\n') delim += s[d + 1];
+            d += 2;
+          } else {
+            d++;
+          }
+          continue;
+        }
+        if (c === "'" || c === '"') { q = c; d++; continue; }
+        delim += c; d++;
       }
       if (!delim) { out[i] = ' '; out[i + 1] = ' '; i += 2; continue; }
       let lineEnd = s.indexOf('\n', d);

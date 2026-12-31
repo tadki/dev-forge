@@ -282,6 +282,232 @@ X'
 # X4: here-string 维持现状
 expect_false master "X4 here-string stays inert" 'bash <<< "git push origin master"'
 
+separator "D2. 第三次退回 D-2 及同类形态扫全（每条均验 master 与 force 两种 kind）"
+
+M_PUSH='git push origin master'
+F_PUSH='git push -f origin feature'
+
+# check_case <label> <command> <expected master:true|false> <expected force:true|false>
+check_case() {
+    local label="$1" cmd="$2" exp_m="$3" exp_f="$4"
+    eval_refspec master "$exp_m" "$label [master=$exp_m]" <<< "$cmd"
+    eval_refspec force "$exp_f" "$label [force=$exp_f]" <<< "$cmd"
+}
+
+# 正例属主模板：同一属主形态分别喂直推主干与强推两种正文，双向钉死 kind 精确归因
+check_owner_positive() {
+    local label="$1" prefix="$2" op="${3:-<<EOF}" term="${4:-EOF}"
+    check_case "$label (M body)" "$prefix $op
+$M_PUSH
+$term" true false
+    check_case "$label (F body)" "$prefix $op
+$F_PUSH
+$term" false true
+}
+
+# 负例属主模板：正文同时含直推主干与强推，两种 kind 均须判假
+check_owner_negative() {
+    local label="$1" prefix="$2" op="${3:-<<EOF}" term="${4:-EOF}"
+    check_case "$label (both push lines inert)" "$prefix $op
+$M_PUSH
+$F_PUSH
+$term" false false
+}
+
+# --- D2-A1 点名最小复现与同类：包装词带值旗标（分离值 / = 附着值 / 短旗标附着值 / 短簇） ---
+check_owner_positive "D2a sudo -u jerry bash" 'sudo -u jerry bash'
+check_owner_positive "D2b env -u HOME bash" 'env -u HOME bash'
+check_owner_positive "D2-rel env -S quoted assignment bash" 'env -S "X=1" bash'
+
+sudo_pos_prefixes=(
+    'sudo --user jerry bash'
+    'sudo --user=jerry bash'
+    'sudo -ujerry bash'
+    'sudo -iu jerry bash'
+    'sudo -iujerry bash'
+    'sudo -g dev -D /tmp -C 5 -p "Prompt: " -R / -r role -t type -T 30 -u jerry bash -s'
+    'sudo -U other -u jerry --chdir=/tmp --close-from=3 --group=dev --chroot=/ --role=r --type=t --command-timeout=5 bash'
+    'sudo -- bash'
+    'sudo -u env bash'
+    'sudo FOO=bar -u jerry /bin/bash'
+    'sudo -u jerry 2>/dev/null bash'
+)
+for p in "${sudo_pos_prefixes[@]}"; do
+    check_owner_positive "sudo value-flag form: $p" "$p"
+done
+
+env_pos_prefixes=(
+    'env --unset HOME bash'
+    'env --unset=HOME bash'
+    'env -uHOME bash'
+    'env -iu HOME bash'
+    'env -iuHOME bash'
+    'env -C /tmp -u HOME bash'
+    'env --chdir=/tmp --unset=HOME bash'
+    'env -S "FOO=1 BAR=2" -u HOME bash -s'
+    'env -S "bash -s"'
+    'env --split-string="FOO=1 bash"'
+    'env -S "X=a;b" bash'
+    'env - bash'
+    "env -S '-u HOME' bash"
+    'env FOO="a b" -u HOME bash'
+)
+for p in "${env_pos_prefixes[@]}"; do
+    check_owner_positive "env value-flag form: $p" "$p"
+done
+
+exec_cmd_pos_prefixes=(
+    'exec -a custom0 bash'
+    'exec -acustom0 bash'
+    'exec -cl bash'
+    'exec -a bash bash'
+    'command -p bash'
+    'nohup bash -s'
+    'sudo -u jerry env -u HOME command -p exec -a argv0 nohup bash -s'
+    'sudo -- env -u HOME bash'
+    "'bash'"
+    'sudo -u jerry "bash"'
+    'env -u HOME eval'
+    'env -u HOME source'
+    'sudo -u jerry /bin/sh -s'
+)
+for p in "${exec_cmd_pos_prefixes[@]}"; do
+    check_owner_positive "exec/command/chain form: $p" "$p"
+done
+
+# --- D2-A2 负例：被消费的值不是命令名、仅查询不执行、D-009 范围外不扩集合 ---
+sudo_neg_prefixes=(
+    'sudo -u bash'
+    'sudo --user bash'
+)
+for p in "${sudo_neg_prefixes[@]}"; do
+    check_owner_negative "sudo flag value is not command: $p" "$p"
+done
+check_owner_negative "env -u consumes bash as unset var name (no command runs)" 'env -u bash'
+check_owner_negative "exec -a consumes bash as argv0, real command is cat" 'exec -a bash cat'
+check_owner_negative "sudo -l lists privileges, does not run command" 'sudo -l bash'
+check_owner_negative "sudo -v validates timestamp, runs no command" 'sudo -v'
+check_owner_negative "sudo -e edits file, does not execute it" 'sudo -e bash'
+check_owner_negative "command -v queries path, does not run command" 'command -v bash'
+check_owner_negative "command -V queries verbose, does not run command" 'command -V bash'
+check_owner_negative "env -S expansion command is echo, bash is its arg" 'env -S "echo hi" bash'
+check_owner_negative "env with assignments and redirect only runs no command" 'env FOO=1 > env.txt'
+
+d009_out_of_scope_prefixes=(
+    '/usr/bin/env bash'
+    '/usr/bin/sudo bash'
+    'time bash'
+    'timeout 10 bash'
+    'dash'
+    'zsh'
+)
+for p in "${d009_out_of_scope_prefixes[@]}"; do
+    check_owner_negative "D-009 out-of-scope stays inert: $p" "$p"
+done
+
+# --- D2-B1 定界符含空格与各类引号/转义写法：真实结束行之后判真、之前内容仍不判 ---
+check_delim_form() {
+    local label="$1" owner_op="$2" real_end="$3" fake_end="$4"
+    check_case "$label after real end (M)" "$owner_op
+body
+$real_end
+$M_PUSH" true false
+    check_case "$label after real end (F)" "$owner_op
+body
+$real_end
+$F_PUSH" false true
+    check_case "$label before real end stays body (inert for cat)" "$owner_op
+$fake_end
+  $real_end
+$M_PUSH
+$F_PUSH
+$real_end
+echo done" false false
+}
+
+check_delim_form 'D2c cat <<"EOF END"' 'cat > f <<"EOF END"' 'EOF END' 'EOF'
+check_delim_form "D2d cat <<'EOF END'" "cat > f <<'EOF END'" 'EOF END' 'EOF'
+check_delim_form 'rel cat <<- "EOF END"' 'cat > f <<- "EOF END"' $'\tEOF END' 'EOF'
+check_delim_form "<<- single-quoted space" "cat > f <<- 'EOF END'" $'\tEOF END' 'EOF'
+check_delim_form '<< space before dquote space' 'cat > f << "EOF END"' 'EOF END' 'EOF'
+check_delim_form 'dquote delim with ; and space' 'cat > f <<"EOF; END"' 'EOF; END' 'EOF'
+check_delim_form 'squote delim with | and space' "cat > f <<'EOF | END'" 'EOF | END' 'EOF'
+check_delim_form 'squote delim with & and parens' "cat > f <<'EOF & (END)'" 'EOF & (END)' 'EOF'
+check_delim_form 'backslash-escaped space unquoted' 'cat > f <<EOF\ END' 'EOF END' 'EOF'
+check_delim_form 'multiple mid-word backslash escapes' 'cat > f <<E\O\F\ E\N\D' 'EOF END' 'EOF'
+check_delim_form 'mixed unquoted+dquote' 'cat > f <<E"OF END"' 'EOF END' 'EOF'
+check_delim_form 'mixed dquote+unquoted' 'cat > f <<"EOF "END' 'EOF END' 'EOF'
+check_delim_form "squote inside dquote with space" "cat > f <<\"EOF 'END\"" "EOF 'END" 'EOF'
+check_delim_form 'dquote inside squote with space' "cat > f <<'EOF \"END'" 'EOF "END' 'EOF'
+check_delim_form 'escaped dquote inside dquote' 'cat > f <<"E\"OF END"' 'E"OF END' 'EOF'
+
+# --- D2-B2 组合与上下文一致性（引号/注释/heredoc 正文/算术展开/多 heredoc） ---
+check_case "D2 combo sudo -u + space delim interpreter body (M)" "sudo -u jerry bash <<\"EOF END\"
+$M_PUSH
+EOF END" true false
+check_case "D2 combo env -S + space delim interpreter body (F)" "env -S \"X=1\" bash <<'EOF END'
+$F_PUSH
+EOF END" false true
+
+# 解释器属主遇到与定界符前缀同形的假行：假行之后的正文仍交给解释器执行 → 判真
+check_case "interpreter body continues past look-alike EOF line" "bash <<\"EOF END\"
+EOF
+$M_PUSH
+EOF END" true false
+
+check_case "two space-delimited heredocs, bodies inert and tail M judged" "cat > a <<\"A B\"
+$M_PUSH
+A B
+cat >> b <<'C D'
+$F_PUSH
+C D
+$M_PUSH" true false
+check_case "two space-delimited heredocs, bodies inert and tail F judged" "cat > a <<\"A B\"
+$M_PUSH
+A B
+cat >> b <<'C D'
+$F_PUSH
+C D
+$F_PUSH" false true
+
+check_case "quoted << with flags text not heredoc, push after judged" 'echo "-u jerry <<\"EOF END\""; git push origin master' true false
+check_case "comment with sudo -u and << space delim not heredoc" 'echo ok # sudo -u jerry bash <<"EOF END"
+git push origin master' true false
+check_case "heredoc body containing sudo -u wrapper heredoc syntax stays inert" "cat > doc.sh <<'OUTER END'
+sudo -u jerry bash <<EOF
+$M_PUSH
+EOF
+OUTER END
+echo done" false false
+check_case "heredoc body containing inner space-delimited syntax stays inert" "cat > doc.sh <<'OUTER'
+cat <<\"EOF END\"
+$M_PUSH
+EOF END
+OUTER
+$M_PUSH" true false
+check_case "arithmetic shift plus comment quote then space-delim heredoc" 'echo $((1<<2)) # note " quote
+cat <<"EOF END"
+git push origin master
+EOF END
+git push -f origin feature' false true
+
+# --- D2-C 二轮对抗补全（转义元字符/多段混合引号/连续空格/非 ASCII 定界符、缺值旗标） ---
+check_delim_form 'escaped pipe unquoted <<EOF\|x' 'cat > f <<EOF\|x' 'EOF|x' 'EOF'
+check_delim_form 'escaped dollar unquoted <<\$EOF' 'cat > f <<\$EOF' '$EOF' '$'
+check_delim_form 'triple mixed quote delimiter' 'cat > f <<A"B C"'"'"'D E'"'"'F' 'AB CD EF' 'AB'
+check_delim_form 'tab after operator before quoted space' $'cat > f <<\t"EOF TAB"' 'EOF TAB' 'EOF'
+check_delim_form 'non-ASCII delimiter with space' 'cat > f <<"文档 结束"' '文档 结束' '文档'
+check_delim_form 'double space inside delimiter' 'cat > f <<"EOF  END"' 'EOF  END' 'EOF END'
+
+check_owner_positive 'exec -la foo bash (cluster -l then value -a)' 'exec -la foo bash'
+check_owner_positive 'exec -lafoo bash (attached value in cluster)' 'exec -lafoo bash'
+check_owner_positive 'redirect before wrapper 2>/dev/null sudo -u jerry bash' '2>/dev/null sudo -u jerry bash'
+check_owner_positive 'redirect before wrapper < input.txt sudo -u jerry bash' '< input.txt sudo -u jerry bash'
+check_owner_positive 'sudo -C3 -D/tmp bash' 'sudo -C3 -D/tmp bash'
+
+check_owner_negative 'sudo -u with missing value before <<EOF' 'sudo -u'
+check_owner_negative 'env -S with missing value before <<EOF' 'env -S'
+
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -eq 0 ]; then
