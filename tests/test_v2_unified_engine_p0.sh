@@ -39,6 +39,9 @@ trap cleanup_fixtures EXIT
 # stdin 走文件重定向而非管道：管道写者是独立进程，外部高负载下被饿死会触发
 # 入口层 `read -r -t 3` 的 3 秒读超时（200KB 大 payload 瞬态截断 → 透传假红，
 # SEE-1381 §SPEC-012 负载归因）；文件已在页缓存，读入与写者调度解耦。
+# MULTICA_TASK_ENV_FILE 显式置空（SEE-1829 阶段⑥ 等价适配，断言零改动）：
+# 入口新增读该文件的兜底后，本套件「窗口 env 缺失」用例（13b 等）必须中和
+# 调用环境里真实存在的 env 文件，否则无上下文前提在开发机上不再成立。
 feed_stdin() {
     printf '%s' "$1" > "$FIXTURE/stdin.json"
 }
@@ -61,6 +64,7 @@ run_entry() {
         CLAUDE_CODE_SESSION_ID="${V2_SESSION:-}" \
         PROJECT_ROOT="${V2_PWD:-$REPO_ROOT}" \
         UNIFIED_ENGINE_JS="${V2_ENGINE:-}" \
+        MULTICA_TASK_ENV_FILE="${V2_TASK_ENV_FILE:-}" \
         bash "$ENTRY" < "$FIXTURE/stdin.json" 2>/dev/null)
     HOOK_EXIT=$?
     V2_AGENT=""; V2_TASK_ID=""; V2_SCOPE_ID=""; V2_SESSION=""; V2_PWD=""; V2_ENGINE=""
@@ -80,6 +84,7 @@ run_entry_keep() {
         CLAUDE_CODE_SESSION_ID="${V2_SESSION:-}" \
         PROJECT_ROOT="${V2_PWD:-$REPO_ROOT}" \
         UNIFIED_ENGINE_JS="${V2_ENGINE:-}" \
+        MULTICA_TASK_ENV_FILE="${V2_TASK_ENV_FILE:-}" \
         bash "$ENTRY" < "$FIXTURE/stdin.json" 2>/dev/null)
     HOOK_EXIT=$?
     V2_AGENT=""; V2_TASK_ID=""; V2_SCOPE_ID=""; V2_SESSION=""; V2_PWD=""; V2_ENGINE=""
