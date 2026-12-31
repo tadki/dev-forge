@@ -116,6 +116,20 @@ check_both_false "A5 next command flag -f not attributed to push [force]" "$C5"
 C6='echo "done"; git push origin "HEAD:refs/heads/shared/SEE-1829"'
 check_both_false "A6 double-quoted preceding segment does not glue push segment" "$C6"
 
+separator "C. D-1 回归——push 引号参数里的转义引号与 # 不是注释（QA 6ebff78 HIGH 复现）"
+
+# C1: push-option 引号值内含转义引号与 # —— 尾部 refspec 不得被注释截断（真实 master push 判真）
+check_master_true "C1 quoted option with escaped quote and #, real master push" 'git push -o "a\" # b" origin master'
+eval_refspec force false "C1b same command is not a force push [force=false]" <<< 'git push -o "a\" # b" origin master'
+
+# C2: 同形引号参数 + -f 强推非保护分支（force 判真，master 判假）
+check_force_true "C2 quoted option with escaped quote and #, force push" 'git push -o "a\" # b" -f origin feature'
+eval_refspec master false "C2b same command is not a master push [master=false]" <<< 'git push -o "a\" # b" -f origin feature'
+
+# C3: --push-option= 值内含转义引号与 #，直推 HEAD:refs/heads/main 判真
+check_master_true "C3 --push-option= quoted value, push to refs/heads/main" 'git push --push-option="x\" # y" origin HEAD:refs/heads/main'
+eval_refspec force false "C3b same command is not a force push [force=false]" <<< 'git push --push-option="x\" # y" origin HEAD:refs/heads/main'
+
 separator "B. true-positive semantics preserved (SEE-1516 / SEE-1530)"
 
 # B1: 直推 master/main 首、中、尾段（含双引号前置）

@@ -28,8 +28,11 @@ function tokenize(str) {
   // `main)`、`{git`）git 词与 refspec 不再并入单 token 而漏检。引号串原样保留
   // （引号感知：内部结构字符/命令文本不参与解析）。空 token（如独立 `(`）丢弃，
   // 防止 parseCommand 把空串误当 base。
+  // SEE-1829 §SPEC-024 D-1：双引号串支持 `\"` 转义（`(?:\\.|[^"\\])*`）——
+  // 旧式 `"[^"]*"` 在 `"a\" # b"` 处提前闭串，把 `# b` 漏成裸 `#` token，被
+  // 误当注释起点截掉后面的真实 refspec。
   const out = [];
-  for (let t of (String(str).match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [])) {
+  for (let t of (String(str).match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) || [])) {
     if (!/^['"]/.test(t)) t = t.replace(/^[({]+/, '').replace(/[)};]+$/, '');
     if (t) out.push(t);
   }
@@ -135,6 +138,106 @@ function splitShellCommands(str) {
   return splitShellCommandsTyped(str).map(s => s.text);
 }
 
+// 解释器属主判定（SEE-1829 §SPEC-025）：heredoc 属主命令行的最后一条简单命令
+// 的 base ∈ {bash, sh, eval, source, .}（可带 -s 等旗标）→ 正文按命令判定；
+// 其余（cat 写文件、写 PR 正文等）正文不判。经管道交给 bash（属主为 cat）与
+// eval "$(cat <<X)" 间接形态不在判定面（Owner 裁决维持现状）。
+const HEREDOC_READERS = new Set(['bash', 'sh', 'eval', 'source', '.']);
+
+function ownerIsInterpreter(ownerLine) {
+  const pieces = String(ownerLine || '').split(/(?:\|\|?|&&|;)/);
+  const last = pieces[pieces.length - 1] || '';
+  const tokens = tokenize(last);
+  let base = '';
+  for (const t of tokens) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) continue;
+    if (SHELL_OPERATORS.has(t)) continue;
+    if (t.startsWith('-')) continue;
+    base = t;
+    break;
+  }
+  return HEREDOC_READERS.has(base);
+}
+
+// heredoc 感知预扫描（SEE-1829 §SPEC-025）：
+//   - 按 shell 语义定位每个 heredoc（<< / <<-，定界符可带引号；整行等于定界符
+//     结束；<<- 忽略行首制表符；未闭合 = 到命令末尾；一条命令多个 heredoc 逐个处理；
+//     ≥3 个连续 `<` 为 here-string，维持不判）；
+//   - 正文区域在返回文本中以空格占位（保留换行分段结构）——正文不当命令；
+//   - 属主为解释器（bash/sh/eval/source/.）的正文文本作为代码组返回，参与判定。
+function extractHeredocs(rawCmd) {
+  const s = String(rawCmd || '');
+  const codeBodies = [];
+  const out = s.split('');
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inComment = false;
+  while (i < s.length) {
+    const ch = s[i];
+    if (inComment) { if (ch === '\n') { inComment = false; } i++; continue; }
+    if (ch === '\\' && !inSingle && i + 1 < s.length) { i += 2; continue; }
+    if (ch === '#' && !inSingle && !inDouble && (i === 0 || /[\s;|&({]/.test(s[i - 1]))) { inComment = true; i++; continue; }
+    if (ch === "'" && !inDouble) { inSingle = !inSingle; i++; continue; }
+    if (ch === '"' && !inSingle) { inDouble = !inDouble; i++; continue; }
+    if (!inSingle && !inDouble && ch === '<' && s[i + 1] === '<') {
+      let j = i;
+      while (s[j] === '<') j++;
+      if (j - i >= 3) {
+        // here-string（范围外）：吞掉运算符与后续一个词，正文无、不判
+        while (s[j] === ' ' || s[j] === '\t') j++;
+        while (j < s.length && !/[\s\n]/.test(s[j])) j++;
+        for (let k = i; k < j; k++) if (out[k] !== '\n') out[k] = ' ';
+        i = j;
+        continue;
+      }
+      const hasDash = s[j] === '-';
+      let d = hasDash ? j + 1 : j;
+      while (s[d] === ' ' || s[d] === '\t') d++;
+      let delim = '';
+      let q = '';
+      while (d < s.length && !/[\s\n;|&()<>]/.test(s[d])) {
+        const c = s[d];
+        if ((c === "'" || c === '"') && !q) { q = c; d++; continue; }
+        if (q && c === q) { q = ''; d++; continue; }
+        delim += c;
+        d++;
+      }
+      if (!delim) { out[i] = ' '; out[i + 1] = ' '; i += 2; continue; }
+      let lineEnd = s.indexOf('\n', d);
+      if (lineEnd === -1) lineEnd = s.length;
+      const bodyStart = lineEnd === s.length ? s.length : lineEnd + 1;
+      let p = bodyStart;
+      let bodyEnd = s.length;
+      let delimLineEnd = s.length;
+      while (p < s.length) {
+        let nl = s.indexOf('\n', p);
+        if (nl === -1) nl = s.length;
+        let line = s.slice(p, nl);
+        if (hasDash) line = line.replace(/^[ \t]+/, '');
+        if (line === delim) { bodyEnd = p; delimLineEnd = nl; break; }
+        if (nl >= s.length) { bodyEnd = s.length; delimLineEnd = s.length; break; }
+        p = nl + 1;
+      }
+      const lastNl = s.lastIndexOf('\n', i - 1);
+      const ownerLine = s.slice(lastNl === -1 ? 0 : lastNl + 1, i);
+      const isCode = ownerIsInterpreter(ownerLine);
+      // 清空区间：① `<<[-]定界符` 运算符本身；② 正文与定界符行。运算符行上
+      // 定界符之后的文本（重定向/管道等活命令）保留参与判定（SEE-815 S7 形态）。
+      for (let k = i; k < d; k++) if (out[k] !== '\n') out[k] = ' ';
+      for (let k = bodyStart; k < delimLineEnd; k++) if (out[k] !== '\n') out[k] = ' ';
+      if (isCode) {
+        const body = s.slice(bodyStart, bodyEnd);
+        if (body.trim()) codeBodies.push(body);
+      }
+      i = delimLineEnd < s.length ? delimLineEnd + 1 : s.length;
+      continue;
+    }
+    i++;
+  }
+  return { text: out.join(''), codeBodies };
+}
+
 function extractCommandsWithSeps(rawCmd) {
   const commands = [];
   if (!rawCmd) return commands;
@@ -145,13 +248,14 @@ function extractCommandsWithSeps(rawCmd) {
       commands.push({ text: segs[i].text, sep: i + 1 < segs.length ? segs[i].sep : ';' });
     }
   };
-  const pipeRe = /cat\s+<<-?\s*\S+\s*\|\s*(.+)/g;
-  let m;
-  while ((m = pipeRe.exec(rawCmd)) !== null) {
-    pushGroup(splitShellCommandsTyped(m[1]));
-  }
-  const stripped = rawCmd.replace(/(?:^|\s)<<-?\s*\S+[\s\S]*$/, '').trim();
+  // SEE-1829 §SPEC-025：heredoc 按 shell 语义解析——正文不当命令（写文件/写
+  // 正文正文不判），EOF 之后的内容照常参与判定，解释器属主（bash/sh/eval/
+  // source/.）正文按代码逐段判定；定界符/<<-/未闭合/多 heredoc 同 shell。
+  // 既有 `cat <<X` 接管道形态：管道段在属主行内自然参与；间接形态
+  // （eval "$(cat <<X)"、| bash、<<<）维持不判。
+  const { text: stripped, codeBodies } = extractHeredocs(rawCmd);
   const nestedRe = /(?:bash|sh)\s+(?:-[cC]\s+['"])([^'"]*)(?:['"])/g;
+  let m;
   while ((m = nestedRe.exec(stripped)) !== null) {
     // R-C（SEE-1530 复验 2）：bash -c/sh -c = 子进程边界——嵌套提取组以
     // nest-in/out 标记包裹，供消费方作用域隔离（组内链/组帧不出组）。
@@ -159,8 +263,13 @@ function extractCommandsWithSeps(rawCmd) {
     pushGroup(splitShellCommandsTyped(m[1]));
     commands.push({ nest: 'out' });
   }
-  if (stripped) {
+  if (stripped.trim()) {
     pushGroup(splitShellCommandsTyped(stripped));
+  }
+  for (const body of codeBodies) {
+    commands.push({ nest: 'in' });
+    pushGroup(splitShellCommandsTyped(body));
+    commands.push({ nest: 'out' });
   }
   return commands;
 }
