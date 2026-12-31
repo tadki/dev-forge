@@ -149,8 +149,7 @@ const HEREDOC_READERS = new Set(['bash', 'sh', 'eval', 'source', '.', 'dash', 'z
 const HEREDOC_WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'timeout', 'setsid', 'nice', 'stdbuf', 'flock', 'taskset', 'ionice', 'chroot', 'runuser', 'doas', 'unshare', 'busybox', 'su']);
 // SPEC-026 保留字与取反前缀：复合命令最后一段以这些词开头时跳过，继续找解释器。
 const HEREDOC_RESERVED = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!']);
-// 接受 -c 命令串与 stdin/here-string/管道脚本的 shell 名（不含 eval/source/.）
-const SHELL_CMD_NAMES = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'rbash']);
+// `-c` 命令串与 heredoc 正文统一使用 HEREDOC_READERS 作为解释器名集合
 const EMPTY_SET = new Set();
 // 包装词旗标取值口径（依 sudo --help / env --help / bash help exec,command）：
 //   value* = 带必选参数值的旗标，须连同值一起跳过；noExec* = 仅查询/校验/列权限/编辑
@@ -716,6 +715,32 @@ function isCommandPosToken(tokens, i) {
 }
 
 // 提取段内解释器 -c 命令串与 eval 参数里的命令脚本，写入 out 数组
+function findShellDashCArg(tokens, startIdx) {
+  for (let j = startIdx + 1; j < tokens.length; ) {
+    const t = tokens[j];
+    if (t === '--' || !t.startsWith('-') || t === '-') break;
+    if (t.startsWith('--')) {
+      if (t === '--init-file' || t === '--rcfile') j += 2;
+      else j += 1;
+      continue;
+    }
+    let advance = 1;
+    for (let k = 1; k < t.length; k++) {
+      const ch = t[k];
+      if (ch === 'c') {
+        const rest = t.slice(k + 1);
+        return rest ? unquoteArgText(rest) : (j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '');
+      }
+      if (ch === 'o' || ch === 'O') {
+        advance = t.slice(k + 1) ? 1 : 2;
+        break;
+      }
+    }
+    j += advance;
+  }
+  return '';
+}
+
 function extractDashCAndEval(segText, out) {
   const tokens = tokenize(String(segText || '').trim());
   for (let i = 0; i < tokens.length; i++) {
@@ -723,20 +748,11 @@ function extractDashCAndEval(segText, out) {
     const w = stripTokenQuotes(rawT);
     if (!w || /\s/.test(w)) continue;
     const base = w.split('/').pop();
-    if (SHELL_CMD_NAMES.has(base)) {
-      for (let j = i + 1; j < tokens.length; j++) {
-        const t = tokens[j];
-        if (t === '-o' || t === '-O') { j++; continue; }
-        if (t.startsWith('-') && t.length > 1) {
-          const clusterHasC = !t.startsWith('--') && t.slice(1).includes('c');
-          if (clusterHasC && j + 1 < tokens.length) {
-            const argStr = unquoteArgText(tokens[j + 1]);
-            out.push(argStr);
-            for (const inner of collectSubstitutions(argStr).cmdSubs) out.push(producedScriptText(inner));
-          }
-          break;
-        }
-        break;
+    if (HEREDOC_READERS.has(base)) {
+      const dashCArg = findShellDashCArg(tokens, i);
+      if (dashCArg && dashCArg.length) {
+        out.push(dashCArg);
+        for (const inSub of collectSubstitutions(dashCArg).cmdSubs) out.push(producedScriptText(inSub));
       }
     }
     if (rawT === 'eval' && isCommandPosToken(tokens, i)) {

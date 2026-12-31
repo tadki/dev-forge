@@ -980,6 +980,60 @@ check_five_explicit 'five master push' 'git push origin master' true false
 check_five_explicit 'five force push' 'git push -f origin feature' false true
 check_five_explicit 'five harmless shared push' 'git push origin "HEAD:refs/heads/shared/SEE-1829"' false false
 
+separator "M. 第三次退回窄修（Owner 命令本单内修到好）——目标9 解释器名同集合与目标10 -c 旗标语义"
+
+# 目标9：heredoc 正文解释器名与 -c 命令串解释器名用同一套 HEREDOC_READERS 集合
+shell_dash_c_names=(
+    'fish' 'csh' 'tcsh' 'bash' 'sh' 'dash' 'zsh' 'ksh' 'mksh' 'ash' 'rbash'
+)
+for sh_name in "${shell_dash_c_names[@]}"; do
+    check_case "target9 ${sh_name} -c master judged" "${sh_name} -c \"git push origin master\"" true false
+    check_case "target9 ${sh_name} -c force judged" "${sh_name} -c 'git push -f origin feature'" false true
+done
+# heredoc 正文与 -c 一致性对照：同一 shell 两种喂法都判真（fish/csh/tcsh）
+for sh_name in fish csh tcsh; do
+    check_case "target9 consistency ${sh_name} heredoc vs -c master" "${sh_name} <<EOF
+git push origin master
+EOF" true false
+done
+check_case 'target9 fish -c harmless feature stays inert' 'fish -c "git push origin feature"' false false
+check_case 'target9 csh -c harmless feature stays inert' 'csh -c "git push origin feature"' false false
+
+# 目标10：-c 前其它短旗标、短旗标簇、长旗标、带值旗分离/附着写法全部按 bash 旗标语义跳过
+dash_c_flag_prefixes=(
+    'bash --norc -c'
+    'bash --norc --noprofile -c'
+    'bash --noprofile -c'
+    'bash -e -c'
+    'bash -u -c'
+    'bash -euxo pipefail -c'
+    'bash -eu -c'
+    'bash -O extglob -c'
+    'bash --rcfile /dev/null -c'
+    'bash -euo pipefail -c'
+    'bash -eOpipefail -c'
+    'bash -Oextglob -c'
+    'bash -eOextglob -c'
+    'bash --rcfile=/dev/null -c'
+    'sh --noprofile -c'
+    'dash -e -c'
+)
+for p in "${dash_c_flag_prefixes[@]}"; do
+    check_case "target10 ${p} master" "${p} \"git push origin master\"" true false
+    check_case "target10 ${p} force" "${p} \"git push -f origin feature\"" false true
+done
+# -c 与引号直接相连附着写法（真 bash 5.2 报 invalid option，按宁可多判真保守判真并写明）
+check_case 'target10 attached -c quote conservative true (M)' "bash -c'git push origin master'" true false
+check_case 'target10 attached -c quote conservative true (F)' "bash -c\"git push -f origin feature\"" false true
+
+# 负例锚点：-- 之后 -c 是位置参数脚本名；无害分支；封闭 19 种名单外的包装词判假（SPEC-026 已改正为封闭名单）
+check_case 'target10 negative: bash -- -c is positional script name' 'bash -- -c "git push origin master"' false false
+check_case 'target10 negative: sh -- -c is positional script name' 'sh -- -c "git push origin master"' false false
+check_case 'target10 negative: bash -- -c force is script name' 'bash -- -c "git push -f origin feature"' false false
+check_case 'target10 negative: --norc -c harmless feature' 'bash --norc -c "git push origin feature"' false false
+check_owner_negative 'target10 closed-list outside: prlimit --nofile=100 bash (disclosed inert)' 'prlimit --nofile=100 bash'
+check_owner_negative 'target10 closed-list outside: chrt -o 0 bash (disclosed inert)' 'chrt -o 0 bash'
+
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -eq 0 ]; then
