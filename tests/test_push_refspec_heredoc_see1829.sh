@@ -1111,7 +1111,7 @@ check_case 'target14 neg: bash + +c heredoc rc=2' 'bash + +c <<EOF
 git push origin master
 EOF' false false
 # bash - 单独作为首个参数：读 stdin（heredoc body 即脚本）→ 正文执行 → 判真
-check_owner_positive 'target14 bare dash first: bash - reads stdin heredoc' 'bash - -c'
+check_owner_positive 'target14 bare dash first: bash - reads stdin heredoc' 'bash -'
 
 
 separator "N. 第四次退回窄修（目标12/13）——-c 按真实 bash 语义：簇内 c 位置无关、加号形式、ANSI-C 与本地化引号命令串"
