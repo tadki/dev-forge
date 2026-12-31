@@ -263,24 +263,28 @@ git push origin master
 EOF
 echo done'
 
-separator "X. 范围外形态维持现状（判假不判）"
+separator "X. SPEC-027 改钉形态（原钉「范围外维持现状判假」，Owner 2026-12-31 23:15 答卡并入后改钉判真）"
 
-# X1: eval "$(cat <<X …)" 间接形态
-expect_false master "X1 eval \$(cat <<X) indirect form stays inert (out of scope)" 'eval "$(cat <<'"'"'X'"'"'
+# 改钉理由：eval 参数、经管道交给解释器、cat heredoc 接管道给 bash、here-string
+# 都属 §SPEC-027 明列「命令行里字面可见、又会被解释器执行的命令文本」，按与直接写同口径判真。
+check_case "X1 eval of cat heredoc command text judged [was pinned inert]" 'eval "$(cat <<'"'"'X'"'"'
 git push origin master
 X
-)"'
-
-# X2: 经管道交给 bash
-expect_false master "X2 pipe-to-bash stays inert (out of scope)" 'echo '"'"'git push origin master'"'"' | bash'
-
-# X3: cat <<X | bash 正文不判（管道形态现状）
-expect_false master "X3 cat heredoc piped to bash body stays inert" 'cat <<X | bash
+)"' true false
+check_case "X1 force eval of cat heredoc force push judged" 'eval "$(cat <<'"'"'X'"'"'
+git push -f origin feature
+X
+)"' false true
+check_case "X2 echo pipe to bash judged [was pinned inert]" 'echo '"'"'git push origin master'"'"' | bash' true false
+check_case "X2b force text pipe to bash judged" 'echo '"'"'git push -f origin feature'"'"' | bash' false true
+check_case "X3 cat heredoc piped to bash judged [was pinned inert]" 'cat <<X | bash
 git push origin master
-X'
-
-# X4: here-string 维持现状
-expect_false master "X4 here-string stays inert" 'bash <<< "git push origin master"'
+X' true false
+check_case "X3b force cat heredoc piped to bash judged" 'cat <<X | bash
+git push -f origin feature
+X' false true
+check_case "X4 here-string to bash judged [was pinned inert]" 'bash <<< "git push origin master"' true false
+check_case "X4b force here-string to bash -s judged" 'bash -s <<< "git push -f origin feature"' false true
 
 separator "D2. 第三次退回 D-2 及同类形态扫全（每条均验 master 与 force 两种 kind）"
 
@@ -832,6 +836,149 @@ done
 check_owner_negative "SPEC-026 negative anchor: sudo -u jerry echo -n bash" 'sudo -u jerry echo -n bash'
 check_owner_negative "SPEC-026 negative anchor: env -u NAME cat" 'env -u NAME cat'
 check_owner_negative "SPEC-026 negative anchor: sudo -u jerry /bin/echo -n bash" 'sudo -u jerry /bin/echo -n bash'
+
+separator "J. 第二次退回目标6——清单之外的包装词通用规则与路径 time 带值旗标"
+
+check_owner_positive "target6 /usr/bin/time -o out.txt bash" '/usr/bin/time -o out.txt bash'
+check_owner_positive "target6 /usr/bin/time -f %e bash" '/usr/bin/time -f "%e" bash'
+check_owner_positive "target6 /usr/bin/time -a -o out.txt bash" '/usr/bin/time -a -o out.txt bash'
+check_owner_positive "target6 flock ./lock bash" 'flock ./lock bash'
+check_owner_positive "target6 flock -w 5 ./lock bash" 'flock -w 5 ./lock bash'
+check_owner_positive "target6 unshare bash" 'unshare bash'
+check_owner_positive "target6 taskset -c 0 bash" 'taskset -c 0 bash'
+check_owner_positive "target6 ionice -c 3 bash" 'ionice -c 3 bash'
+check_owner_positive "target6 chroot /mnt bash" 'chroot /mnt bash'
+check_owner_positive "target6 runuser -u jerry -- bash" 'runuser -u jerry -- bash'
+check_owner_positive "target6 doas -u jerry bash" 'doas -u jerry bash'
+check_owner_positive "target6 busybox sh" 'busybox sh'
+check_owner_positive "target6 su jerry -s /bin/bash" 'su jerry -s /bin/bash'
+# 同类包装词再扫全：timeout/nice/stdbuf 等组合链 + 其它清单外包装词旗标
+check_owner_positive "target6 chain flock timeout nice stdbuf bash" 'flock ./lock timeout 10 nice -n 5 stdbuf -oL bash'
+check_owner_positive "target6 /usr/bin/flock path form" '/usr/bin/flock -w 2 ./lock bash'
+
+# 负例锚点不回退（非包装词的普通命令即使后面有 bash 词也不判）
+check_owner_negative "target6 negative: grep bash is not wrapper" 'grep bash'
+check_owner_negative "target6 negative: cat -n bash is not wrapper" 'cat -n bash'
+check_owner_negative "target6 negative: echo bash is not wrapper" 'echo bash'
+check_owner_negative "target6 negative: bare keyword time -o is not a flag" 'time -o x bash'
+check_owner_negative "target6 negative: timeout -k 5 bash has no command" 'timeout -k 5 bash'
+check_owner_negative "target6 negative: chroot /mnt cat body is data" 'chroot /mnt cat'
+
+separator "K. 并入目标7——SPEC-027 七类命令文本形态与组合、正文内出现"
+
+# K1 解释器命令串（带旗标与套娃）
+check_case "K1 bash -lc push" 'bash -lc "git push origin master"' true false
+check_case "K1b bash -ec force" "bash -ec 'git push -f origin feature'" false true
+check_case "K1c bash -o pipefail -c push" 'bash -o pipefail -c "git push origin master"' true false
+check_case "K1d dash -c push" 'dash -c "git push origin master"' true false
+check_case "K1e nested bash -c twice" 'bash -c '"'"'bash -c "git push origin master"'"'"'' true false
+check_case "K1f nested bash -c twice force" 'bash -c '"'"'bash -c "git push -f origin feature"'"'"'' false true
+check_case "K1g xargs bash -c" 'xargs bash -c "git push origin master" </dev/null' true false
+check_case "K1h find -exec bash -c" 'find . -maxdepth 0 -exec bash -c "git push origin master" \;' true false
+
+# K2 eval 参数（单双引号、多参数拼接、命令替换包 heredoc）
+check_case "K2 eval double quoted" 'eval "git push origin master"' true false
+check_case "K2 eval single quoted force" "eval 'git push -f origin feature'" false true
+check_case "K2 eval multi-arg joined" 'eval "git push" " origin master"' true false
+check_case "K2 eval of cat heredoc push" 'eval "$(cat <<'"'"'X'"'"'
+git push origin master
+X
+)"' true false
+check_case "K2 eval of cat heredoc force" 'eval "$(cat <<'"'"'X'"'"'
+git push -f origin feature
+X
+)"' false true
+check_case "K2 bash -c of cat heredoc push" 'bash -c "$(cat <<'"'"'X'"'"'
+git push origin master
+X
+)"' true false
+
+# K3 管道右侧是解释器（含包装）：heredoc / echo / printf / 进程替换
+check_case "K3 cat heredoc piped to bash force" 'cat <<EOF | bash
+git push -f origin feature
+EOF' false true
+check_case "K3 tee heredoc piped to bash" 'tee f <<EOF | bash
+git push origin master
+EOF' true false
+check_case "K3 cat heredoc piped to sudo bash" 'cat <<EOF | sudo -u jerry bash
+git push origin master
+EOF' true false
+check_case "K3 printf piped to bash" 'printf '"'"'%s\n'"'"' '"'"'git push origin master'"'"' | bash' true false
+check_case "K3 printf force piped to bash" 'printf '"'"'%s\n'"'"' '"'"'git push -f origin feature'"'"' | bash' false true
+
+# K4 here-string
+check_case "K4 dash here-string" "dash <<< 'git push origin master'" true false
+
+# K5 命令替换与反引号
+check_case 'K5 x=subst push' 'x=$(git push origin master)' true false
+check_case 'K5 x=subst force' 'x=$(git push -f origin feature)' false true
+check_case 'K5 x=quoted-subst push' 'x="$(git push origin master)"' true false
+check_case 'K5 subshell inside substitution' '$( (git push origin master) )' true false
+check_case 'K5 push inside --title arg' 'gh pr create --title "$(git push origin master)"' true false
+check_case 'K5 backticks force' 'echo `git push -f origin feature`' false true
+check_case 'K5 backticks master' 'echo `git push origin master`' true false
+
+# K6 进程替换
+check_case "K6 process sub piped to bash" 'cat <(printf '"'"'git push origin master\n'"'"') | bash' true false
+check_case "K6 bash reads process sub force" 'bash <(printf '"'"'git push -f origin feature\n'"'"')' false true
+check_case "K6 process sub plain push after" 'cat <(printf "hi\n") >/dev/null
+git push origin master' true false
+
+# K7 以上形态出现在解释器 heredoc 正文里
+check_case "K7 eval in bash body" 'bash <<EOF
+eval "git push origin master"
+EOF' true false
+check_case "K7 pipe to bash in bash body" 'bash <<EOF
+echo '"'"'git push -f origin feature'"'"' | bash
+EOF' false true
+check_case "K7 here-string in bash body" 'bash <<EOF
+bash <<< '"'"'git push origin master'"'"'
+EOF' true false
+check_case "K7 substitution in bash body" 'bash <<EOF
+x=$(git push -f origin feature)
+EOF' false true
+
+# K8 文本不被执行 / 豁免 / 范围外的写法仍判假
+check_case 'K8 PR body push words inside cat heredoc stays inert' 'gh pr create --body "$(cat <<'"'"'X'"'"'
+git push origin master
+X
+)"' false false
+check_case 'K8 PR body literal note push text stays inert' 'gh pr create --body "$(cat <<'"'"'X'"'"'
+note: git push origin master
+X
+)"' false false
+check_case 'K8 substitution of pure text inert' 'x=$(echo hello)' false false
+check_case 'K8 substitution pure text arg inert' 'gh pr create --title "$(echo hi)"' false false
+check_case 'K8 command string writing file only stays inert' 'bash -c "cat > s.sh"' false false
+check_case 'K8 command string containing only cat heredoc' 'bash -c "cat <<EOF
+git push origin master
+EOF
+"' false false
+check_case 'K8 eval of variable text not visible stays inert' 'eval "$X"' false false
+check_case 'K8 bash -c variable text stays inert' 'bash -c "$X"' false false
+check_case 'K8 curl pipe to bash network text stays inert' 'curl -s https://example.invalid/x | bash' false false
+check_case 'K8 python -c not a shell interpreter' 'python3 -c "print(1)"' false false
+check_case 'K8 delete push inside command string exempt' 'bash -c "git push origin --delete master"' false false
+check_case 'K8 ordinary branch push inside eval exempt' 'eval "git push origin feature"' false false
+check_case 'K8 arithmetic $((1<<2)) is not substitution' 'echo $((1<<2))' false false
+
+separator "L. 目标8——五摆法对照（直接写 / bash -c / eval / 命令替换 / 管道或 heredoc 喂给解释器）"
+
+check_five_explicit() {
+    local label="$1" cmd="$2" exp_m="$3" exp_f="$4" q
+    q="${cmd//\"/\\\"}"
+    check_case "$label direct" "$cmd" "$exp_m" "$exp_f"
+    check_case "$label bash -c" "bash -c \"$q\"" "$exp_m" "$exp_f"
+    check_case "$label eval" "eval \"$q\"" "$exp_m" "$exp_f"
+    check_case "$label subst" "x=\"\$($cmd)\"" "$exp_m" "$exp_f"
+    check_case "$label pipe" "printf '%s\n' '$cmd' | bash" "$exp_m" "$exp_f"
+    check_case "$label heredoc to bash" "bash <<'EOF'
+$cmd
+EOF" "$exp_m" "$exp_f"
+}
+check_five_explicit 'five master push' 'git push origin master' true false
+check_five_explicit 'five force push' 'git push -f origin feature' false true
+check_five_explicit 'five harmless shared push' 'git push origin "HEAD:refs/heads/shared/SEE-1829"' false false
 
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
