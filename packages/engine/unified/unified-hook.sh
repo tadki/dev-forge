@@ -18,17 +18,11 @@ INPUT="${INPUT%$'\n'}"
 # 使下方既有映射链（HOOK_SCOPE_ID/HOOK_RUN_SCOPE_ID 回落、HOOK_ISSUE_ID 的
 # daemon.log 反查）与引擎 used_skill 的 run-messages 通道照常工作。人手会话无
 # 此文件 → 变量保持为空，窗口规则按既有 fail-open skip + WARN 处理，不误拦。
-# node 是引擎硬依赖，用它解析 JSON；读取/解析失败同样保持为空（后果由引擎的
-# 窗口 WARN 审计，入口层不另设旁路日志）。
-if [ -z "${MULTICA_TASK_ID:-}" ] && [ -n "${MULTICA_TASK_ENV_FILE:-}" ] && [ -r "$MULTICA_TASK_ENV_FILE" ] && command -v node >/dev/null 2>&1; then
-  MULTICA_TASK_ID=$(MULTICA_ENV_FILE_PATH="$MULTICA_TASK_ENV_FILE" node -e '
-const fs = require("fs");
-try {
-  const j = JSON.parse(fs.readFileSync(process.env.MULTICA_ENV_FILE_PATH, "utf8"));
-  const v = j && j.env && j.env.MULTICA_TASK_ID;
-  if (typeof v === "string" && v) process.stdout.write(v);
-} catch (e) { /* 保持为空，走 fail-open */ }
-')
+# 解析用单条 sed 而非子进程 node：钩子每次工具调用都走本入口，多启一个 node
+# 约 +31ms（实测 2026-12-31）；值按 UUID 字符集定长截取，daemon 改格式/键缺失
+# 时截不到 → 保持为空走 fail-open（后果由引擎的窗口 WARN 审计）。
+if [ -z "${MULTICA_TASK_ID:-}" ] && [ -n "${MULTICA_TASK_ENV_FILE:-}" ] && [ -r "$MULTICA_TASK_ENV_FILE" ]; then
+  MULTICA_TASK_ID=$(sed -n 's/.*"MULTICA_TASK_ID"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F-]\{36\}\)".*/\1/p' "$MULTICA_TASK_ENV_FILE" 2>/dev/null | head -n 1)
 fi
 export MULTICA_TASK_ID
 

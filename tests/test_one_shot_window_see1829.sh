@@ -10,23 +10,23 @@
 #     env var
 #   - MULTICA_TASK_ID / MULTICA_ISSUE_ID / HOOK_ISSUE_ID / HOOK_SCOPE_ID: absent
 # The entry resolves HOOK_ISSUE_ID by grepping $MULTICA_DAEMON_LOG (override
-# supported by unified-hook.sh) for "picked task ... task=<TASK_ID> issue=<ID>".
+# supported by unified-hook.sh) for the anchored INF picked-task line.
 #
-# This suite mirrors that env exactly (absent vars removed via env -u; fixture
-# env file in the production JSON shape; fixture daemon log via the entry's
-# MULTICA_DAEMON_LOG override) and runs the WORKING TREE's real engine entry
-# against the REAL deployed rules file (dev-forge-assets deployment), which
-# carries the real windowed rules (*/-reminder, */-skill-check, hindsight).
-# env:devforge-deployed-rules (needs the deployed rules file; no deployment on
-# CI runners — registered in run_all.sh EXCLUDED with this attribution).
+# Rules source: in-repo fixture written by this suite (see1829-fixture-reminder +
+# see1829-fixture-skill-check, isomorphic copies of the refacty-tidy pair) — no
+# deployment dependency, runs as a standing CI check. When the deployed real
+# rules file is readable, S5 additionally smoke-runs the same scenario against it
+# (skipped with a note otherwise; env tag env:devforge-deployed-rules for that
+# optional section only).
 #
 # Assertions:
 #   S1 windowed reminder: same agent+issue fires once, then silent, new issue fires again
 #   S2 skill-check: Refacty comment add blocked without skill, allowed with skill
 #      (multica shim supplies the run-messages transcript; production PATH has multica)
-#   S3 other agents see no refacty-tidy output
+#   S3 other agents see no fixture output
 #   S4 calls without issue context are NOT blocked; fire log warning text matches
-#      the actual skip behavior
+#      the actual skip behavior (rule not executed this time)
+#   S5 optional deployed-rules smoke (readable file only)
 
 set -uo pipefail
 
@@ -45,10 +45,8 @@ separator() { echo ""; echo -e "${CYAN}--- $1 ---${NC}"; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENTRY="$REPO_ROOT/packages/engine/unified/unified-hook.sh"
-RULES="${SEE1829_RULES:-$HOME/tools/dev-forge/assets/hooks/rules-v2.json}"
 
 [ -f "$ENTRY" ] || { echo "FATAL: engine entry missing: $ENTRY"; exit 1; }
-[ -r "$RULES" ] || { echo "FATAL: real rules file not readable: $RULES (deployed dev-forge-assets checkout required)"; exit 1; }
 
 FIXTURE="$(mktemp -d /tmp/see1829w.XXXXXX)"
 STATE="$FIXTURE/state"
@@ -57,7 +55,91 @@ DAEMON_LOG="$FIXTURE/daemon.log"
 ENVFILE="$FIXTURE/task-env.json"
 STDIN_FILE="$FIXTURE/stdin.json"
 SHIM_DIR="$FIXTURE/bin"
+FIXTURE_RULES="$FIXTURE/rules-v2.json"
 mkdir -p "$SHIM_DIR" "$STATE"
+
+# 夹具规则（仓内随本测试提交）：真实规则里 refacty-tidy 对的同构副本，
+# 只换名称与文案；不含任何生产路径依赖，CI 可常设执行。
+cat > "$FIXTURE_RULES" <<'FIXTURE_RULES_JSON'
+{
+  "version": 2,
+  "rules": [
+    {
+      "name": "see1829-fixture-reminder",
+      "on": {
+        "in": [
+          "PreToolUse"
+        ]
+      },
+      "agents": {
+        "include": [
+          "Refacty"
+        ]
+      },
+      "enabled": true,
+      "action": [
+        {
+          "op": "context",
+          "message": "[see1829-fixture-reminder] 你正在以 Refacty 身份运行。\n[see1829-fixture-reminder] 对于整理类任务，调用 /see1829-fixture 加载技能。"
+        }
+      ],
+      "one_shot": {
+        "ids": [
+          "MULTICA_AGENT_NAME",
+          "HOOK_ISSUE_ID"
+        ]
+      },
+      "owner": "Atlas",
+      "blocking": false
+    },
+    {
+      "name": "see1829-fixture-skill-check",
+      "on": {
+        "in": [
+          "PreToolUse"
+        ]
+      },
+      "agents": {
+        "include": [
+          "Refacty"
+        ]
+      },
+      "one_shot": {
+        "ids": [
+          "MULTICA_AGENT_NAME",
+          "HOOK_ISSUE_ID"
+        ]
+      },
+      "enabled": true,
+      "when": {
+        "op": "all",
+        "args": [
+          {
+            "op": "command",
+            "scope": "current",
+            "pattern": "multica issue comment add(\\s|$)"
+          },
+          {
+            "op": "not",
+            "arg": {
+              "op": "used_skill",
+              "skill": "see1829-fixture"
+            }
+          }
+        ]
+      },
+      "action": [
+        {
+          "op": "deny",
+          "message": "**错误：发布 comment 已被拦截，必须进行自查** 。检测到本次 run 你未使用任何工作类技能，判定是否应使用：所有整理类任务 -> /see1829-fixture。如要继续发布 comment 请回复自查确认后再尝试。"
+        }
+      ],
+      "owner": "Atlas",
+      "blocking": true
+    }
+  ]
+}
+FIXTURE_RULES_JSON
 
 # multica shim: the engine's used_skill op runs
 # `multica issue run-messages <uuid> --output json`; shim returns $MOCK_TRANSCRIPT
@@ -74,8 +156,8 @@ chmod +x "$SHIM_DIR/multica"
 
 TRANSCRIPT_EMPTY="$(mktemp /tmp/see1829w-empty.XXXXXX)"
 printf '%s' '[]' > "$TRANSCRIPT_EMPTY"
-TRANSCRIPT_REFACTY="$(mktemp /tmp/see1829w-refacty.XXXXXX)"
-printf '%s' '[{"type":"tool_use","tool":"Skill","input":{"skill":"refacty-tidy"}}]' > "$TRANSCRIPT_REFACTY"
+TRANSCRIPT_SKILL="$(mktemp /tmp/see1829w-skill.XXXXXX)"
+printf '%s' '[{"type":"tool_use","tool":"Skill","input":{"skill":"see1829-fixture"}}]' > "$TRANSCRIPT_SKILL"
 
 # one_shot sentinel cache / issue-id cache are keyed by task id under /tmp;
 # fresh UUIDs per run keep them collision-free and trackable for cleanup.
@@ -104,6 +186,9 @@ write_envfile() {
 # HOOK_ISSUE_ID / HOOK_SCOPE_ID process vars; only the runtime-provided vars.
 # keep-window: skip sentinel cleanup (same agent×issue window as previous run,
 # for one_shot suppression assertions; P0 suite's run_entry_keep variant).
+# Rules source follows $RUN_RULES (S5 smoke switches it to the deployed file).
+RUN_RULES="$FIXTURE_RULES"
+
 run_hook() {
     local payload="$1" agent="$2" task_id="$3" issue_id="$4" transcript="$5" with_envfile="$6" keep="${7:-}"
     [ "$keep" = "keep-window" ] || clean_sentinels
@@ -127,7 +212,7 @@ run_hook() {
         PATH="$SHIM_DIR:$PATH")
     [ "$with_envfile" = "yes" ] && E+=("MULTICA_TASK_ENV_FILE=$ENVFILE")
     "${E[@]}" \
-        UNIFIED_RULES_FILE="$RULES" \
+        UNIFIED_RULES_FILE="$RUN_RULES" \
         HOOK_FIRE_LOG="$FIRELOG" \
         HOOK_STATE_DIR="$STATE" \
         PROJECT_ROOT="$REPO_ROOT" \
@@ -185,10 +270,10 @@ $expr
 
 assert_no_remind() {
     local label="$1"
-    if [ "$(ctx | /usr/bin/grep -c 'refacty-tidy-reminder')" = "0" ]; then
+    if [ "$(ctx | /usr/bin/grep -c 'see1829-fixture-reminder')" = "0" ]; then
         pass "$label"
     else
-        fail "$label (unexpected refacty-tidy-reminder in output)"
+        fail "$label (unexpected see1829-fixture-reminder in output)"
     fi
 }
 
@@ -247,7 +332,7 @@ assert_exit_zero() {
 }
 
 cleanup() {
-    rm -rf "$FIXTURE" "$TRANSCRIPT_EMPTY" "$TRANSCRIPT_REFACTY" 2>/dev/null
+    rm -rf "$FIXTURE" "$TRANSCRIPT_EMPTY" "$TRANSCRIPT_SKILL" 2>/dev/null
     local id
     for id in "${TASK_IDS[@]:-}"; do
         [ -n "$id" ] && rm -f "/tmp/.hook-issue-id-$id" 2>/dev/null
@@ -270,12 +355,12 @@ separator "S1: windowed reminder — first fires, then silent, new issue fires a
 TASK_A="$(new_task_id)"
 ISSUE_A="$(new_task_id)"
 run_hook "$BENIGN" "Refacty" "$TASK_A" "$ISSUE_A" "$TRANSCRIPT_EMPTY" yes
-assert_remind_msg "S1.1 first Refacty call emits /refacty-tidy reminder (env-file task id resolved)" "
-need = ['refacty-tidy-reminder', '/refacty-tidy']
+assert_remind_msg "S1.1 first Refacty call emits the fixture reminder (env-file task id resolved)" "
+need = ['see1829-fixture-reminder', '/see1829-fixture']
 missing = [s for s in need if s not in ctx]
 print('OK' if not missing else 'MISSING:' + str(missing))"
 assert_not_denied "S1.2 reminder path never denies"
-assert_fire_log "S1.3 fire log records the reminder hit" 'fired=.*refacty-tidy-reminder.*action=context'
+assert_fire_log "S1.3 fire log records the reminder hit" 'fired=.*see1829-fixture-reminder.*action=context'
 assert_exit_zero "S1.4 entry exits 0"
 
 run_hook "$BENIGN" "Refacty" "$TASK_A" "$ISSUE_A" "$TRANSCRIPT_EMPTY" yes keep-window
@@ -285,7 +370,7 @@ TASK_B="$(new_task_id)"
 ISSUE_B="$(new_task_id)"
 run_hook "$BENIGN" "Refacty" "$TASK_B" "$ISSUE_B" "$TRANSCRIPT_EMPTY" yes
 assert_remind_msg "S1.6 new issue (new run) fires the reminder again" "
-need = ['refacty-tidy-reminder']
+need = ['see1829-fixture-reminder']
 missing = [s for s in need if s not in ctx]
 print('OK' if not missing else 'MISSING:' + str(missing))"
 
@@ -296,23 +381,23 @@ separator "S2: skill-check — comment add blocked without skill, allowed with s
 TASK_C="$(new_task_id)"
 ISSUE_C="$(new_task_id)"
 run_hook "$COMMENT_ADD" "Refacty" "$TASK_C" "$ISSUE_C" "$TRANSCRIPT_EMPTY" yes
-assert_denied "S2.1 comment add without refacty-tidy used is blocked"
-assert_reason_contains "S2.2 deny text directs to /refacty-tidy self-check" "/refacty-tidy"
-assert_fire_log "S2.3 fire log records the skill-check deny" 'fired=.*refacty-tidy-skill-check.*action=deny'
+assert_denied "S2.1 comment add without fixture skill used is blocked"
+assert_reason_contains "S2.2 deny text directs to /see1829-fixture self-check" "/see1829-fixture"
+assert_fire_log "S2.3 fire log records the skill-check deny" 'fired=.*see1829-fixture-skill-check.*action=deny'
 
 TASK_D="$(new_task_id)"
 ISSUE_D="$(new_task_id)"
-run_hook "$COMMENT_ADD" "Refacty" "$TASK_D" "$ISSUE_D" "$TRANSCRIPT_REFACTY" yes
-assert_not_denied "S2.4 comment add with Skill(refacty-tidy) used passes"
+run_hook "$COMMENT_ADD" "Refacty" "$TASK_D" "$ISSUE_D" "$TRANSCRIPT_SKILL" yes
+assert_not_denied "S2.4 comment add with Skill(see1829-fixture) used passes"
 
 # ============================================================
-separator "S3: other agents see no refacty-tidy output"
+separator "S3: other agents see no fixture output"
 # ============================================================
 
 TASK_E="$(new_task_id)"
 ISSUE_E="$(new_task_id)"
 run_hook "$COMMENT_ADD" "Bachi" "$TASK_E" "$ISSUE_E" "$TRANSCRIPT_EMPTY" yes
-assert_output_free_of "S3.1 Bachi comment add output free of refacty-tidy" "refacty-tidy"
+assert_output_free_of "S3.1 Bachi comment add output free of fixture output" "see1829-fixture"
 
 # ============================================================
 separator "S4: no issue context — not blocked, log text matches skip behavior"
@@ -324,10 +409,30 @@ run_hook "$BENIGN" "Refacty" "$TASK_F" "$ISSUE_F" "$TRANSCRIPT_EMPTY" no
 assert_exit_zero "S4.1 no-context call exits 0 (fail-open)"
 assert_not_denied "S4.2 no-context call is not blocked"
 assert_no_remind "S4.3 no-context call gets no windowed reminder"
-assert_fire_log "S4.4 fire log warning names the missing var (text matches skip)" 'one-shot window env missing .* missing=HOOK_ISSUE_ID -> fail-open skip'
+assert_fire_log "S4.4 warning names the missing var and states the skip truthfully" \
+    'one-shot window env missing .* missing=HOOK_ISSUE_ID -> fail-open skip（窗口取不到：本条规则本次不执行'
 
 run_hook "$COMMENT_ADD" "Refacty" "$TASK_F" "$ISSUE_F" "$TRANSCRIPT_EMPTY" no
 assert_not_denied "S4.5 no-context comment add is not blocked (windowed check skips)"
+
+# ============================================================
+separator "S5: deployed real rules smoke (optional — runs only if the file is readable)"
+# ============================================================
+
+RULES_DEPLOYED="${SEE1829_RULES:-$HOME/tools/dev-forge/assets/hooks/rules-v2.json}"
+if [ -r "$RULES_DEPLOYED" ]; then
+    RUN_RULES="$RULES_DEPLOYED"
+    TASK_G="$(new_task_id)"
+    ISSUE_G="$(new_task_id)"
+    run_hook "$BENIGN" "Refacty" "$TASK_G" "$ISSUE_G" "$TRANSCRIPT_EMPTY" yes
+    assert_remind_msg "S5.1 deployed real rules: Refacty first call emits refacty-tidy reminder" "
+need = ['refacty-tidy-reminder', '/refacty-tidy']
+missing = [s for s in need if s not in ctx]
+print('OK' if not missing else 'MISSING:' + str(missing))"
+    RUN_RULES="$FIXTURE_RULES"
+else
+    echo "  SKIP S5 (deployed rules not readable: $RULES_DEPLOYED) — env:devforge-deployed-rules"
+fi
 
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"

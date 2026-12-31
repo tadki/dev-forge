@@ -521,7 +521,7 @@ function main() {
       const parts = windowSrcs.map(name => process.env[name] || '');
       if (parts.some(p => !p)) {
         const missing = windowSrcs.filter(name => !process.env[name]);
-        firelog(logFile, `[unified-hook] WARN one-shot window env missing rule=${rule.name} env=${windowSrcs.join('+')} missing=${missing.join('+')} -> fail-open skip（窗口锚定失败：one_shot 抑制不生效，本条 hook 可能在本 run 内重复提醒）`);
+        firelog(logFile, `[unified-hook] WARN one-shot window env missing rule=${rule.name} env=${windowSrcs.join('+')} missing=${missing.join('+')} -> fail-open skip（窗口取不到：本条规则本次不执行，one_shot 抑制不生效）`);
         continue;
       }
       windowId = parts.join('-');
