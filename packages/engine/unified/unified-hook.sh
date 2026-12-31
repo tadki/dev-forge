@@ -12,6 +12,26 @@ while IFS= read -r -t 3 line || [ -n "$line" ]; do
 done
 INPUT="${INPUT%$'\n'}"
 
+# MULTICA_TASK_ENV_FILE 兜底（SEE-1829 阶段⑥）：daemon 现行运行方式不再把
+# MULTICA_TASK_ID 注入钩子进程环境，改为写入该文件指向的 JSON（.env 键，实测
+# 2026-12-31 本机 task-env.json）。进程环境变量优先；仅当缺失且文件可读时补齐，
+# 使下方既有映射链（HOOK_SCOPE_ID/HOOK_RUN_SCOPE_ID 回落、HOOK_ISSUE_ID 的
+# daemon.log 反查）与引擎 used_skill 的 run-messages 通道照常工作。人手会话无
+# 此文件 → 变量保持为空，窗口规则按既有 fail-open skip + WARN 处理，不误拦。
+# node 是引擎硬依赖，用它解析 JSON；读取/解析失败同样保持为空（后果由引擎的
+# 窗口 WARN 审计，入口层不另设旁路日志）。
+if [ -z "${MULTICA_TASK_ID:-}" ] && [ -n "${MULTICA_TASK_ENV_FILE:-}" ] && [ -r "$MULTICA_TASK_ENV_FILE" ] && command -v node >/dev/null 2>&1; then
+  MULTICA_TASK_ID=$(MULTICA_ENV_FILE_PATH="$MULTICA_TASK_ENV_FILE" node -e '
+const fs = require("fs");
+try {
+  const j = JSON.parse(fs.readFileSync(process.env.MULTICA_ENV_FILE_PATH, "utf8"));
+  const v = j && j.env && j.env.MULTICA_TASK_ID;
+  if (typeof v === "string" && v) process.stdout.write(v);
+} catch (e) { /* 保持为空，走 fail-open */ }
+')
+fi
+export MULTICA_TASK_ID
+
 # 入口层 HOOK_SCOPE_ID 映射（关键实施决策 2）：引擎核心只认 HOOK_SCOPE_ID，
 # Multica 宿主把 run id 注入 MULTICA_TASK_ID；显式 HOOK_SCOPE_ID 优先。
 # SEE-1330 Owner 指令（2026-09-21）：one_shot 窗口按规则分型——
@@ -41,7 +61,11 @@ if [ -n "$MULTICA_TASK_ID" ] && [ -z "$HOOK_ISSUE_ID" ]; then
     if [ -r "$_DL" ]; then
       # grep -a = 二进制安全防线（daemon.log 可能含 CC 输出的 NUL/转义字节，裸 grep 会被
       # 判定为 binary file 而静默吞掉匹配行，issue 反查失效）。SEE-1388 SPEC-001。
-      HOOK_ISSUE_ID=$(grep -a "picked task" "$_DL" 2>/dev/null | grep -a "task=$MULTICA_TASK_ID " | tail -1 | sed -n 's/.* issue=\([^ ]*\).*/\1/p' | tr -d '"')
+      # SEE-1829 阶段⑥：行首锚定真实 INF 格式（时间戳 + INF picked task component=daemon
+      # task=<run>）。不锚定时 tail -1 会捞到 transcript 回显行——agent 消息正文里出现
+      # "picked task" 字样即被 daemon 记为 DBG agent 行且同样带 task=<run>（实测 2026-12-31
+      # 本机 daemon.log），旧双 grep 取到无 issue= 的回显行 → 反查恒空。
+      HOOK_ISSUE_ID=$(grep -aE "^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} INF picked task component=daemon task=$MULTICA_TASK_ID " "$_DL" 2>/dev/null | tail -1 | sed -n 's/.* issue=\([^ ]*\).*/\1/p' | tr -d '"')
       [ "$HOOK_ISSUE_ID" = "''" ] && HOOK_ISSUE_ID=""
     fi
     [ -n "$HOOK_ISSUE_ID" ] && printf '%s' "$HOOK_ISSUE_ID" > "$ISSUE_CACHE" 2>/dev/null

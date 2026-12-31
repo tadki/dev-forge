@@ -29,6 +29,7 @@ EXCLUDED=(
   test_v2_installer_p0.sh                            # env:retired-installer (SEE-1429 §三：install-hooks.sh cp 部署分支物理退役，由 bootstrap/registry-patch 取代)
   test_v2_runscript_mounts_p1.sh                     # env:retired-installer (同上，disable-v1 通道随 v1 兼容层退役)
   test_see1388_firelog_issue_lookup.sh               # env:multica-daemon    (经真实 multica daemon.log 反查 issue id)
+  test_one_shot_window_see1829.sh                    # env:devforge-deployed-rules (SEE-1829 §SPEC-018：对部署位真实 rules-v2.json ~/tools/dev-forge/assets 断言，CI runner 无部署)
   # repo_checkout 系 ×13：env:multica-cli —— 依赖真实 multica CLI / workspace 布局 / daemon
   test_repo_checkout_hint_coverage_see619.sh        # env:multica-cli
   test_repo_checkout_prompt_fix_see634.sh           # env:multica-cli
