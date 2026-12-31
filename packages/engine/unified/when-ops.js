@@ -143,20 +143,24 @@ function splitShellCommands(str) {
 // 其余（cat 写文件、写 PR 正文等）正文不判。经管道交给 bash（属主为 cat）与
 // eval "$(cat <<X)" 间接形态不在判定面（Owner 裁决维持现状）。
 const HEREDOC_READERS = new Set(['bash', 'sh', 'eval', 'source', '.']);
+// 包装词（SEE-1829 第二次退回 G3）：sudo / env / command / exec 等前缀之后接
+// 解释器（含路径形式）时正文仍按命令判定；`等`字口径顺带覆盖 nohup。
+const HEREDOC_WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup']);
 
 function ownerIsInterpreter(ownerLine) {
   const pieces = String(ownerLine || '').split(/(?:\|\|?|&&|;)/);
   const last = pieces[pieces.length - 1] || '';
   const tokens = tokenize(last);
-  let base = '';
-  for (const t of tokens) {
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) continue;
-    if (SHELL_OPERATORS.has(t)) continue;
-    if (t.startsWith('-')) continue;
-    base = t;
-    break;
+  let k = 0;
+  while (k < tokens.length) {
+    const t = tokens[k];
+    if (t.startsWith('-')) { k++; continue; }                                   // 旗标（-i 等）
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { k++; continue; }                  // env 的 VAR=VAL
+    if (HEREDOC_WRAPPERS.has(t)) { k++; continue; }                             // 包装词
+    const base = t.split('/').pop();                                            // 路径形式取基名
+    return HEREDOC_READERS.has(base);
   }
-  return HEREDOC_READERS.has(base);
+  return false;
 }
 
 // heredoc 感知预扫描（SEE-1829 §SPEC-025）：
@@ -180,6 +184,45 @@ function extractHeredocs(rawCmd) {
     if (ch === '#' && !inSingle && !inDouble && (i === 0 || /[\s;|&({]/.test(s[i - 1]))) { inComment = true; i++; continue; }
     if (ch === "'" && !inDouble) { inSingle = !inSingle; i++; continue; }
     if (ch === '"' && !inSingle) { inDouble = !inDouble; i++; continue; }
+    if (!inSingle && !inDouble && !inComment) {
+      // 算术展开 $(( )) / 算术命令 (( )) / legacy $[ ]：其中 << 是左移运算，
+      // 不是 heredoc（SEE-1829 第二次退回目标1）。区域内字符原样保留、不判
+      // heredoc；未闭合 = 命令到末尾是语法错误、后续不会执行，整段吞掉与
+      // shell 行为一致。
+      if (ch === '$' && s[i + 1] === '(' && s[i + 2] === '(') {
+        let depth = 1;
+        let k = i + 3;
+        while (k < s.length && depth > 0) {
+          if (s[k] === '(' && s[k + 1] === '(') { depth++; k += 2; continue; }
+          if (s[k] === ')' && s[k + 1] === ')') { depth--; k += 2; continue; }
+          k++;
+        }
+        i = k;
+        continue;
+      }
+      if (ch === '(' && s[i + 1] === '(') {
+        let depth = 1;
+        let k = i + 2;
+        while (k < s.length && depth > 0) {
+          if (s[k] === '(' && s[k + 1] === '(') { depth++; k += 2; continue; }
+          if (s[k] === ')' && s[k + 1] === ')') { depth--; k += 2; continue; }
+          k++;
+        }
+        i = k;
+        continue;
+      }
+      if (ch === '$' && s[i + 1] === '[') {
+        let depth = 1;
+        let k = i + 2;
+        while (k < s.length && depth > 0) {
+          if (s[k] === '[') { depth++; k++; continue; }
+          if (s[k] === ']') { depth--; k++; continue; }
+          k++;
+        }
+        i = k;
+        continue;
+      }
+    }
     if (!inSingle && !inDouble && ch === '<' && s[i + 1] === '<') {
       let j = i;
       while (s[j] === '<') j++;
@@ -196,9 +239,12 @@ function extractHeredocs(rawCmd) {
       while (s[d] === ' ' || s[d] === '\t') d++;
       let delim = '';
       let q = '';
+      let delimQuoted = false;
       while (d < s.length && !/[\s\n;|&()<>]/.test(s[d])) {
         const c = s[d];
-        if ((c === "'" || c === '"') && !q) { q = c; d++; continue; }
+        // 反斜杠转义的定界符（<<\EOF ≡ <<EOF，shell 语义：等同引号定界符）
+        if (c === '\\' && !q && delim === '') { q = '\\'; delimQuoted = true; d++; continue; }
+        if ((c === "'" || c === '"') && !q) { q = c; delimQuoted = true; d++; continue; }
         if (q && c === q) { q = ''; d++; continue; }
         delim += c;
         d++;
@@ -214,7 +260,8 @@ function extractHeredocs(rawCmd) {
         let nl = s.indexOf('\n', p);
         if (nl === -1) nl = s.length;
         let line = s.slice(p, nl);
-        if (hasDash) line = line.replace(/^[ \t]+/, '');
+        // <<- 只忽略行首制表符；空格缩进的「结束行」在真实 shell 里不是结束
+        if (hasDash) line = line.replace(/^\t+/, '');
         if (line === delim) { bodyEnd = p; delimLineEnd = nl; break; }
         if (nl >= s.length) { bodyEnd = s.length; delimLineEnd = s.length; break; }
         p = nl + 1;

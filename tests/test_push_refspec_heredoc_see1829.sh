@@ -154,6 +154,79 @@ expect_true master "T14 escaped quote plus <<EOF in quoted arg, push after judge
 expect_true master "T15 <<EOF inside comment, push after still judged" '# see <<EOF docs
 git push origin master'
 
+separator "G. 第二次退回回归——算术左移/转义定界符/包装解释器/<<- 空格缩进"
+
+# G1a: 算术展开无空格左移 $((1<<2)) 后换行直推主干（HIGH 回退复现，两 kind）
+expect_true master "G1a \$((1<<2)) shift not heredoc, push after judged [master]" 'echo $((1<<2))
+git push origin master'
+expect_false force "G1a2 same command [force=false]" 'echo $((1<<2))
+git push origin master'
+
+# G1b: 带空格的算术展开
+expect_true master "G1b \$(( 1 << 2 )) shift, push after judged [master]" 'echo $(( 1 << 2 ))
+git push origin master'
+expect_false force "G1b2 same command [force=false]" 'echo $(( 1 << 2 ))
+git push origin master'
+
+# G1c: 赋值形态 x=$(( a << 2 )) 后强推
+expect_true force "G1c x=\$(( a << 2 )) shift, force push after judged [force]" 'x=$(( a << 2 ))
+git push origin feature-x --force'
+expect_false master "G1c2 same command [master=false]" 'x=$(( a << 2 ))
+git push origin feature-x --force'
+
+# G1d: 算术命令 (( n = 1 << 2 )) 后直推
+expect_true master "G1d (( n = 1 << 2 )) arithmetic command, push after judged [master]" '(( n = 1 << 2 ))
+git push origin master'
+expect_false force "G1d2 same command [force=false]" '(( n = 1 << 2 ))
+git push origin master'
+
+# G2: 反斜杠转义定界符 <<\EOF，EOF 后直推判真
+expect_true master "G2 backslash-escaped delimiter, push after judged [master]" 'cat <<\EOF
+text
+EOF
+git push origin master'
+
+# G3: 解释器写成路径或带包装，正文按命令判定
+expect_true master "G3a /bin/bash path body push judged [master]" '/bin/bash <<'"'"'X'"'"'
+git push origin master
+X'
+expect_true master "G3b /bin/sh path body push judged [master]" '/bin/sh <<EOF
+git push origin main
+EOF'
+expect_true master "G3c sudo bash body push judged [master]" 'sudo bash <<'"'"'X'"'"'
+git push origin master
+X'
+expect_true master "G3d env FOO=1 bash body push judged [master]" 'env FOO=1 bash <<'"'"'X'"'"'
+git push origin master
+X'
+expect_true master "G3e command bash body push judged [master]" 'command bash <<'"'"'X'"'"'
+git push origin master
+X'
+expect_true master "G3f exec bash body push judged [master]" 'exec bash <<'"'"'X'"'"'
+git push origin master
+X'
+expect_true force "G3g exec /bin/sh body force push judged [force]" 'exec /bin/sh <<EOF
+git push origin feature-x -f
+EOF'
+
+# G4: <<- 结束行只忽略制表符——空格缩进的「EOF 行」不是结束行，其后的 push 字样仍是正文（判假）
+expect_false master "G4a space-indented EOF-line is not a closing line, body stays inert [master]" 'cat > f <<-EOF
+   EOF
+git push origin master
+	EOF
+echo done'
+expect_false master "G4b space-indented closing-line lookalike mid-body [master]" 'cat > f <<-EOF
+   x
+	git push origin master
+    EOF
+echo done'
+
+# G5: 真制表符结束行之后的直推仍判真（与 G4 对照）
+expect_true master "G5 tab-indented real closing line, push after judged [master]" 'cat > f <<-EOF
+	x
+	EOF
+git push origin master'
+
 separator "F. heredoc 正文不当命令（写文件/写正文判假）"
 
 # F1: 写文件正文里的直推字样 + EOF 后普通命令 → 判假
