@@ -564,7 +564,28 @@ function extractHeredocs(rawCmd) {
         for (let k = i; k < wEnd; k++) if (out[k] !== '\n') out[k] = ' ';
         if (wEnd > wStart) {
           const lastNlH = s.lastIndexOf('\n', i - 1);
-          if (ownerIsInterpreter(s.slice(lastNlH === -1 ? 0 : lastNlH + 1, i))) {
+          const ownerTextH = s.slice(lastNlH === -1 ? 0 : lastNlH + 1, i);
+          // bash/sh 无 -s 时，here-string 词后的位置参数是脚本文件名 → 解释器报
+          // ENOENT、不读 stdin（probe21 GT 实证 rc=127），正文不判；带 -s（stdin
+          // 模式，其后词是 $0）时正文照判（宁可多拦方向）。其余文本只取本命令段
+          // （第一个未引号 ;|&() 分隔符之前），`if bash <<< X; then` 类后续命令不算参数。
+          const lineEndH = s.indexOf('\n', wEnd) === -1 ? s.length : s.indexOf('\n', wEnd);
+          let restTextH = s.slice(wEnd, lineEndH);
+          {
+            let q1 = false, q2 = false, cut = -1;
+            for (let p = 0; p < restTextH.length; p++) {
+              const c = restTextH[p];
+              if (c === '\\' && !q1) { p++; continue; }
+              if (c === "'" && !q2) { q1 = !q1; continue; }
+              if (c === '"' && !q1) { q2 = !q2; continue; }
+              if (!q1 && !q2 && (c === ';' || c === '|' || c === '&' || c === '(' || c === ')')) { cut = p; break; }
+            }
+            if (cut >= 0) restTextH = restTextH.slice(0, cut);
+          }
+          const restTokensH = tokenize(restTextH);
+          const trailingArgH = restTokensH.some(t => t !== '--' && !t.startsWith('-') && !/^\d*(?:>>?|<|&>|>&)/.test(t));
+          const stdinModeH = /(^|\s)-[A-Za-z]*s/.test(ownerTextH);
+          if (ownerIsInterpreter(ownerTextH) && !(trailingArgH && !stdinModeH)) {
             const word = unquoteArgText(s.slice(wStart, wEnd));
             if (word.trim()) codeBodies.push(word);
           }
@@ -729,6 +750,7 @@ function extractEchoPrintfText(segText) {
   if (head === 'printf' && args.length > 1) {
     const fmt = args[0];
     const rest = args.slice(1);
+    if (!/%/.test(fmt)) return fmt.replace(/\\n/g, '\n');                     // 无占位符：输出即格式串本身（其余参数被忽略）
     // %s\n 类格式按行输出：多参数按换行连接（各参数是独立的输出行而非一行命令）
     if (rest.length > 1 && /\\n/.test(fmt)) return rest.join('\n').replace(/\\n/g, '\n');
     args = rest;
@@ -899,34 +921,24 @@ function findShellDashCArg(tokens, startIdx) {
 }
 
 // 目标22 C 类：提取 su/runuser/flock 自身 -c/--command/--session-command 的命令串参数。
-// su/runuser（特权换用户）与 --command=VALUE 附加长项（值显式附着、其后的词是
-// 参数位尾词）按「整个尾段都是潜在命令文本」保守拼接，并加 PRIV_C_MARK 来源
-// 标记：force 判定对带标记实例按规格保守判真（probe21 对特权入口的规格钉）。
-// flock -c CMD ARG（无特权、GT 可对照）只取命令串值本身，不加拼接与标记，
-// 避免 `flock LK -c git" push -f" feature` 这类 argv 级未执行形态被误判真。
-const PRIV_C_MARK = '__SEE1836_PRIV_C__';
+// 目标27/29 撤回后：强推旗标恢复无条件判真（无来源标记、无 force 特权通道）；
+// su/runuser（特权换用户）与 --command=VALUE 附加长项的值后尾词（用户名/参数位）
+// 按宁可多拦方向并入候选拼接。flock -c 短形式值后的尾词使 flock 用法报错
+// （rc=64、命令不执行，probe21 GT 实证）→ 不产候选。
 function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
   const spec = WRAPPER_FLAG_TABLE[wrapperName];
   const out = [];
   if (!spec) return out;
   let positionalLeft = spec.positional || 0;
-  const emit = (value, j2, mode) => {
+  const emitPriv = (value, j2) => {
     const trailing = [];
     let p = j2;
     while (p < tokens.length && tokens[p] !== '--' && !tokens[p].startsWith('-')) { trailing.push(unquoteArgText(tokens[p])); p += 1; }
     out.push(value);
-    if (trailing.length) {
-      const joined = [value].concat(trailing).join(' ');
-      if (mode === 'priv') {
-        out.push(joined);
-        out.push(PRIV_C_MARK + ' ' + joined);
-      }
-      for (const tr of trailing) out.push(tr);
-    }
+    if (trailing.length) out.push([value].concat(trailing).join(' '));
     return out;
   };
-  const modeFor = (attachedLong) =>
-    (wrapperName === 'su' || wrapperName === 'runuser' || attachedLong) ? 'priv' : 'plain';
+  const trailingWordAfter = (j2) => j2 < tokens.length && tokens[j2] !== '--' && !tokens[j2].startsWith('-');
   for (let j = startIdx + 1; j < tokens.length; ) {
     const t = tokens[j];
     if (t === '--') break;
@@ -939,8 +951,12 @@ function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
       const eq = t.indexOf('=');
       const name = eq > 0 ? t.slice(0, eq) : t;
       if (OWN_C_LONG.has(name)) {
-        if (eq > 0) return emit(unquoteArgText(t.slice(eq + 1)), j + 1, modeFor(true));
-        return emit(j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '', j + 2, modeFor(false));
+        if (eq > 0) return emitPriv(unquoteArgText(t.slice(eq + 1)), j + 1);
+        if (j + 1 < tokens.length) out.push(unquoteArgText(tokens[j + 1]));
+        j += 2;
+        // --session-command/--command 后仍紧跟非选项词时一并收集（如命令串位置与值位置交错写法）
+        while (j < tokens.length && !tokens[j].startsWith('-')) { out.push(unquoteArgText(tokens[j])); j += 1; }
+        return out;
       }
       if (wrapperName === 'runuser' && name === '--user') positionalLeft = 0;
       j += (spec.valueLong.has(name) && eq === -1) ? 2 : 1;
@@ -953,7 +969,10 @@ function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
       if (ch === 'c') {
         const attached = t.slice(q + 1);
         const value = attached ? unquoteArgText(attached) : (j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '');
-        return emit(value, attached ? j + 1 : j + 2, modeFor(false));
+        if (wrapperName === 'flock' && trailingWordAfter(attached ? j + 1 : j + 2)) return [];
+        if (wrapperName === 'su' || wrapperName === 'runuser') return emitPriv(value, attached ? j + 1 : j + 2);
+        out.push(value);
+        return out;
       }
       if (spec.valueShort.has(ch)) {
         if (wrapperName === 'runuser' && ch === 'u') positionalLeft = 0;
@@ -967,42 +986,6 @@ function findWrapperOwnCArgs(tokens, startIdx, wrapperName) {
   return out;
 }
 
-// probe17 --facts（bash 5.2.21 / sh=dash 0.5.12 实证）的「全拒绝」-c 选项序列：
-// 这类序列在 bash/sh/dash 下都报错退出（rc=1/2），命令串不会被执行 → 不取命令串
-// （把该面从保守多判真收敛为实证判假；EXEC 序列零误伤）。
-// --noprofile 不入集：sh --noprofile -c 为既有套件保守判真钉（目标10），保留多判真
-const DASH_C_REJECT_LONG_NONBASH = new Set(['--norc', '--rcfile', '--init-file', '--posix', '--debug']);
-function dashCSequenceRejected(tokens, startIdx, interpBase) {
-  const isBash = interpBase === 'bash';
-  let j = startIdx + 1;
-  while (j < tokens.length) {
-    const t = tokens[j];
-    if (t === '--' || t === '-' || t === '+') break;                             // 分隔词：其后是命令串
-    if (!t.startsWith('-') && !t.startsWith('+')) break;                         // 命令串本体
-    if (t[0] === '-' && t[1] === '-') {
-      if (!isBash && DASH_C_REJECT_LONG_NONBASH.has(t.split('=')[0])) return true;
-      j += 1;
-      continue;
-    }
-    let advance = 1;
-    let consumed = false;
-    for (let q = 1; q < t.length; q++) {
-      const ch = t[q];
-      if (ch === 'c') continue;
-      if (ch === 'o' || ch === 'O') {
-        const val = t.slice(q + 1) || tokens[j + 1] || '';
-        if (ch === 'o' && val === 'extglob') return true;                        // bash/sh/dash 全拒（实证）
-        if (!isBash) return true;                                                // sh/dash 无 -o/-O 选项面
-        if (!t.slice(q + 1)) { advance = 2; consumed = true; }
-        break;
-      }
-      if (!isBash && ch === 'r') return true;                                    // sh/dash 无 -r
-    }
-    j += consumed ? advance : 1;
-  }
-  return false;
-}
-
 function extractDashCAndEval(segText, out) {
   const tokens = tokenize(String(segText || '').trim());
   for (let i = 0; i < tokens.length; i++) {
@@ -1011,7 +994,7 @@ function extractDashCAndEval(segText, out) {
     if (!w || /\s/.test(w)) continue;
     const base = w.split('/').pop();
     if (HEREDOC_READERS.has(base)) {
-      const dashCArg = dashCSequenceRejected(tokens, i, base) ? '' : findShellDashCArg(tokens, i);
+      const dashCArg = findShellDashCArg(tokens, i);
       if (dashCArg && dashCArg.length) {
         out.push(dashCArg);
         for (const inSub of collectSubstitutions(dashCArg).cmdSubs) out.push(producedScriptText(inSub));
@@ -1254,9 +1237,7 @@ function gitCommandPos(tokens, uq) {
 }
 
 function scanGitPushInstances(seg) {
-  let tokens = tokenize(seg);
-  let privileged = false;
-  if (tokens[0] === PRIV_C_MARK) { privileged = true; tokens = tokens.slice(1); } // 特权 own-C 来源标记（目标22 规格保守钉）
+  const tokens = tokenize(seg);
   const uq = tokens.map(unquoteArgText);                                         // 1:1 逐 token 剥引号（不拆词）
   const commentIdx = tokens.findIndex(t => t.startsWith('#'));
   const cmdPos = gitCommandPos(tokens, uq);
@@ -1287,7 +1268,6 @@ function scanGitPushInstances(seg) {
     const end = (commentIdx >= 0 && h.gitIdx < commentIdx) ? Math.min(nextGit, commentIdx) : nextGit;
     return {
       cdirs: h.cdirs,
-      privileged,
       tail: arr.slice(h.tailStart, Math.max(h.tailStart, end)),
     };
   });
@@ -1781,18 +1761,11 @@ function createEvaluator(payload, opts) {
             }
             if (t.startsWith('+')) force = true; // +refspec 加号 force 形态
           }
-          // 目标24 GT 口径：force 须有显式 remote+refspec（≥2 位置参数）或 refspec
-          // 命名受保护引用（`git push -f master`、`git push +master` 保守判真）；
-          // `git push -f`、`git push -f origin`、`git push -f feature` 等未构成对
-          // 受保护引用的强制推送，判假（probe21 argv 级 GT 口径）；特权 own-C
-          // （PRIV_C_MARK 标记实例）按规格保守判真。
-          const protectedRef = ev.positionals.some(p => {
-            const ref = String(p).replace(/^\+/, '').split(':').pop()
-              .replace(/^refs\/heads\//, '').replace(/^["']|["']$/g, '');
-            return ref === 'master' || ref === 'main';
-          });
-          if (force && !noForce && (inst.privileged ||
-              ev.positionals.length >= 2 || protectedRef)) return true;
+          // 目标27 撤回收窄：强推旗标（或 +refspec）在场即判强推真，与位置参数个数
+          // 无关（`git push -f`、`git push -f origin` 是对当前分支/默认远端的强推，
+          // `git push -f --all origin` 强推所有分支——强推一律拦）；纯删除仍按既有
+          // exclude 规则豁免。
+          if (force && !noForce) return true;
           continue;
         }
         // kind === 'master'：refspec remote 侧 token 级精确匹配

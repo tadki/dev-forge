@@ -1353,11 +1353,11 @@ check_case "T24 c escaped-every force" "bash -c git\\ push\\ -f\\ origin\\ featu
 check_case "T24 c sq-then-escaped master" "bash -c 'git push'\\ origin\\ master" true false
 check_case "T24 c sq-then-escaped force" "bash -c 'git push'\\ -f\\ origin\\ feature" false true
 check_case "T24 c concat-no-space master" "bash -c \"git push origin\"master" false false
-check_case "T24 c concat-no-space force" "bash -c \"git push -f origin\"feature" false false
+check_case "T24 c concat-no-space force" "bash -c \"git push -f origin\"feature" false true
 check_case "T24 c adjacent-sq master" "bash -c 'git push origin ''master'" true false
 check_case "T24 c adjacent-sq force" "bash -c 'git push -f origin ''feature'" false true
 check_case "T24 c dq-empty master" "bash -c \"git push origin\"'' master" false false
-check_case "T24 c dq-empty force" "bash -c \"git push -f origin\"'' feature" false false
+check_case "T24 c dq-empty force" "bash -c \"git push -f origin\"'' feature" false true
 check_case "T24 c ansi-c master" "bash -c \$'git push origin master'" true false
 check_case "T24 c ansi-c force" "bash -c \$'git push -f origin feature'" false true
 check_case "T24 c locale master" "bash -c \$\"git push origin master\"" true false
@@ -1389,7 +1389,7 @@ check_case "T24 pipe escaped-every force" "echo git\\ push\\ -f\\ origin\\ featu
 check_case "T24 pipe sq-then-escaped master" "echo 'git push'\\ origin\\ master | bash" true false
 check_case "T24 pipe sq-then-escaped force" "echo 'git push'\\ -f\\ origin\\ feature | bash" false true
 check_case "T24 pipe concat-no-space master" "echo \"git push origin\"master | bash" false false
-check_case "T24 pipe concat-no-space force" "echo \"git push -f origin\"feature | bash" false false
+check_case "T24 pipe concat-no-space force" "echo \"git push -f origin\"feature | bash" false true
 check_case "T24 pipe dq-empty master" "echo \"git push origin\"'' master | bash" true false
 check_case "T24 pipe dq-empty force" "echo \"git push -f origin\"'' feature | bash" false true
 check_case "T24 pipe ansi-c master" "echo \$'git push origin master' | bash" true false
@@ -1439,6 +1439,37 @@ check_case "T26 var command" '$CMD push origin master' false false
 check_case "T26 tag message" 'git tag -a "git push origin master"' false false
 check_case "T26 grep pattern" 'grep "git push origin master" file.txt' false false
 check_case "T26 pipe to grep" 'cat notes.md | grep git' false false
+
+# --- 第十次退回 目标27/28：强推判定不得回退（带强推旗标即判真，与位置参数无关）；zsh/ksh 带 -o 命令串保守判真 ---
+
+# 目标27 正例：九种强推写法逐钉（flag 在场即 force，零位置/单位置/带选项一视同仁）
+check_case "T27 bare f zero arg" 'git push -f' false true
+check_case "T27 bare longforce zero arg" 'git push --force' false true
+check_case "T27 f remote only" 'git push -f origin' false true
+check_case "T27 longforce remote only" 'git push --force origin' false true
+check_case "T27 f refspec only" 'git push -f feature' false true
+check_case "T27 f dev refspec only" 'git push -f dev' false true
+check_case "T27 f all flag remote" 'git push -f --all origin' false true
+check_case "T27 longforce tags remote" 'git push --force --tags origin' false true
+check_case "T27 force-with-lease bare" 'git push --force-with-lease' false true
+
+# 目标28 正例：zsh/ksh 带 -o/-O/-r/--norc 的命令串（引擎判定；本机未装这两种 shell）
+check_case "T28 zsh -o xtrace master" 'zsh -o xtrace -c "git push origin master"' true false
+check_case "T28 zsh -o xtrace force" 'zsh -o xtrace -c "git push -f origin feature"' false true
+check_case "T28 zsh -O extglob master" 'zsh -O extglob -c "git push origin master"' true false
+check_case "T28 zsh -O extglob force" 'zsh -O extglob -c "git push -f origin feature"' false true
+check_case "T28 zsh -o pipefail master" 'zsh -o pipefail -c "git push origin master"' true false
+check_case "T28 zsh -o pipefail force" 'zsh -o pipefail -c "git push -f origin feature"' false true
+check_case "T28 zsh -r master" 'zsh -r -c "git push origin master"' true false
+check_case "T28 zsh -r force" 'zsh -r -c "git push -f origin feature"' false true
+check_case "T28 zsh --norc master" 'zsh --norc -c "git push origin master"' true false
+check_case "T28 zsh --norc force" 'zsh --norc -c "git push -f origin feature"' false true
+check_case "T28 ksh -o pipefail master" 'ksh -o pipefail -c "git push origin master"' true false
+check_case "T28 ksh -o pipefail force" 'ksh -o pipefail -c "git push -f origin feature"' false true
+check_case "T28 path zsh -o xtrace master" '/bin/zsh -o xtrace -c "git push origin master"' true false
+check_case "T28 path zsh -o xtrace force" '/bin/zsh -o xtrace -c "git push -f origin feature"' false true
+check_case "T28 sudo zsh -o xtrace master" 'sudo -u jerry zsh -o xtrace -c "git push origin master"' true false
+check_case "T28 sudo zsh -o xtrace force" 'sudo -u jerry zsh -o xtrace -c "git push -f origin feature"' false true
 
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
