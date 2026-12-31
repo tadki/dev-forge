@@ -85,14 +85,27 @@ function splitShellCommandsTyped(str) {
   let current = '';
   let inSingle = false;
   let inDouble = false;
+  let inComment = false;
   let i = 0;
   const flush = (sep) => { if (current.trim()) segments.push({ text: current.trim(), sep }); current = ''; };
   while (i < str.length) {
     const ch = str[i];
+    if (inComment) {
+      // 注释保留文本（供注释内隐藏的 git push 实例继续参与判定，SEE-1530 定案），
+      // 但不改引号状态、不作分隔符；换行结束注释并作为命令分隔（SEE-1829 §SPEC-024）。
+      if (ch === '\n') { flush('\n'); i++; inComment = false; continue; }
+      current += ch;
+      i++;
+      continue;
+    }
     if (ch === '\\' && !inSingle && i + 1 < str.length) { current += ch; i++; current += str[i]; i++; continue; }
     if (ch.charCodeAt(0) === 39 && !inDouble) { inSingle = !inSingle; current += ch; i++; continue; }
-    if (ch.charCodeAt(0) === 34 && !inSingle) { inDouble = !inSingle; current += ch; i++; continue; }
+    // 修正存量笔误 `inDouble = !inSingle`（恒 true → 双引号永不闭合，后续 `;`/换行全不分段）
+    if (ch.charCodeAt(0) === 34 && !inSingle) { inDouble = !inDouble; current += ch; i++; continue; }
     if (!inSingle && !inDouble) {
+      // 引号外 `#`（词首/空白后）起行尾注释（shell 语义）
+      const prevCh = i === 0 ? ' ' : str[i - 1];
+      if (ch === '#' && (i === 0 || /[\s;|&({]/.test(prevCh))) { inComment = true; current += ch; i++; continue; }
       if (ch === '\n' || ch === ';') { flush(ch); i++; continue; }
       if ((ch === '&' && str[i + 1] === '&') || (ch === '|' && str[i + 1] === '|')) { flush(ch + str[i + 1]); i += 2; continue; }
       // RC-B（SEE-1530）：单 `&`（后台）与单 `|`（管道）同为命令分隔——不切则
@@ -170,14 +183,25 @@ function splitParenPieces(text, startDepth) {
   let current = '';
   let inSingle = false;
   let inDouble = false;
+  let inComment = false;
   let depth = startDepth || 0;
   let unbalanced = false;
   let i = 0;
   while (i < s.length) {
     const ch = s[i];
+    if (inComment) {
+      if (ch === '\n') { inComment = false; }
+      current += ch;
+      i++;
+      continue;
+    }
     if (ch === '\\' && !inSingle && i + 1 < s.length) { current += ch; i++; current += s[i]; i++; continue; }
     if (ch.charCodeAt(0) === 39 && !inDouble) { inSingle = !inSingle; current += ch; i++; continue; }
     if (ch.charCodeAt(0) === 34 && !inSingle) { inDouble = !inDouble; current += ch; i++; continue; }
+    if (!inSingle && !inDouble) {
+      const prevCh = i === 0 ? ' ' : s[i - 1];
+      if (ch === '#' && (i === 0 || /[\s;|&({]/.test(prevCh))) { inComment = true; current += ch; i++; continue; }
+    }
     if (!inSingle && !inDouble && (ch === '(' || ch === ')') && !(ch === '(' && i > 0 && s[i - 1] === '$')) {
       if (ch === '(') depth++;
       else if (depth === 0) unbalanced = true; // 多余 ')'：不平衡括号（保守化判据）
@@ -244,18 +268,26 @@ function scanGitInvocation(tokens, start) {
 // 盲区）。注释（#…）不剥离——注释隐藏的第二 push 参与判定（遮蔽形态 deny 主
 // 语义，SEE-1530 定案）；引号串为单 token，内嵌命令文本天然不参与。实例尾片
 // 以下一实例的 git 词为界，避免相邻实例参数互渗。
+// SEE-1829 §SPEC-024：注释起点（裸 `#` token）截断普通 push 的尾片——注释里的
+// 撇号/引号/裸 main 词不再并进前一个 push 的参数；位于注释内（自身 gitIdx ≥ 注释
+// 起点）的 push 实例不受此界，照常独立判定。
 function scanGitPushInstances(seg) {
   const tokens = tokenize(seg);
   const hits = [];
+  const commentIdx = tokens.findIndex(t => t.startsWith('#'));
   for (let idx = 0; idx < tokens.length; idx++) {
     if (tokens[idx] !== 'git') continue;
     const inv = scanGitInvocation(tokens, idx);
     if (inv.isPush) hits.push({ gitIdx: idx, cdirs: inv.cdirs, tailStart: inv.tailStart });
   }
-  const instances = hits.map((h, i) => ({
-    cdirs: h.cdirs,
-    tail: tokens.slice(h.tailStart, i + 1 < hits.length ? hits[i + 1].gitIdx : tokens.length),
-  }));
+  const instances = hits.map((h, i) => {
+    const nextGit = i + 1 < hits.length ? hits[i + 1].gitIdx : tokens.length;
+    const end = (commentIdx >= 0 && h.gitIdx < commentIdx) ? Math.min(nextGit, commentIdx) : nextGit;
+    return {
+      cdirs: h.cdirs,
+      tail: tokens.slice(h.tailStart, Math.max(h.tailStart, end)),
+    };
+  });
   return { tokens, instances };
 }
 
