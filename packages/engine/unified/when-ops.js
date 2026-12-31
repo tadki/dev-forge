@@ -240,6 +240,12 @@ const TIME_PATH_SHORT_VAL = new Set(['o', 'f']);
 
 function unquoteArgText(t) {
   const s = String(t || '');
+  if (s.length >= 3 && s[0] === '$' && s[1] === "'" && s.endsWith("'")) {
+    return s.slice(2, -1).replace(/\\(['"\\])/g, '$1').replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+  }
+  if (s.length >= 3 && s[0] === '$' && s[1] === '"' && s.endsWith('"')) {
+    return s.slice(2, -1).replace(/\\(["\\$`])/g, '$1');
+  }
   if (s.length >= 2 && s[0] === "'" && s.endsWith("'")) return s.slice(1, -1);
   if (s.length >= 2 && s[0] === '"' && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
   return s;
@@ -716,9 +722,14 @@ function isCommandPosToken(tokens, i) {
 
 // 提取段内解释器 -c 命令串与 eval 参数里的命令脚本，写入 out 数组
 function findShellDashCArg(tokens, startIdx) {
+  let sawC = false;
   for (let j = startIdx + 1; j < tokens.length; ) {
     const t = tokens[j];
-    if (t === '--' || !t.startsWith('-') || t === '-') break;
+    if (t === '--') return '';
+    if (!t.startsWith('-') && !t.startsWith('+')) {
+      return sawC ? unquoteArgText(t) : '';
+    }
+    if (t === '-' || t === '+') break;
     if (t.startsWith('--')) {
       if (t === '--init-file' || t === '--rcfile') j += 2;
       else j += 1;
@@ -727,10 +738,7 @@ function findShellDashCArg(tokens, startIdx) {
     let advance = 1;
     for (let k = 1; k < t.length; k++) {
       const ch = t[k];
-      if (ch === 'c') {
-        const rest = t.slice(k + 1);
-        return rest ? unquoteArgText(rest) : (j + 1 < tokens.length ? unquoteArgText(tokens[j + 1]) : '');
-      }
+      if (ch === 'c') { sawC = true; continue; }
       if (ch === 'o' || ch === 'O') {
         advance = t.slice(k + 1) ? 1 : 2;
         break;

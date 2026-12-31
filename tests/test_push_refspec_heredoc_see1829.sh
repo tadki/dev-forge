@@ -1023,8 +1023,9 @@ for p in "${dash_c_flag_prefixes[@]}"; do
     check_case "target10 ${p} force" "${p} \"git push -f origin feature\"" false true
 done
 # -c 与引号直接相连附着写法（真 bash 5.2 报 invalid option，按宁可多判真保守判真并写明）
-check_case 'target10 attached -c quote conservative true (M)' "bash -c'git push origin master'" true false
-check_case 'target10 attached -c quote conservative true (F)' "bash -c\"git push -f origin feature\"" false true
+check_case 'repin: attached -c dq word rejected by real bash [was conservative true]' "bash -c\"git push origin master\"" false false
+check_case 'repin: attached -c sq word force rejected [was conservative true]' "bash -c'git push -f origin feature'" false false
+check_case 'repin: attached -ec dq word rejected by real bash' "bash -ec\"git push origin master\"" false false
 
 # 负例锚点：-- 之后 -c 是位置参数脚本名；无害分支；封闭 19 种名单外的包装词判假（SPEC-026 已改正为封闭名单）
 check_case 'target10 negative: bash -- -c is positional script name' 'bash -- -c "git push origin master"' false false
@@ -1033,6 +1034,80 @@ check_case 'target10 negative: bash -- -c force is script name' 'bash -- -c "git
 check_case 'target10 negative: --norc -c harmless feature' 'bash --norc -c "git push origin feature"' false false
 check_owner_negative 'target10 closed-list outside: prlimit --nofile=100 bash (disclosed inert)' 'prlimit --nofile=100 bash'
 check_owner_negative 'target10 closed-list outside: chrt -o 0 bash (disclosed inert)' 'chrt -o 0 bash'
+
+separator "N. 第四次退回窄修（目标12/13）——-c 按真实 bash 语义：簇内 c 位置无关、加号形式、ANSI-C 与本地化引号命令串"
+
+# 目标12①：簇内 c 不在最后（c 后面的字母仍是旗标，命令串取第一个非选项参数）
+dash_c_cluster_prefixes=(
+    'bash -ce'
+    'bash -cu'
+    'bash -cx'
+    'bash -cl'
+    'bash -cue'
+    'bash -cel'
+    'sh -ce'
+    'dash -ce'
+)
+for p in "${dash_c_cluster_prefixes[@]}"; do
+    check_case "target12 cluster ${p} master" "${p} \"git push origin master\"" true false
+    check_case "target12 cluster ${p} force" "${p} \"git push -f origin feature\"" false true
+done
+check_case 'target12 -co pipefail -c master' 'bash -co pipefail -c "git push origin master"' true false
+check_case 'target12 -ceo pipefail -c force' 'bash -ceo pipefail -c "git push -f origin feature"' false true
+check_case 'target12 -cxo pipefail -ceu master' 'bash -cxo pipefail -ceu "git push origin master"' true false
+check_case 'target12 -c then -e master' 'bash -c -e "git push origin master"' true false
+check_case 'target12 -c then -eu force' 'bash -c -eu "git push -f origin feature"' false true
+check_case 'target12 sh -c then -eu master' 'sh -c -eu "git push origin master"' true false
+
+# 目标12②：加号形式（bash/sh/dash 均执行）
+plus_forms=(
+    'bash +c'
+    'bash +e -c'
+    'bash -e +c'
+    'bash -c +e'
+    'bash +O extglob -c'
+    'bash +o pipefail -c'
+    'bash +eu -c'
+    'bash --norc +c'
+    'sh +c'
+    'dash +c'
+    'bash -ec +e'
+    'bash +euxo pipefail -c'
+)
+for p in "${plus_forms[@]}"; do
+    check_case "target12 plus ${p} master" "${p} \"git push origin master\"" true false
+    check_case "target12 plus ${p} force" "${p} \"git push -f origin feature\"" false true
+done
+
+# 目标12③：命令串用 ANSI-C 引号与本地化引号（-c、eval、here-string、echo/printf 管道）
+check_case 'target12 -c ANSI-C quoting master' "bash -c \$'git push origin master'" true false
+check_case 'target12 -c ANSI-C quoting force' "bash -c \$'git push -f origin feature'" false true
+check_case 'target12 -c locale quoting master' 'bash -c $"git push origin master"' true false
+check_case 'target12 -c locale quoting force' 'bash -c $"git push -f origin feature"' false true
+check_case 'target12 eval ANSI-C quoting' "eval \$'git push origin master'" true false
+check_case 'target12 eval locale quoting force' "eval \$'git push -f origin feature'" false true
+check_case 'target12 here-string ANSI-C quoting' "bash <<< \$'git push origin master'" true false
+check_case 'target12 here-string locale quoting force' 'bash <<< $"git push -f origin feature"' false true
+check_case 'target12 echo ANSI-C piped to bash' "echo \$'git push origin master' | bash" true false
+check_case 'target12 printf percent-s ANSI-C piped to bash force' "printf %s \$'git push -f origin feature' | bash" false true
+
+# 不回退负例：-- 与位置参数里的 -c 是文件名；无害分支
+check_case 'target12 negative: bash -- -c is file name' 'bash -- -c "git push origin master"' false false
+check_case 'target12 negative: bash script.sh -c is positional' 'bash script.sh -c "git push origin master"' false false
+check_case 'target12 negative: sh -- -c force is file name' 'sh -- -c "git push -f origin feature"' false false
+check_case 'target12 negative: bash --norc -c harmless feature' 'bash --norc -c "git push origin feature"' false false
+
+# 保守多判真保留：bash 实测报错的附着写法维持判真（已在上轮写明）
+check_case 'target12 keep conservative: -opipefail attached' 'bash -opipefail -c "git push origin master"' true false
+check_case 'target12 keep conservative: -Oextglob attached' 'bash -Oextglob -c "git push origin master"' true false
+check_case 'target12 keep conservative: --rcfile=dev-null equal form' 'bash --rcfile=/dev/null -c "git push origin master"' true false
+
+# 改钉（Owner 2027-01-01 复核改错、按真实 bash 5.2 语义改钉为判假）：-c 不接受附着命令串，
+# 附着的引号内容按旗标字符解析报错不执行（原「保守判真」两条系 Leader 上轮自查提示带偏）。
+check_case 'repin per corrected spec: attached -c dq word rejected by bash' 'bash -c"git push origin master"' false false
+check_case 'repin per corrected spec: attached -c sq word force rejected' "bash -c'git push -f origin feature'" false false
+
+
 
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
