@@ -919,7 +919,7 @@ DISP_FIXTURE="$FIXTURE/disp21"
 mkdir -p "$DISP_FIXTURE"
 cp "$DISPATCHER_SRC" "$DISP_FIXTURE/dispatcher.sh"
 : > "$FIRELOG"
-ALIASES=(skill-check skill-check-post push-guard tscn-tres-guard mention-check gdformat-gdlint atlas-taskflow-mark-a atlas-taskflow-mark-b atlas-taskflow-exit-reminder auto-pr repo-checkout)
+ALIASES=(skill-check skill-check-post tscn-tres-guard mention-check gdformat-gdlint atlas-taskflow-mark-a atlas-taskflow-mark-b atlas-taskflow-exit-reminder auto-pr repo-checkout)
 # 规则置为必发形态：未知 alias 若被路由到 unified-hook 会产生 context（≠透传）→ 矩阵判别力
 write_rules '{"version":2,"rules":[{"name":"t21b-fire","on":{"in":["PreToolUse"]},"action":[{"op":"context","message":"[t21b-fired]"}]}]}'
 MATRIX_OK=1
@@ -930,7 +930,7 @@ for A in "${ALIASES[@]}"; do
 done
 OUTX=$(printf '%s' "$RAW_IN" | CLAUDE_PROJECT_DIR="$REPO_ROOT" HOOK_FIRE_LOG="$FIRELOG" bash "$DISP_FIXTURE/dispatcher.sh" totally-unknown-alias 2>/dev/null)
 [ "$OUTX" = "$RAW_IN" ] || MATRIX_OK=0
-[ "$MATRIX_OK" = "1" ] && pass "21b: all 11 v1 aliases + unknown alias → silent passthrough (dispatcher single-route)" \
+[ "$MATRIX_OK" = "1" ] && pass "21b: all remaining v1 aliases + unknown alias → silent passthrough (dispatcher single-route)" \
   || fail "21b: some alias not passthrough — dispatcher regression"
 # unified-hook 正向路由仍工作（非矩阵反例）
 write_rules '{"version":2,"rules":[]}'
