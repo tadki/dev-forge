@@ -77,6 +77,16 @@
       ],
       "proj_rel": "toolchain/mcp_state_relocate"
     },
+    "toolchain:bazel_orphan_gc": {
+      "kind": "toolchain",
+      "name": "Bazel 孤儿输出目录定时回收循环（官方 aspect gc，严格孤儿策略）",
+      "truth_files": [
+        "scripts/bazel_orphan_gc_loop.py",
+        "scripts/bazel_orphan_gc_start.sh"
+      ],
+      "proj_rel": "scripts/bazel_orphan_gc_loop",
+      "run": "python3 {proj}/bazel_orphan_gc_loop.py"
+    },
     "hook:declaration": {
       "kind": "hook",
       "name": "钩子声明集（rules + repos + manifest）",

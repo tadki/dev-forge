@@ -85,6 +85,7 @@
 | [ADR-0012](adr/0012-asset-three-classes.md) | 资产三分类——文件组合 / 平台对象包装 / 段级通道生效 |
 | [ADR-0013](adr/0013-asset-references.md) | 资产引用模型——内容内引用 + 派生索引 + refs 闭包 |
 | [ADR-0014](adr/0014-platform-adaptation-framework.md) | 平台适配框架——变/不变分离 + 适配契约 schema + 完整性门禁 |
+| [ADR-0015](adr/0015-reclaim-bazel-orphan-output-bases-with-aspect-gc.md) | Bazel 孤儿输出目录回收改采 Aspect CLI 的 `aspect gc`（严格孤儿策略），不自写脚本 |
 
 ### 3.5 操作指南
 
