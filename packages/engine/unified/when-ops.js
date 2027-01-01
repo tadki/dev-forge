@@ -96,7 +96,7 @@ function splitShellCommandsTyped(str) {
       if (ch === '\n' || ch === ';') { flush(ch); i++; continue; }
       if ((ch === '&' && str[i + 1] === '&') || (ch === '|' && str[i + 1] === '|')) { flush(ch + str[i + 1]); i += 2; continue; }
       // RC-B（SEE-1530）：单 `&`（后台）与单 `|`（管道）同为命令分隔——不切则
-      // 一段双 push 时 belt 与 push_refspec 均只见第一个（第二注册仓 push 逃逸）。
+      // 一段双 push 时下游逐段解析均只见第一个（第二注册仓 push 逃逸）。
       // 重定向组合不算分隔：`&>`/`>&`/`>|` 中 & / | 紧邻 `>` 为字面量；`|&` 属
       // 管道分隔（按双字符切）。
       if (ch === '|') {
@@ -157,146 +157,6 @@ function extractCommands(rawCmd) {
   return extractCommandsWithSeps(rawCmd)
     .filter(s => typeof s.text === 'string')
     .map(s => s.text);
-}
-
-// 引号感知的括号事件切分（R-A/O-5，SEE-1530 复验）：按出现顺序返回
-// [{ text, paren: '(' | ')' | null }]，供子 shell 组状态机使用。转义括号与
-// `$(` 命令替换不产生组事件（执行形态逃逸族不扩面，保持既有语义）。
-// startDepth：跨段累积括号深度——组可跨分段闭合（`(cd DF && push` + `… )`），
-// 「多余 ')'」判据必须以累积深度计，否则跨段平衡组被误判不平衡（保守化误伤）。
-function splitParenPieces(text, startDepth) {
-  const s = String(text || '');
-  const parts = [];
-  let current = '';
-  let inSingle = false;
-  let inDouble = false;
-  let depth = startDepth || 0;
-  let unbalanced = false;
-  let i = 0;
-  while (i < s.length) {
-    const ch = s[i];
-    if (ch === '\\' && !inSingle && i + 1 < s.length) { current += ch; i++; current += s[i]; i++; continue; }
-    if (ch.charCodeAt(0) === 39 && !inDouble) { inSingle = !inSingle; current += ch; i++; continue; }
-    if (ch.charCodeAt(0) === 34 && !inSingle) { inDouble = !inDouble; current += ch; i++; continue; }
-    if (!inSingle && !inDouble && (ch === '(' || ch === ')') && !(ch === '(' && i > 0 && s[i - 1] === '$')) {
-      if (ch === '(') depth++;
-      else if (depth === 0) unbalanced = true; // 多余 ')'：不平衡括号（保守化判据）
-      else depth--;
-      if (current) parts.push({ text: current, paren: null });
-      parts.push({ text: '', paren: ch });
-      current = '';
-      i++;
-      continue;
-    }
-    current += ch;
-    i++;
-  }
-  if (current) parts.push({ text: current, paren: null });
-  return { parts, depth, unbalanced };
-}
-
-// ---- git push 实例级解析栈（SEE-1530 RC-A/C/D 精化）----
-
-function stripTokenQuotes(t) {
-  return (t || '').replace(/^['"]|['"]$/g, '');
-}
-
-// git 全局旗标扫描（RC-A 精化，取代旧「2 字符一律跳旗标+值」规则——该规则把
-// 无值短旗标 -p/--paginate、-P/--no-pager 的后续词当值吞掉，`git -p push` 漏检）：
-//   -C <dir> / -c name=val：真带值短旗标，跳旗标+值（SEE-1516 FN 修复语义保留）
-//   -p / -P：无值；合并簇逐字符判定（`-pC dir` = -p + -C dir）
-//   未知旗标按无值（不吞词即不漏检，偏 deny 方向）
-//   长旗标逐个跳过（既有行为，`--git-dir <dir>` 分离值形态维持旧 FN 面不扩面）
-function scanGitInvocation(tokens, start) {
-  let j = start + 1;
-  const cdirs = [];
-  while (j < tokens.length && tokens[j].startsWith('-') && tokens[j] !== '--') {
-    const t = tokens[j];
-    if (t === '-C' || t === '-c') {
-      if (t === '-C' && j + 1 < tokens.length) cdirs.push(stripTokenQuotes(tokens[j + 1]));
-      j += 2;
-      continue;
-    }
-    if (t.startsWith('--')) { j++; continue; }
-    let valued = false;
-    for (let k = 1; k < t.length; k++) {
-      const ch = t[k];
-      if (ch !== 'C' && ch !== 'c') continue;
-      const attached = t.slice(k + 1);
-      if (attached) {
-        if (ch === 'C') cdirs.push(stripTokenQuotes(attached));
-        j++;
-      } else if (j + 1 < tokens.length) {
-        if (ch === 'C') cdirs.push(stripTokenQuotes(tokens[j + 1]));
-        j += 2;
-      } else {
-        j++;
-      }
-      valued = true;
-      break;
-    }
-    if (!valued) j++;
-  }
-  return { isPush: tokens[j] === 'push', cdirs, tailStart: j + 1 };
-}
-
-// 段内全部 push 实例解析（RC-D：旧逻辑每段只解析第一个 push，注释内/后续 push
-// 盲区）。注释（#…）不剥离——注释隐藏的第二 push 参与判定（遮蔽形态 deny 主
-// 语义，SEE-1530 定案）；引号串为单 token，内嵌命令文本天然不参与。实例尾片
-// 以下一实例的 git 词为界，避免相邻实例参数互渗。
-function scanGitPushInstances(seg) {
-  const tokens = tokenize(seg);
-  const hits = [];
-  for (let idx = 0; idx < tokens.length; idx++) {
-    if (tokens[idx] !== 'git') continue;
-    const inv = scanGitInvocation(tokens, idx);
-    if (inv.isPush) hits.push({ gitIdx: idx, cdirs: inv.cdirs, tailStart: inv.tailStart });
-  }
-  const instances = hits.map((h, i) => ({
-    cdirs: h.cdirs,
-    tail: tokens.slice(h.tailStart, i + 1 < hits.length ? hits[i + 1].gitIdx : tokens.length),
-  }));
-  return { tokens, instances };
-}
-
-// push_refspec exclude 的实例级语义（RC-C）：旧实现按正则滤除整段，混合 refspec
-// 段（真实 master push + --delete tmpb）整段逃逸。新语义 = 逐 token 判定：命中
-// exclude 的 token 按删除旗标消费并吞掉其后 ref 参数（--delete <ref> / -d <ref>
-// 成对，参数为旗标形态时不吞），剩余 token 即有效 refspec 面。
-function consumeExcludedTokens(tokens, re) {
-  if (!(re instanceof RegExp)) return { tokens, hadExcluded: false };
-  const out = [];
-  let hadExcluded = false;
-  for (let i = 0; i < tokens.length; i++) {
-    if (re.test(tokens[i])) {
-      hadExcluded = true;
-      if (i + 1 < tokens.length && !tokens[i + 1].startsWith('-')) i++;
-      continue;
-    }
-    out.push(tokens[i]);
-  }
-  return { tokens: out, hadExcluded };
-}
-
-// 实例判定共用：纯删除 push = exclude 命中且无有效 refspec（positional < 2，
-// 即只剩 remote）——Owner 定案删除不走本门（含 `--delete x -f` 误带 force 形态，
-// 与旧整段滤除同判定）；push_refspec 与 repo target:push 两侧同口径跳过。
-function evaluatePushInstance(inst, excludeRe) {
-  const consumed = consumeExcludedTokens(inst.tail, excludeRe);
-  const positionals = consumed.tokens.filter(t => t !== '--' && !t.startsWith('-'));
-  return {
-    consumed,
-    positionals,
-    isPureDelete: consumed.hadExcluded && positionals.length < 2,
-  };
-}
-
-// 双 -C 相对链按 git 真实语义锚定（OB-5）：后续非绝对 -C 相对前一个 -C 的目录
-// （git(1) -C 条目原文）。旧实现只取最后一个 -C 并锚回会话 cwd，相对链落空误拦。
-function resolveCdirChain(base, cdirs) {
-  let acc = base;
-  for (const c of cdirs) acc = path.isAbsolute(c) ? c : path.resolve(acc, c);
-  return acc;
 }
 
 // ---- evaluator factory ----
@@ -447,163 +307,6 @@ function createEvaluator(payload, opts) {
     return registryMap = map;
   }
 
-  // ---- push 有效目标仓解析（SEE-1527：belt 豁免锚点去字面量化）----
-  // 旧 belt = 命令串含 "/dev-forge" 子串，路径敏感：dev-forge 检出目录名不含
-  // 字面量时，KOL/gqt 会话对它的合法 push 被真实误拦（跨仓误拦，生产可达）。
-  // 新锚点 = 逐 push 实例解析有效目标仓（实例内 -C 链优先（OB-5 git 语义锚定），
-  // 其次前置 cd 链，否则会话 cwd；附着短旗标 -C<path> 与引号路径一并支持）→
-  // toplevel → origin URL 归一化 → 注册表判定，路径形态无关。
-  // 保守方向（豁免不生效 = 门禁照常）：无 push 段、任一目标不可解析（变量插值
-  // cd / cd 无参 / 非 git / 无 origin / 注册表不可用）→ 恒 false；多 push 段取
-  // all 口径 —— any 口径会让复合命令里注册仓的 push 借道逃逸，属门禁弱化。
-  function parseCdDir(seg) {
-    const tokens = tokenize(seg);
-    let i = 0;
-    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=\S+$/.test(tokens[i])) i++;
-    if (tokens[i] !== 'cd') return undefined; // undefined = 非 cd 段
-    i++;
-    // OB-3（SEE-1530）：cd 旗标（-P/-L，POSIX cd 旗标无值）跳过后取目录——旧实现
-    // 遇 `-` 开头参数即判不可解析（保守误拦 `cd -P <path> && git push`）；
-    // `--` 为旗标终止符，其后首 token 直接视为目录。
-    let afterDashDash = false;
-    while (i < tokens.length) {
-      if (!afterDashDash && tokens[i] === '--') { afterDashDash = true; i++; continue; }
-      if (!afterDashDash && tokens[i].startsWith('-')) { i++; continue; }
-      break;
-    }
-    const raw = tokens[i];
-    if (!raw) return null; // null = 不可解析（cd 无参 / 纯旗标）
-    // 循环不变量：此处 afterDashDash 必为 true，或 raw 不以 '-' 开头（二者皆因
-    // 旗标跳值 while 只在两条件下 break）——非 cd 段/纯旗标形态已先行返回。
-    if (/[$`]/.test(raw)) return null; // 变量插值不可解析（毒化链语义保留）
-    const tok = stripTokenQuotes(raw); // OB-2 同源：引号剥离（与 -C 捕获一致）
-    return tok || null;
-  }
-
-  const pushTargetsCache = new Map(); // exclude 正则串 → 目标仓 info 数组
-  function loadPushTargetInfos(exclude) {
-    if (!cmd) return [];
-    const key = typeof exclude === 'string' ? exclude : '';
-    if (pushTargetsCache.has(key)) return pushTargetsCache.get(key);
-    const excludeRe = key ? safeRegex(key) : null;
-    const segments = extractCommandsWithSeps(cmd);
-    const mainChain = { tracked: null, unresolvable: false }; // 主 shell 链（深度 0）
-    const groupStack = [];                                    // '(' 组帧栈：{saved 入口态, work 组局部工作链}
-    const dirs = [];
-    let prevSep = '';
-    let savedChain = null;      // 边界快照：左侧段执行前的活跃链引用及其状态
-    let savedTracked = null;
-    let savedUnresolvable = false;
-
-    const activeChain = () => (groupStack.length ? groupStack[groupStack.length - 1].work : mainChain);
-
-    const processPiece = (text, chain) => {
-      const cd = parseCdDir(text);
-      if (cd !== undefined) {
-        if (cd === null) { chain.unresolvable = true; chain.tracked = null; return; }
-        chain.tracked = path.isAbsolute(cd) ? cd : path.resolve(chain.tracked || cwd, cd);
-        chain.unresolvable = false;
-        return;
-      }
-      for (const inst of scanGitPushInstances(text).instances) {
-        const ev = evaluatePushInstance(inst, excludeRe);
-        if (ev.isPureDelete) continue; // 纯删除 push 不入 belt 目标（Owner 定案）
-        // OB-1（附着 `-C<path>` 由 scanGitInvocation 捕获）；OB-5 链按 git 语义
-        // 锚定；OB-4 别名远端不在本函数语义面（origin-URL 身份判定冻结不改）。
-        dirs.push(chain.unresolvable ? null : resolveCdirChain(chain.tracked || cwd, inst.cdirs));
-      }
-    };
-
-    let nestSaved = null; // 嵌套提取组（子进程）入口快照：{ main 主链态, stack 外层组帧 }
-    let parenError = false; // 不平衡括号（多余 ')' / 残留未闭合帧）→ 整体保守 deny
-    let parenDepth = 0; // 跨段累积括号深度
-    for (const seg of segments) {
-      if (seg.nest === 'in') {
-        // R-C（SEE-1530 复验 2）：bash -c/sh -c 子进程边界——嵌套组独占作用域：
-        // 保存主链与外层组帧，组内从未闭合 `(` 泄漏的组帧不出组（nest-out 整组
-        // 丢弃 = 不平衡括号保守化）；子进程继承入口 cwd（主链现值即嵌套链初值）。
-        nestSaved = {
-          main: { tracked: mainChain.tracked, unresolvable: mainChain.unresolvable },
-          stack: groupStack.slice(),
-        };
-        groupStack.length = 0;
-        prevSep = '';
-        continue;
-      }
-      if (seg.nest === 'out') {
-        // 子进程退出：嵌套组内 cd 不外溢（链与泄漏组帧整组丢弃），恢复外层。
-        if (nestSaved) {
-          mainChain.tracked = nestSaved.main.tracked;
-          mainChain.unresolvable = nestSaved.main.unresolvable;
-          groupStack.length = 0;
-          for (const f of nestSaved.stack) groupStack.push(f);
-          nestSaved = null;
-        }
-        prevSep = '';
-        continue;
-      }
-      const cur = activeChain();
-      // R-B/V12（SEE-1530 复验 + hardener 增量 2）：子 shell 边界（&/|/|&）左侧
-      // 段自身的 cd 不外溢——恢复「左侧段执行前」状态。快照按链身份恢复：
-      //  ① 链未变（边界两侧同上下文）→ 恢复快照值（R-B：既有同 shell 锚保留；
-      //     D-1：左段自身 cd 被撤销）；
-      //  ② 链已变（左段内组开/合事件跨边界）→ 组局部链恢复组入口态（栈顶），
-      //     主链保持现值——组内锚从不入主链，不得经边界复位复活（V12 修复：
-      //     `(cd DF && push) & push` 右段 push 须落会话 cwd）。
-      if (prevSep === '&' || prevSep === '|' || prevSep === '|&') {
-        if (cur === savedChain) {
-          cur.tracked = savedTracked;
-          cur.unresolvable = savedUnresolvable;
-        } else if (groupStack.length) {
-          // 跨组边界：cur = 组局部工作链，恢复到组入口态快照（saved 与 work 分离
-          // ——V12 二次定位：若以 work 自身作 entry，恢复即自赋值 no-op，组内锚
-          // 复活）。cur 为主链时（栈空）不恢复——组事件属主 shell 簿记，主链现值
-          // 即边界时刻的组外链。
-          const entry = groupStack[groupStack.length - 1].saved;
-          cur.tracked = entry.tracked;
-          cur.unresolvable = entry.unresolvable;
-        }
-      }
-      savedChain = cur;
-      savedTracked = cur.tracked;
-      savedUnresolvable = cur.unresolvable;
-      prevSep = seg.sep;
-      // R-A/O-5（SEE-1530 复验）：'(' 子 shell 组内的 cd 只影响组内——压栈保存
-      // 组入口态快照（saved）并新建组局部工作链（work，继承入口 cwd），')' 弹栈
-      // 丢弃 work；组内 push 保持真锚定（`(cd DF && git push)` allow）。花括号组
-      // 是同 shell，不建栈。
-      const pr = splitParenPieces(seg.text, parenDepth);
-      if (pr.unbalanced) parenError = true; // 多余 ')'（累积深度下的不平衡）→ 保守化（§SPEC-010）
-      parenDepth = pr.depth;
-      for (const piece of pr.parts) {
-        if (piece.paren === '(') {
-          const cur0 = activeChain();
-          groupStack.push({
-            saved: { tracked: cur0.tracked, unresolvable: cur0.unresolvable },
-            work: { tracked: cur0.tracked, unresolvable: cur0.unresolvable },
-          });
-          continue;
-        }
-        if (piece.paren === ')') {
-          if (!groupStack.length) parenError = true; // 多余 ')' → 保守化（§SPEC-010）
-          else groupStack.pop();
-          continue;
-        }
-        processPiece(piece.text, activeChain());
-      }
-    }
-    if (parenError || groupStack.length > 0) dirs.length = 0; // 不平衡括号 → belt 不可解析（deny 方向）
-    const uniq = [];
-    const seen = new Set();
-    for (const d of dirs) {
-      const k = d === null ? '\u0000unresolvable' : d;
-      if (!seen.has(k)) { seen.add(k); uniq.push(d); }
-    }
-    const infos = uniq.map(d => (d === null ? null : resolveRepoAt(d)));
-    pushTargetsCache.set(key, infos);
-    return infos;
-  }
-
   function repoMatches(registry, node, repo) {
     if (node.registered === true) {
       for (const urls of registry.values()) if (urls.has(repo.url)) return true;
@@ -618,11 +321,6 @@ function createEvaluator(payload, opts) {
 
   function matchRepo(node) {
     const registry = loadRegistry();
-    if (node.target === 'push') {
-      const infos = loadPushTargetInfos(node.exclude);
-      if (!infos.length || infos.some(i => !i)) return false;
-      return infos.every(info => repoMatches(registry, node, info));
-    }
     const repo = loadRepo();
     if (!repo || !repo.url) return false; // 非 git / 无 origin → 恒 false
     return repoMatches(registry, node, repo);
@@ -701,64 +399,6 @@ function createEvaluator(payload, opts) {
     }
     for (const seg of segments) {
       if (matchCommandConstraints(node, seg) && matchKeyword(node, seg)) return true;
-    }
-    return false;
-  }
-
-  // ---- push-refspec 结构化解析（SEE-1516 §SPEC-022 / fingerprint 7501c09c15a4；
-  //      SEE-1530 实例级化 + exclude 语义精化）----
-  // gates keyword 子串（` master`/` main`/`:refs/heads/master`）与 force 短簇枚举
-  // 的 FP/FN 根治：token 级解析 git push refspecs，取代裸子串/枚举。
-  //   master 形态 token 级精确匹配（`main-branch`/`maintenance` 分支名不再误拦 FP）
-  //   refspec 形态全覆盖（`HEAD:master`/`+HEAD:refs/heads/master` 不再漏检 FN）
-  //   force 短簇全簇判定（含 -nf/-vf/句尾 -f，--no-force 显式豁免）
-  //   SEE-1530：每段全部 push 实例逐一判定（旧只看首 push）；exclude 由整段滤除
-  //   改为实例内删除旗标成对消费（混合 refspec 不再整段逃逸）
-  function evalPushRefspec(node) {
-    if (!cmd) return false;
-    const kind = node.kind === 'force' ? 'force' : 'master';
-    const excludeRe = typeof node.exclude === 'string' && node.exclude !== ''
-      ? safeRegex(node.exclude) : null;
-    const segments = extractCommands(cmd);
-    for (const seg of segments) {
-      for (const inst of scanGitPushInstances(seg).instances) {
-        const ev = evaluatePushInstance(inst, excludeRe);
-        if (ev.isPureDelete) continue; // 纯删除 push 不走本门（Owner 定案）
-        const after = ev.consumed.tokens;
-        if (kind === 'force') {
-          let noForce = false;
-          let force = false;
-          for (const t of after) {
-            if (t === '--') continue;
-            if (t.startsWith('--')) {
-              if (t === '--no-force' || t.startsWith('--no-force=')) { noForce = true; continue; }
-              if (t === '--force' || t.startsWith('--force=') ||
-                  t === '--force-with-lease' || t.startsWith('--force-with-lease=')) {
-                force = true;
-              }
-              continue;
-            }
-            if (t.startsWith('-')) {
-              // 短簇全簇判定：任何含 f 的短簇（-f/-nf/-vf/-fo/-uf）皆 force
-              if (t.indexOf('f') !== -1) force = true;
-              continue;
-            }
-            if (t.startsWith('+')) force = true; // +refspec 加号 force 形态
-          }
-          if (force && !noForce) return true;
-          continue;
-        }
-        // kind === 'master'：refspec remote 侧 token 级精确匹配
-        // 首 positional 为 remote 名（≥2 positionals 时），其余为 refspecs
-        const refs = ev.positionals.length >= 2 ? ev.positionals.slice(1) : ev.positionals;
-        for (const raw of refs) {
-          const remote = raw.replace(/^\+/, '')
-            .split(':').pop()
-            .replace(/^refs\/heads\//, '')
-            .replace(/^["']|["']$/g, '');
-          if (remote === 'master' || remote === 'main') return true;
-        }
-      }
     }
     return false;
   }
@@ -850,9 +490,6 @@ function createEvaluator(payload, opts) {
       }
       case 'command':
         return node.scope === 'run' ? evalCommandRun(node) : evalCommandCurrent(node);
-      case 'push_refspec':
-        // SEE-1516 §SPEC-022：git push refspec 结构化判定（token 级，替代 keyword 子串）
-        return evalPushRefspec(node);
       case 'file':
         return evalFile(node);
       case 'content': {

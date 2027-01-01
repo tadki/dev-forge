@@ -461,6 +461,25 @@ test('状态轨迹: when 内部违规路径精确到字段（path=when.op）', (
   assert.ok(r.reason.includes('xor'));
 });
 
+// SEE-1836-retire：repo 的推送目标解析（target/exclude）退役 → 带其一即 INVALID
+test('repo retired: target:"push" → INVALID（推送目标解析已退役）', () => {
+  const r = assertInvalid(baseRule({ when: { op: 'repo', target: 'push', in: ['kol'] } }), undefined, 'when.repo', '退役');
+  assert.ok(r.reason.includes('SEE-1836-retire'));
+});
+
+test('repo retired: target 为其它值同样 INVALID', () => {
+  assertInvalid(baseRule({ when: { op: 'repo', target: 'session', in: ['kol'] } }), undefined, 'when.repo', '退役');
+});
+
+test('repo retired: exclude → INVALID', () => {
+  assertInvalid(baseRule({ when: { op: 'repo', exclude: '(^|\\s)--delete(\\s|$)', in: ['kol'] } }), undefined, 'when.repo', '退役');
+});
+
+test('repo retired 后: in[] 仍合法（仅会员判定）', () => {
+  const r = assertValid(baseRule({ when: { op: 'repo', in: ['kol', 'gqt'] } }));
+  assert.equal(r.valid, true);
+});
+
 // ================================================================
 // validateConfig / CLI 逻辑
 // ================================================================

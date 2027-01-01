@@ -31,7 +31,7 @@ for hp in "${EXPECTED_HOOK_POINTS[@]}"; do
 done
 
 separator "2. v1 wrapper 注册行清零（P4 终态）"
-V1_ALIASES=(skill-check skill-check-post mention-check push-guard tscn-tres-guard gdformat-gdlint atlas-taskflow-mark-a atlas-taskflow-mark-b atlas-taskflow-exit-reminder auto-pr repo-checkout)
+V1_ALIASES=(skill-check skill-check-post mention-check tscn-tres-guard gdformat-gdlint atlas-taskflow-mark-a atlas-taskflow-mark-b atlas-taskflow-exit-reminder auto-pr repo-checkout)
 V1_LEFT=0
 for alias in "${V1_ALIASES[@]}"; do
   # v1 行形态 = hook-wrapper.sh <HookPoint> <alias>（alias 为命令末段）
@@ -41,7 +41,7 @@ for alias in "${V1_ALIASES[@]}"; do
     V1_LEFT=$((V1_LEFT+1))
   fi
 done
-[ "$V1_LEFT" -eq 0 ] && pass "11 个 v1 alias 注册行全部清零"
+[ "$V1_LEFT" -eq 0 ] && pass "v1 alias 注册行全部清零"
 
 separator "3. 注册清单真源存在性"
 if [ -f "$REPO_ROOT/bootstrap/hooks-registration.json" ]; then

@@ -1,6 +1,6 @@
 #!/bin/bash
 # CC Hooks Dispatcher - finds and runs project-level hooks
-# Called with alias as argument (e.g. push-guard, auto-pr, repo-checkout)
+# Called with alias as argument (e.g. auto-pr, repo-checkout)
 # Maps alias directly to the final business script
 
 ALIAS="${1:-unknown}"

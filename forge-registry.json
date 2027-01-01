@@ -83,7 +83,6 @@
       "truth_files": [
         "hooks/rules-v2.json",
         "hooks/rules.d/plan-mode-auto-allow.json",
-        "hooks/rules.d/push-guard-gates.json",
         "hooks/rules.d/runscript-mounts.json",
         "hooks/rules.d/stop-guard-background-tasks.json",
         "hooks/rules.d/stop-guard-subagents.json",

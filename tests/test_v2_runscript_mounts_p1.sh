@@ -4,8 +4,9 @@
 #         exit2+stderr forward @PostToolUse / deny JSON passthrough /
 #         additionalContext passthrough / timeout fail-open vs fail-close),
 #         ${HOOKS_DIR} resolution, rules.d loading, and REAL-script mounts
-#         (push-guard / mention-check / taskflow / gdformat) semantic equivalence.
-# The four v1 scripts under test are byte-identical to v1 (zero script change).
+#         (mention-check / taskflow / gdformat) semantic equivalence.
+# The v1 scripts under test are byte-identical to v1 (zero script change).
+# （SEE-1836-retire：push-guard 脚本与挂载已退役，相关段随退役移除。）
 # Run:    bash .dev/tests/hooks/test_v2_runscript_mounts_p1.sh
 set -uo pipefail
 
@@ -27,7 +28,7 @@ cleanup_sentinels() { rm -f /tmp/.hook-fired-* /tmp/mention-check-* /tmp/atlas-t
 trap 'rm -rf "$FIXTURE"; cleanup_sentinels' EXIT
 
 # fixture hooks 标准布局：config 在 hooks/unified/ 下 → 引擎 HOOKS_DIR=hooks 根（脚本副本 + rules.d 就位）
-# fixture host repo：push-guard 语义需要 PROJECT_ROOT 指向一个带 master 的 git 仓库
+# fixture host repo：挂载脚本语义需要 PROJECT_ROOT 指向一个带 master 的 git 仓库
 HOSTREPO="$FIXTURE/hostrepo"; mkdir -p "$HOSTREPO"
 git -C "$HOSTREPO" init -q -b master 2>/dev/null || git -C "$HOSTREPO" init -q
 git -C "$HOSTREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init 2>/dev/null
@@ -37,7 +38,7 @@ mkdir -p "$HOOKSROOT/unified/rules.d"
 cp "$HOOKS/unified/rules.d/runscript-mounts.json" "$HOOKSROOT/unified/rules.d/"
 mkdir -p "$HOOKSROOT/scripts/lib"
 cp "$HOOKS/scripts/lib/"*.sh "$HOOKSROOT/scripts/lib/" 2>/dev/null
-for f in gdformat-gdlint.sh push-guard.sh mention-check.sh atlas-taskflow-mark-a.sh atlas-taskflow-mark-b.sh atlas-taskflow-exit-reminder.sh; do
+for f in gdformat-gdlint.sh mention-check.sh atlas-taskflow-mark-a.sh atlas-taskflow-mark-b.sh atlas-taskflow-exit-reminder.sh; do
     mkdir -p "$HOOKSROOT/scripts"
     cp "$HOOKS/scripts/$f" "$HOOKSROOT/scripts/"
 done
@@ -110,7 +111,7 @@ separator "Prerequisites"
 [ -f "$HOOKS/unified/rules.d/runscript-mounts.json" ] && pass "mount rules file exists" || { fail "mount rules MISSING"; exit 1; }
 node -e "JSON.parse(require('fs').readFileSync('$HOOKS/unified/rules.d/runscript-mounts.json','utf8'))" 2>/dev/null \
     && pass "mount rules valid JSON" || fail "mount rules INVALID JSON"
-for f in gdformat-gdlint.sh push-guard.sh mention-check.sh atlas-taskflow-mark-a.sh atlas-taskflow-mark-b.sh atlas-taskflow-exit-reminder.sh; do
+for f in gdformat-gdlint.sh mention-check.sh atlas-taskflow-mark-a.sh atlas-taskflow-mark-b.sh atlas-taskflow-exit-reminder.sh; do
     [ -f "$HOOKS/scripts/$f" ] && pass "v1 script intact: $f" || fail "missing script $f"
 done
 
@@ -118,29 +119,11 @@ done
 printf '{"version":2,"v1_compat":false,"rules":[]}' > "$RULES"
 
 #####################################################################
-# 1. 通道保真 A：exit 2 @ PreToolUse → deny JSON（push-guard lane）
+# 1. 通道保真 A：exit 2 @ PreToolUse → deny JSON（引擎级 fixture 复验）
+# （SEE-1836-retire：push-guard 挂载已退役，真实挂载 lane 的 deny/fail-open
+#   子段随退役移除；exit2 → deny 通道语义由下方 fixture 脚本继续守护。）
 #####################################################################
-separator "1. Channel fidelity: exit2 → deny JSON (PreToolUse)"
-run_mounts '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin master"}}'
-if echo "$HOOK_STDOUT" | grep -q '"permissionDecision":"deny"'; then
-    pass "1a: push-guard exit2 → deny JSON"
-else
-    fail "1a: no deny. stdout: '${HOOK_STDOUT:0:160}'"
-fi
-if echo "$HOOK_STDOUT" | grep -q "禁止直接推送到 master"; then
-    pass "1b: deny reason carries script verbatim stderr"
-else
-    fail "1b: reason lost: '${HOOK_STDOUT:0:200}'"
-fi
-assert_exit_0 "1c: deny delivered via JSON with exit 0 (deny JSON channel, not exit 2)"
-
-# 非 git push 命令 → push-guard NOT_PUSH → 引擎无输出 → 入口透传
-run_mounts '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo abc"}}'
-if [ "$HOOK_EXIT" -eq 0 ] && ! echo "$HOOK_STDOUT" | grep -q "permissionDecision"; then
-    pass "1c: push-guard fail-open (NOT_PUSH) → passthrough, exit 0"
-else
-    fail "1c: exit=$HOOK_EXIT stdout='${HOOK_STDOUT:0:120}'"
-fi
+separator "1. Channel fidelity: exit2 → deny JSON (PreToolUse, engine-level fixture)"
 
 # 引擎级 fixture 复验 exit2 转义形态（不依赖真实 push-guard 内部逻辑）
 cat > "$FIXTURE/exit2.sh" <<'EOF'
@@ -263,7 +246,6 @@ cp "$RULES" "$FIXTURE/deployhome/.claude/hooks/unified/rules-v2.json"
 mkdir -p "$FIXTURE/deployhome/.claude/hooks/unified/rules.d"
 cp "$HOOKS/unified/rules.d/runscript-mounts.json" "$FIXTURE/deployhome/.claude/hooks/unified/rules.d/"
 mkdir -p "$FIXTURE/deployhome/.claude/hooks/scripts"
-cp "$HOOKS/scripts/push-guard.sh" "$FIXTURE/deployhome/.claude/hooks/scripts/"
 mkdir -p "$FIXTURE/empty-cwd5"
 DEP_IN='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo abc"}}'
 DEP_OUT=$(cd "$FIXTURE/empty-cwd5" && printf '%s' "$DEP_IN" | \
@@ -288,7 +270,7 @@ separator "6. Real-script mount equivalence (smoke)"
 cleanup_sentinels
 run_mounts '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin HEAD:refs/heads/shared/SEE-9999"}}'
 if [ "$HOOK_EXIT" -eq 0 ]; then
-    pass "6a: push-guard shared-branch push allowed via mount"
+    pass "6a: shared-branch push passthrough (local push mount retired, SEE-1836-retire)"
 else
     fail "6a: shared-branch push blocked: exit=$HOOK_EXIT"
 fi
