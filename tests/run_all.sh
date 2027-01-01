@@ -97,15 +97,30 @@ for e in "${EXCLUDED[@]}"; do
     echo "  EXCLUDED $e"
 done
 
+# §SPEC-012（SEE-1838，原 SEE-1836 D-011）：「先用后定义」等 bash 报错会让断言
+# 根本没跑到而套件仍以 0 退出，此前退出码 0 就丢弃输出造成假绿。退出码 0 时
+# 再扫输出；按 bash 实际报错行形态匹配（bash: line N: … 或 脚本.sh: line N: …，
+# 行尾 command not found / not defined），避免误伤散文/测试说明里的同名短语。
+# 日志用每次运行独立的目录，避免事后 grep 与并发副本互踩。
+OUTPUT_ERR_RE='(bash|[^[:space:]]*\.sh): (line [0-9]+: )?.*(command not found|not defined)$'
+RUNALL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/run_all.XXXXXX")"
+trap 'rm -rf "$RUNALL_TMP"' EXIT
+
 TOTAL_FAIL=0
 for S in "${SUITES[@]}"; do
     echo "=== $S"
-    if bash "$S" > /tmp/runall-suite.log 2>&1; then
-        echo "  GREEN"
+    if bash "$S" > "$RUNALL_TMP/suite.log" 2>&1; then
+        if grep -Eq "$OUTPUT_ERR_RE" "$RUNALL_TMP/suite.log"; then
+            echo "  FAIL $S (exit 0 but bash error in output: command not found / not defined)"
+            sed 's/^/    /' "$RUNALL_TMP/suite.log"
+            TOTAL_FAIL=$((TOTAL_FAIL+1))
+        else
+            echo "  GREEN"
+        fi
     else
         # SEE-1381 §SPEC-016：FAIL 时直出套件输出尾段（CI 归因必需，否则败因不可见）
         echo "  FAIL"
-        tail -40 /tmp/runall-suite.log 2>/dev/null | sed 's/^/    /'
+        tail -40 "$RUNALL_TMP/suite.log" 2>/dev/null | sed 's/^/    /'
         TOTAL_FAIL=$((TOTAL_FAIL+1))
     fi
 done
@@ -116,12 +131,19 @@ VALIDATOR=""
 for _c in "$REPO_ROOT/packages/engine/tests/validator.test.mjs" "$REPO_ROOT/tests/validator.test.mjs"; do
     [ -f "$_c" ] && { VALIDATOR="$_c"; break; }
 done
-if [ -n "$VALIDATOR" ] && node --test "$VALIDATOR" > /tmp/runall-validator.err 2>&1; then
-    echo "  GREEN"
+if [ -n "$VALIDATOR" ] && node --test "$VALIDATOR" > "$RUNALL_TMP/validator.log" 2>&1; then
+    # §SPEC-012：校验器段同口径，退出码 0 仍检查输出
+    if grep -Eq "$OUTPUT_ERR_RE" "$RUNALL_TMP/validator.log"; then
+        echo "  FAIL (validator=${VALIDATOR:-<none-found>}, exit 0 but bash error in output: command not found / not defined)"
+        sed 's/^/    /' "$RUNALL_TMP/validator.log"
+        TOTAL_FAIL=$((TOTAL_FAIL+1))
+    else
+        echo "  GREEN"
+    fi
 else
     # SEE-1381 §SPEC-016：失败诊断直出（CI run_all 吞套件 stdout，无此行则无法归因）
     echo "  FAIL (validator=${VALIDATOR:-<none-found>}, node=$(node --version 2>&1))"
-    tail -3 /tmp/runall-validator.err 2>/dev/null | sed 's/^/    /'
+    tail -3 "$RUNALL_TMP/validator.log" 2>/dev/null | sed 's/^/    /'
     TOTAL_FAIL=$((TOTAL_FAIL+1))
 fi
 echo ""
