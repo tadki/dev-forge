@@ -491,6 +491,73 @@ function ownerIsInterpreter(ownerLine) {
   return false;
 }
 
+// 目标31：here-string 词后 token 按 shell 规则分类，判定解释器是否还读 stdin。
+//   未引号 # 起注释；输出重定向（> >> 2> 1> &> 2>&1 及附着目标）连同目标词跳过；
+//   输入重定向（< 0< 及附着目标）覆盖 stdin → 正文不判（真实不执行）；
+//   非 -s 时位置词是脚本文件名 → 正文不判；有 -s 时位置词是 $0 等 → 正文照判；
+//   分隔符（; | & && || ( )）结束本命令，其后词与本命令无关。
+function hereStringRestSuppresses(restText, ownerHasStdinMode) {
+  const words = [];
+  let i = 0;
+  while (i < restText.length) {
+    if (/\s/.test(restText[i])) { i++; continue; }
+    let w = '';
+    let q1 = false;
+    let q2 = false;
+    let boundary = false;
+    while (i < restText.length) {
+      const ch = restText[i];
+      if (ch === '\\' && !q1 && i + 1 < restText.length) { w += restText[i + 1]; i += 2; continue; }
+      if (ch === "'" && !q2) { q1 = !q1; i++; continue; }
+      if (ch === '"' && !q1) { q2 = !q2; i++; continue; }
+      if (!q1 && !q2) {
+        if (/\s/.test(ch)) break;
+        if (ch === ';' || ch === '|' || ch === '(' || ch === ')') {
+          if (!w) { words.push(ch); i++; }
+          boundary = true;
+          break;
+        }
+        if (ch === '&') {
+          if (!w) {
+            if (restText[i + 1] === '>') { words.push('&>'); i += 2; }
+            else if (restText[i + 1] === '&') { words.push('&&'); i += 2; }
+            else { words.push('&'); i++; }
+            boundary = true;
+            break;
+          }
+          if (w.endsWith('>')) { w += ch; i++; continue; }                         // 2>&1：fd 复制目标是本词的一部分
+          boundary = true;
+          break;
+        }
+      }
+      w += ch;
+      i++;
+    }
+    if (w) words.push(w);
+    if (boundary) break;
+  }
+  let k = 0;
+  let sawDashDash = false;
+  while (k < words.length) {
+    const w = words[k];
+    if (w === '#' || w.startsWith('#')) return false;                            // 注释：不影响判定
+    let m = w.match(/^(\d*)(>>|&>|>)(.*)$/);
+    if (m) {                                                                     // 输出重定向：连同目标词跳过
+      k++;                                                                       // 先跳过重定向词本身
+      if (!m[3]) k++;                                                            // 目标是独立词时再跳过目标词
+      continue;
+    }
+    m = w.match(/^(\d*)<(.*)$/);
+    if (m) return true;                                                          // 输入重定向：stdin 来自文件，here-string 不读
+    if (w === ';' || w === '|' || w === '&' || w === '&&' || w === '||' || w === '(' || w === ')') return false; // 本命令结束
+    if (w === '--' && !sawDashDash) { sawDashDash = true; k++; continue; }
+    if (!sawDashDash && w.startsWith('-')) { k++; continue; }                    // 选项
+    if (ownerHasStdinMode) { k++; continue; }                                    // -s：位置词是 $0 等，正文照判
+    return true;                                                                 // 脚本文件名：不读 stdin
+  }
+  return false;
+}
+
 // heredoc 感知预扫描（SEE-1829 §SPEC-025）：
 //   - 按 shell 语义定位每个 heredoc（<< / <<-，定界符可带引号；整行等于定界符
 //     结束；<<- 忽略行首制表符；未闭合 = 到命令末尾；一条命令多个 heredoc 逐个处理；
@@ -565,27 +632,14 @@ function extractHeredocs(rawCmd) {
         if (wEnd > wStart) {
           const lastNlH = s.lastIndexOf('\n', i - 1);
           const ownerTextH = s.slice(lastNlH === -1 ? 0 : lastNlH + 1, i);
-          // bash/sh 无 -s 时，here-string 词后的位置参数是脚本文件名 → 解释器报
-          // ENOENT、不读 stdin（probe21 GT 实证 rc=127），正文不判；带 -s（stdin
-          // 模式，其后词是 $0）时正文照判（宁可多拦方向）。其余文本只取本命令段
-          // （第一个未引号 ;|&() 分隔符之前），`if bash <<< X; then` 类后续命令不算参数。
+          // 目标31：here-string 词后 token 按 shell 规则分类（注释/输出重定向不影响
+          // 判定；输入重定向覆盖 stdin、无 -s 时的位置词是脚本文件名 → 正文不判；
+          // -s 时位置词是 $0 → 正文照判；分隔符结束本命令）。
           const lineEndH = s.indexOf('\n', wEnd) === -1 ? s.length : s.indexOf('\n', wEnd);
-          let restTextH = s.slice(wEnd, lineEndH);
-          {
-            let q1 = false, q2 = false, cut = -1;
-            for (let p = 0; p < restTextH.length; p++) {
-              const c = restTextH[p];
-              if (c === '\\' && !q1) { p++; continue; }
-              if (c === "'" && !q2) { q1 = !q1; continue; }
-              if (c === '"' && !q1) { q2 = !q2; continue; }
-              if (!q1 && !q2 && (c === ';' || c === '|' || c === '&' || c === '(' || c === ')')) { cut = p; break; }
-            }
-            if (cut >= 0) restTextH = restTextH.slice(0, cut);
-          }
-          const restTokensH = tokenize(restTextH);
-          const trailingArgH = restTokensH.some(t => t !== '--' && !t.startsWith('-') && !/^\d*(?:>>?|<|&>|>&)/.test(t));
-          const stdinModeH = /(^|\s)-[A-Za-z]*s/.test(ownerTextH);
-          if (ownerIsInterpreter(ownerTextH) && !(trailingArgH && !stdinModeH)) {
+          const restTextH = s.slice(wEnd, lineEndH);
+          const ownerTokensH = tokenize(ownerTextH);
+          const hasStdinModeH = ownerTokensH.some(t => /^-[A-Za-z]*s/.test(t));
+          if (ownerIsInterpreter(ownerTextH) && !hereStringRestSuppresses(restTextH, hasStdinModeH)) {
             const word = unquoteArgText(s.slice(wStart, wEnd));
             if (word.trim()) codeBodies.push(word);
           }
@@ -739,23 +793,55 @@ function opFeedsPipeInterpreter(lineText, relPos) {
   return false;
 }
 
-// 提取一行内 echo / printf 产出的文本；其它命令（如 curl）不提取，避免把网络/外部文本当命令
+// 提取一行内 echo / printf 产出的文本；其它命令（如 curl）不提取，避免把网络/外部文本当命令。
+// 目标32：printf 按真实语义——先跳过 --；-v 把输出写进变量（stdout 为空，不产文本）；
+// %s 按顺序用参数替换、参数多于占位符时格式从头复用、不足时占位符按空串；
+// 格式无 % 时输出格式本身。
+function printfFormatText(fmt, rest) {
+  let out = '';
+  let a = 0;
+  for (;;) {
+    let used = 0;
+    let res = '';
+    let last = 0;
+    let qi = fmt.indexOf('%', last);
+    while (qi !== -1) {
+      if (fmt.slice(qi, qi + 2) === '%%') { res += fmt.slice(last, qi + 1); last = qi + 2; qi = fmt.indexOf('%', last); continue; }
+      if (fmt[qi + 1] === 's') {
+        res += fmt.slice(last, qi) + (a < rest.length ? rest[a] : '');
+        a++; used++;
+        last = qi + 2;
+        qi = fmt.indexOf('%', last);
+        continue;
+      }
+      res += fmt.slice(last, qi + 2);                                          // 其它转换符原样保留
+      last = qi + 2;
+      qi = fmt.indexOf('%', last);
+    }
+    res += fmt.slice(last);
+    out += res;
+    if (a >= rest.length || used === 0) break;
+  }
+  return out;
+}
+
 function extractEchoPrintfText(segText) {
   const tokens = tokenize(String(segText || '').trim());
   let k = 0;
   while (k < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[k])) k++;
-  const head = tokens[k];
+  let head = tokens[k];
+  if ((head === 'command' || head === 'exec') && tokens[k + 1] === 'printf') { k++; head = 'printf'; }
   if (head !== 'echo' && head !== 'printf') return '';
   let args = tokens.slice(k + 1).map(unquoteArgText);
-  if (head === 'printf' && args.length > 1) {
-    const fmt = args[0];
-    const rest = args.slice(1);
-    if (!/%/.test(fmt)) return fmt.replace(/\\n/g, '\n');                     // 无占位符：输出即格式串本身（其余参数被忽略）
-    // %s\n 类格式按行输出：多参数按换行连接（各参数是独立的输出行而非一行命令）
-    if (rest.length > 1 && /\\n/.test(fmt)) return rest.join('\n').replace(/\\n/g, '\n');
-    args = rest;
-  }
-  return args.join(' ').replace(/\\n/g, '\n');
+  if (head === 'echo') return args.join(' ').replace(/\\n/g, '\n');
+  let idx = 0;
+  if (args[idx] === '--') idx++;
+  if (args[idx] === '-v') return '';                                            // -v VAR：写变量，stdout 为空
+  const fmt = args[idx];
+  if (fmt === undefined) return '';
+  const rest = args.slice(idx + 1);
+  if (!/%/.test(fmt)) return fmt.replace(/\\n/g, '\n');                         // 无 %：输出即格式串本身
+  return printfFormatText(fmt, rest).replace(/\\n/g, '\n');                     // %s 占位替换 + 格式复用
 }
 
 // 按声明顺序跳过一行 heredoc 的正文与定界符行，返回最后定界符行之后的位置

@@ -1471,6 +1471,58 @@ check_case "T28 path zsh -o xtrace force" '/bin/zsh -o xtrace -c "git push -f or
 check_case "T28 sudo zsh -o xtrace master" 'sudo -u jerry zsh -o xtrace -c "git push origin master"' true false
 check_case "T28 sudo zsh -o xtrace force" 'sudo -u jerry zsh -o xtrace -c "git push -f origin feature"' false true
 
+# --- 第十一次退回 目标31/32：here-string 词后 token 按 shell 规则分类；printf 真实语义取文本 ---
+
+# 目标31 必须判真：输出重定向连同目标词跳过、注释不算参数（master 与 force 对应）
+check_case "T31 hs gt-file master" 'bash <<< "git push origin master" > out.txt' true false
+check_case "T31 hs gt-file force" 'bash <<< "git push -f origin feature" > out.txt' false true
+check_case "T31 hs gt-attached master" 'bash <<< "git push origin master" >out.txt' true false
+check_case "T31 hs err-file master" 'bash <<< "git push origin master" 2> err.log' true false
+check_case "T31 hs err-file force" 'bash <<< "git push -f origin feature" 2> err.log' false true
+check_case "T31 hs append master" 'bash <<< "git push origin master" >> out.txt' true false
+check_case "T31 hs append force" 'bash <<< "git push -f origin feature" >> out.txt' false true
+check_case "T31 hs fd-redirect master" 'bash <<< "git push origin master" 1> out.txt 2>&1' true false
+check_case "T31 hs err-gt master" 'bash <<< "git push origin master" 2>err.log > out.txt' true false
+check_case "T31 hs amp-gt master" 'bash <<< "git push origin master" &> both.log' true false
+check_case "T31 hs gt-quoted-target master" 'bash <<< "git push origin master" > "a b.txt"' true false
+check_case "T31 hs comment master" 'bash <<< "git push origin master" # comment' true false
+check_case "T31 hs comment force" 'bash <<< "git push -f origin feature" # comment' false true
+check_case "T31 sh hs gt-file master" 'sh <<< "git push origin master" > out.txt' true false
+check_case "T31 dash hs append master" 'dash <<< "git push origin master" >> out.txt' true false
+check_case "T31 bash-dashdash err-file master" 'bash -- <<< "git push origin master" 2> err.log' true false
+check_case "T31 sh hs err-file force" 'sh <<< "git push -f origin feature" 2> err.log' false true
+check_case "T31 dash hs gt-file force" 'dash <<< "git push -f origin feature" > out.txt' false true
+check_case "T31 bash-dashdash gt-file force" 'bash -- <<< "git push -f origin feature" > out.txt' false true
+
+# 目标31 必须判假：脚本文件名参数、输入重定向覆盖 stdin（-s 亦然）
+check_case "T31 hs arg0 master" 'bash <<< "git push origin master" arg0' false false
+check_case "T31 hs arg0 force" 'bash <<< "git push -f origin feature" arg0' false false
+check_case "T31 hs input-redirect master" 'bash <<< "git push origin master" < /dev/null' false false
+check_case "T31 hs input-redirect force" 'bash <<< "git push -f origin feature" < /dev/null' false false
+check_case "T31 hs s-mode input-redirect master" 'bash -s <<< "git push origin master" < /dev/null' false false
+check_case "T31 hs s-mode input-redirect force" 'bash -s <<< "git push -f origin feature" < /dev/null' false false
+check_case "T31 hs s-mode input-redirect arg0 master" 'bash -s <<< "git push origin master" < /dev/null arg0' false false
+
+# 目标32 必须判真：printf 的 -- 跳过、%s 占位替换与格式复用、无 % 输出格式本身、command 前缀
+check_case "T32 printf dashdash master" 'printf -- "git push origin master" | bash' true false
+check_case "T32 printf dashdash force" 'printf -- "git push -f origin feature" | bash' false true
+check_case "T32 printf dashdash-s master" 'printf -- %s "git push origin master" | bash' true false
+check_case "T32 printf dashdash-s force" 'printf -- %s "git push -f origin feature" | bash' false true
+check_case "T32 printf dashdash-s-nl master" 'printf -- "%s\n" "git push origin master" | bash' true false
+check_case "T32 printf dashdash-s-nl force" 'printf -- "%s\n" "git push -f origin feature" | bash' false true
+check_case "T32 command-printf master" 'command printf -- "git push origin master" | bash' true false
+check_case "T32 command-printf force" 'command printf -- "git push -f origin feature" | bash' false true
+check_case "T32 printf pair master" 'printf "%s %s\n" "git push" "origin master" | bash' true false
+check_case "T32 printf pair force" 'printf "%s %s\n" "git push" "-f origin feature" | bash' false true
+check_case "T32 printf no-percent extra master" 'printf "git push origin master" extra | bash' true false
+check_case "T32 printf no-percent extra force" 'printf "git push -f origin feature" extra | bash' false true
+
+# 目标32 必须判假：单占位符多参数输出两行（无完整推送）、-v 写变量 stdout 为空
+check_case "T32 printf split lines master" 'printf "%s\n" "git push" "origin master" | bash' false false
+check_case "T32 printf split lines force" 'printf "%s\n" "git push" "-f origin feature" | bash' false false
+check_case "T32 printf v-flag master" 'printf -v var "%s\n" "git push origin master" | bash' false false
+check_case "T32 printf v-flag force" 'printf -v var "%s\n" "git push -f origin feature" | bash' false false
+
 echo ""
 echo "Results: PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -eq 0 ]; then
